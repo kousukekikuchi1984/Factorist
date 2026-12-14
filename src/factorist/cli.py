@@ -22,6 +22,7 @@ from .approvals import ApprovalService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService
+from .execution import DelegistAdapter, ExecutionService
 from .store import (
     RequestStore,
     StoreError,
@@ -193,6 +194,19 @@ def main(argv=None):
 
     parser.add_argument("--allocist-bin", default=None)
     parser.add_argument("--catalog-file", default=None)
+    parser.add_argument("--delegist-bin", default=None)
+    parser.add_argument("--target-root", default=None)
+    parser.add_argument("--adapter-executable", default=None)
+    parser.add_argument("--workspaces-root", default=None)
+
+    execute_parser = sub.add_parser("execute-attempt", help="run one isolated Delegist attempt (offline)")
+    execute_parser.add_argument("--command-id", required=True)
+    execute_parser.add_argument("--payload-file", required=True)
+    execute_parser.add_argument("--reason", default=None)
+    for flag in ("--delegist-bin", "--target-root", "--adapter-executable", "--workspaces-root"):
+        execute_parser.add_argument(flag, default=argparse.SUPPRESS)
+    show_attempt = sub.add_parser("show-attempt", help="show one attempt record")
+    show_attempt.add_argument("--attempt-id", required=True)
 
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
@@ -222,6 +236,8 @@ def main(argv=None):
         audit_command = f"plan:{args.plan_id}"
     elif args.command == "show-admission":
         audit_command = f"admission:{args.admission_id}"
+    elif args.command == "show-attempt":
+        audit_command = f"attempt:{args.attempt_id}"
     elif args.command == "list-evaluations":
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
@@ -335,6 +351,32 @@ def main(argv=None):
                 outcome = service.admit(
                     actor, args.command_id, admit_payload, now, reason=args.reason
                 )
+        elif args.command == "show-attempt":
+            service = ExecutionService(store, None, ".", ".", ".")
+            outcome = service.get_attempt(actor, args.attempt_id, now)
+        elif args.command == "execute-attempt":
+            if not (
+                args.delegist_bin and args.target_root
+                and args.adapter_executable and args.workspaces_root
+            ):
+                return _emit(
+                    {"ok": False, "code": "adapter_not_configured",
+                     "detail": "delegist bin, target root, adapter executable and workspaces root are required"},
+                    2,
+                )
+            service = ExecutionService(
+                store,
+                DelegistAdapter(args.delegist_bin),
+                args.target_root,
+                args.adapter_executable,
+                args.workspaces_root,
+            )
+            outcome = service.execute(
+                actor, args.command_id, _load_payload_file(args.payload_file), now,
+                reason=args.reason,
+            )
+            if outcome.get("state") == "held":
+                outcome = {**outcome, "ok": False}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

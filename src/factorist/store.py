@@ -121,6 +121,10 @@ class DuplicateRequest(StoreError):
     code = "duplicate_request"
 
 
+class SelectorMismatch(StoreError):
+    code = "selector_mismatch"
+
+
 def parse_time(value):
     """Parse an ISO-8601 timestamp (accepting trailing Z) to aware UTC."""
     if isinstance(value, datetime):
@@ -480,6 +484,35 @@ CREATE TABLE IF NOT EXISTS pauses (
     updated_by TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attempts (
+    attempt_id TEXT PRIMARY KEY,
+    admission_id TEXT NOT NULL,
+    intent_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    selector TEXT NOT NULL,
+    receipt_status TEXT,
+    dispatcher_exit INTEGER,
+    adapter_exit INTEGER,
+    receipt_digest TEXT,
+    report_ref TEXT,
+    report_digest TEXT,
+    identity_evidence TEXT,
+    tree_digest_before TEXT NOT NULL,
+    tree_digest_after TEXT,
+    patch_digest TEXT,
+    patch_paths_json TEXT NOT NULL DEFAULT '[]',
+    hold_reasons_json TEXT NOT NULL DEFAULT '[]',
+    launched_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TRIGGER IF NOT EXISTS attempts_no_delete BEFORE DELETE ON attempts
+BEGIN SELECT RAISE(ABORT, 'attempts are retained'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -517,9 +550,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 7:
+        if existing_version > 8:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 7"
+                f"store schema version {existing_version} is newer than supported version 8"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -528,8 +561,8 @@ class RequestStore:
         self._migrate_plans_creator_column()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 7:
-            self._conn.execute("PRAGMA user_version=7")
+        if version < 8:
+            self._conn.execute("PRAGMA user_version=8")
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -677,6 +710,15 @@ class RequestStore:
             },
             "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
             "pauses": {"product_id", "paused", "updated_by", "updated_at"},
+            "attempts": {
+                "attempt_id", "admission_id", "intent_id", "request_id",
+                "plan_id", "work_id", "product_id", "state", "selector",
+                "receipt_status", "dispatcher_exit", "adapter_exit",
+                "receipt_digest", "report_ref", "report_digest",
+                "identity_evidence", "tree_digest_before", "tree_digest_after",
+                "patch_digest", "patch_paths_json", "hold_reasons_json",
+                "launched_by", "grant_id", "created_at", "finished_at",
+            },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
                 "outcome_version", "outcome_sequence",
@@ -2801,6 +2843,212 @@ class RequestStore:
             del entry["reason_refs_json"]
             results.append(entry)
         return results
+
+    # -- isolated execution attempts (P06) --------------------------------------
+
+    def create_attempt_prepared(self, actor, command_id, payload, now, reason=None, command_digest=None):
+        """Record attempt intent before crossing the process boundary."""
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            for field in ("admission_id", "intent_id", "request_id", "plan_id", "work_id", "product_id", "selector"):
+                if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if not self._is_digest(payload.get("tree_digest_before")):
+                raise InvalidPayload("payload.tree_digest_before must be 64 lowercase hex chars")
+            authorize(actor, "execute", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        ledger_digest = command_digest or digest
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, ledger_digest, now)
+            if seen is not None:
+                outcome = {
+                    "attempt_id": f"attempt-{seen['outcome_sequence']}",
+                    "state": "prepared",
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            intent = conn.execute(
+                "SELECT * FROM dispatch_intents WHERE intent_id = ?", (payload["intent_id"],)
+            ).fetchone()
+            if (
+                intent is None
+                or intent["state"] != "prepared"
+                or intent["admission_id"] != payload["admission_id"]
+                or intent["plan_id"] != payload["plan_id"]
+                or intent["work_id"] != payload["work_id"]
+                or intent["product_id"] != payload["product_id"]
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    NotFound("dispatch intent not found"),
+                )
+            sequence = self._next_fact_seq(conn)
+            attempt_id = f"attempt-{sequence}"
+            conn.execute(
+                "INSERT INTO attempts (attempt_id, admission_id, intent_id, request_id,"
+                " plan_id, work_id, product_id, state, selector, tree_digest_before,"
+                " launched_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?)",
+                (
+                    attempt_id, payload["admission_id"], payload["intent_id"],
+                    payload["request_id"], payload["plan_id"], payload["work_id"],
+                    payload["product_id"], payload["selector"],
+                    payload["tree_digest_before"], actor.principal_id,
+                    actor.grant_id, now_s,
+                ),
+            )
+            self._append_fact(
+                conn, request_id=payload["request_id"], kind="attempt_prepared",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=attempt_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, ledger_digest, payload["request_id"], 0, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "attempt_id": attempt_id,
+            "state": "prepared",
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def classify_attempt(self, actor, attempt_id, classification, now, reason=None):
+        """Record the classified outcome; intent state follows the attempt."""
+        try:
+            self._validate_reason(reason)
+            authorize(actor, "execute", classification.get("product_id"), now)
+        except StoreError as exc:
+            audit_id = f"attempt:{attempt_id}"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if row is None or row["product_id"] != classification.get("product_id"):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"attempt:{attempt_id}", now,
+                    NotFound(f"attempt {attempt_id} not found"),
+                )
+            if row["state"] != "prepared":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"attempt:{attempt_id}", now,
+                    InvalidPayload(f"attempt {attempt_id} already classified as {row['state']}"),
+                )
+            new_state = classification["state"]
+            conn.execute(
+                "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
+                " adapter_exit = ?, receipt_digest = ?, report_ref = ?, report_digest = ?,"
+                " identity_evidence = ?, tree_digest_after = ?, patch_digest = ?,"
+                " patch_paths_json = ?, hold_reasons_json = ?, finished_at = ?"
+                " WHERE attempt_id = ?",
+                (
+                    new_state, classification.get("receipt_status"),
+                    classification.get("dispatcher_exit"), classification.get("adapter_exit"),
+                    classification.get("receipt_digest"), classification.get("report_ref"),
+                    classification.get("report_digest"), classification.get("identity_evidence"),
+                    classification.get("tree_digest_after"), classification.get("patch_digest"),
+                    json.dumps(classification.get("patch_paths") or [], sort_keys=True),
+                    json.dumps(classification.get("hold_reasons") or [], sort_keys=True),
+                    now_s, attempt_id,
+                ),
+            )
+            intent_state = "held" if new_state == "held" else "completed"
+            conn.execute(
+                "UPDATE dispatch_intents SET state = ? WHERE intent_id = ?",
+                (intent_state, row["intent_id"]),
+            )
+            self._append_fact(
+                conn, request_id=row["request_id"],
+                kind="attempt_held" if new_state == "held" else "attempt_classified",
+                actor=actor, command_id=f"classify:{attempt_id}",
+                digest=payload_digest(classification, 0), before=0,
+                after=1 if new_state == "completed" else 2,
+                reason=reason, now_s=now_s, entity_id=attempt_id,
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return self.get_attempt(actor, attempt_id, now)
+
+    def get_attempt(self, actor, attempt_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"attempt:{attempt_id}", now, exc) from exc
+        row = self._conn.execute(
+            "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"attempt:{attempt_id}", now,
+                NotFound(f"attempt {attempt_id} not found"),
+            )
+        result = dict(row)
+        result["patch_paths"] = json.loads(row["patch_paths_json"])
+        result["hold_reasons"] = json.loads(row["hold_reasons_json"])
+        del result["patch_paths_json"], result["hold_reasons_json"]
+        return result
+
+    def get_intent_by_admission(self, admission_id):
+        """Host-internal intent lookup (no actor scope; callers authorize)."""
+        row = self._conn.execute(
+            "SELECT * FROM dispatch_intents WHERE admission_id = ?", (admission_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def attempt_by_sequence(self, sequence):
+        """Host-internal lookup by fact sequence (replay discrimination)."""
+        row = self._conn.execute(
+            "SELECT * FROM attempts WHERE attempt_id = ?", (f"attempt-{sequence}",)
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["patch_paths"] = json.loads(row["patch_paths_json"])
+        result["hold_reasons"] = json.loads(row["hold_reasons_json"])
+        del result["patch_paths_json"], result["hold_reasons_json"]
+        return result
+
+    def find_attempt_by_work(self, plan_id, work_id):
+        """Host-internal lookup (no actor scope; callers authorize)."""
+        row = self._conn.execute(
+            "SELECT * FROM attempts WHERE plan_id = ? AND work_id = ?"
+            " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER) DESC LIMIT 1",
+            (plan_id, work_id),
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     # -- operator inspection --------------------------------------------------
 

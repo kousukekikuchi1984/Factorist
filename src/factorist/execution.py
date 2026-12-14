@@ -1,0 +1,429 @@
+"""One isolated Delegist attempt (P06).
+
+Admission (P05) reserved the slot and recorded dispatch intent.
+Execution revalidates authorization, pause, selector, and target
+state, records the attempt before crossing the process boundary,
+invokes the real Delegist CLI exactly once against an isolated
+copy of the trial target, then classifies the receipt — keeping
+dispatcher exit, adapter exit, execution status, selector/identity
+evidence, path authorization, and patch digests as separate fields.
+Anything uncertain is held; nothing is retried here (P07 owns
+reconciliation/disposition). Launch counts are always verifiable
+outside the host (the adapter's own launch log in the runner).
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .store import (
+    AdmissionDenied,
+    ChangedPayload,
+    DuplicateRequest,
+    InvalidPayload,
+    SelectorMismatch,
+    authorize,
+    payload_digest,
+)
+
+RECEIPT_EXIT = {"completed": 0, "failed": 1, "unknown": 2}
+HEX = re.compile(r"\A[0-9a-f]+\Z")
+
+
+class DelegistAdapter:
+    """Runs the pinned Delegist binary exactly once per call."""
+
+    def __init__(self, binary):
+        self.binary = str(binary)
+
+    def run_once(self, argv, env, timeout=600):
+        return subprocess.run(
+            argv, capture_output=True, text=True, env=env, timeout=timeout
+        )
+
+
+def _digest_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def tree_snapshot(root):
+    """Map relative path -> sha256 for every file outside .git."""
+    root = Path(root)
+    snapshot = {}
+    for path in sorted(root.rglob("*")):
+        if ".git" in path.relative_to(root).parts:
+            continue
+        if path.is_file() and not path.is_symlink():
+            snapshot[path.relative_to(root).as_posix()] = _digest_file(path)
+    return snapshot
+
+
+def _tree_digest(snapshot):
+    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _git(root, args):
+    result = subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+def _path_allowed(path, allowed):
+    for entry in allowed:
+        if path == entry or path.startswith(entry.rstrip("/") + "/"):
+            return True
+    return False
+
+
+class ExecutionService:
+    def __init__(self, store, delegist_adapter, target_root, adapter_executable_path, workspaces_root):
+        # delegist_adapter: object with .run_once(argv, env, timeout) and
+        # optionally .binary. Real CLI in production; fake in unit tests.
+        self.store = store
+        self.adapter = delegist_adapter
+        self.target_root = Path(target_root)
+        self.adapter_executable_path = Path(adapter_executable_path)
+        self.workspaces_root = Path(workspaces_root)
+
+    def execute(self, actor, command_id, payload, now, reason=None):
+        if not isinstance(payload, dict):
+            raise self.store._deny(
+                actor, command_id, now, InvalidPayload("execute payload must be an object")
+            )
+        for field in ("admission_id", "plan_id", "work_id", "product_id"):
+            if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                raise self.store._deny(
+                    actor, command_id, now,
+                    InvalidPayload(f"payload.{field} must be a non-empty string"),
+                )
+        try:
+            authorize(actor, "execute", payload["product_id"], now)
+        except Exception as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
+        caller_digest = payload_digest(payload, 0)
+        prior = self.store.find_command_outcome(actor, command_id)
+        if prior is not None:
+            if prior["payload_digest"] != caller_digest:
+                raise self.store._deny(
+                    actor, command_id, now,
+                    ChangedPayload(
+                        f"command {command_id} already used with a changed payload"
+                    ),
+                )
+            attempt = self.store.attempt_by_sequence(prior["outcome_sequence"])
+            if attempt is None:
+                raise self.store._deny(
+                    actor, command_id, now,
+                    ChangedPayload(
+                        f"command {command_id} was already used for another operation"
+                    ),
+                )
+            return {**attempt, "replayed": True}
+        admission = self.store.get_admission(actor, payload["admission_id"], now)
+        if (
+            admission["plan_id"] != payload["plan_id"]
+            or admission["work_id"] != payload["work_id"]
+            or admission["product_id"] != payload["product_id"]
+        ):
+            from .store import NotFound
+
+            raise self.store._deny(
+                actor, command_id, now, NotFound("admission not found")
+            )
+        selector = payload.get("selector") or admission["selector"]
+        if selector != admission["selector"]:
+            raise self.store._deny(
+                actor, command_id, now,
+                SelectorMismatch(
+                    f"requested selector {selector!r} != admitted {admission['selector']!r}"
+                ),
+            )
+        authorization = self.store.run_authorization(
+            payload["work_id"], plan_id=payload["plan_id"]
+        )
+        if not authorization["authorized"]:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    f"run not authorized: {authorization['reason']}",
+                    reason=authorization["reason"],
+                ),
+            )
+        if self.store.is_paused(payload["product_id"]):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied("admission paused for this product", reason="paused"),
+            )
+        intent = self.store.get_intent_by_admission(admission["admission_id"])
+        if intent is None or intent["state"] != "prepared":
+            raise self.store._deny(
+                actor, command_id, now,
+                DuplicateRequest("dispatch intent is not in prepared state"),
+            )
+        if self.store.find_attempt_by_work(payload["plan_id"], payload["work_id"]) is not None:
+            raise self.store._deny(
+                actor, command_id, now,
+                DuplicateRequest("an attempt already exists for this work item"),
+            )
+        expected_base = payload.get("expected_base_commit")
+        if not (
+            isinstance(expected_base, str)
+            and HEX.match(expected_base)
+            and len(expected_base) in (40, 64)
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.expected_base_commit must be a full commit ID"),
+            )
+        code, head, _err = _git(self.target_root, ["rev-parse", "HEAD"])
+        if code != 0:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied("trial target is not a git checkout", reason="target_not_git"),
+            )
+        if head != expected_base:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "trial target HEAD does not match the expected base commit",
+                    reason="base_commit_mismatch",
+                ),
+            )
+        code, status, _err = _git(self.target_root, ["status", "--porcelain"])
+        if code != 0 or status:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied("trial target is not clean", reason="target_not_clean"),
+            )
+        allowed_paths = payload.get("allowed_paths") or []
+        if not isinstance(allowed_paths, list) or not all(
+            isinstance(p, str) and p.strip() for p in allowed_paths
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.allowed_paths must be a list of strings"),
+            )
+        timeout = payload.get("timeout_seconds", 600)
+        if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.timeout_seconds must be a positive integer"),
+            )
+
+        delegist_binary = getattr(self.adapter, "binary", None)
+        if not delegist_binary or not (
+            Path(delegist_binary).is_file() and os.access(delegist_binary, os.X_OK)
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "Delegist binary is not configured or not executable",
+                    reason="adapter_not_configured",
+                ),
+            )
+        attempt_key = re.sub(r"[^A-Za-z0-9._-]", "-", f"{payload['plan_id']}-{payload['work_id']}")
+        attempt_root = self.workspaces_root / attempt_key
+        if attempt_root.exists():
+            raise self.store._deny(
+                actor, command_id, now,
+                DuplicateRequest("isolated attempt workspace already exists"),
+            )
+        worker = attempt_root / "worker"
+        home = attempt_root / "home"
+        bin_dir = attempt_root / "bin"
+        self.workspaces_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self.target_root, worker)
+        home.mkdir(parents=True)
+        bin_dir.mkdir(parents=True)
+        adapter_copy = bin_dir / admission["adapter_executable"]
+        shutil.copy2(self.adapter_executable_path, adapter_copy)
+        adapter_copy.chmod(0o755)
+        prompt_path = attempt_root / "prompt.txt"
+        prompt_text = payload.get("prompt") or (
+            "Implement the approved change in this isolated copy. "
+            f"Only modify: {', '.join(allowed_paths) or '(nothing)'}.\n"
+            "Preserve full commit IDs in storage.\n"
+        )
+        prompt_path.write_text(prompt_text, encoding="utf-8")
+
+        before = tree_snapshot(worker)
+        prepared = self.store.create_attempt_prepared(
+            actor,
+            command_id,
+            {
+                "admission_id": admission["admission_id"],
+                "intent_id": intent["intent_id"],
+                "request_id": admission["request_id"],
+                "plan_id": payload["plan_id"],
+                "work_id": payload["work_id"],
+                "product_id": payload["product_id"],
+                "selector": selector,
+                "tree_digest_before": _tree_digest(before),
+            },
+            now,
+            reason=reason,
+            command_digest=caller_digest,
+        )
+        attempt_id = prepared["attempt_id"]
+
+        argv = [
+            str(getattr(self.adapter, "binary", "delegist")),
+            "run",
+            "--agent", admission["launcher_agent"],
+            "--task", f"factorist-{payload['work_id'].lower()}",
+            "--cwd", str(worker),
+            "--prompt-file", str(prompt_path),
+            "--model", selector,
+        ]
+        env = {"HOME": str(home), "PATH": str(bin_dir)}
+        timed_out = False
+        stdout = ""
+        dispatcher_exit = None
+        try:
+            completed = self.adapter.run_once(argv, env, timeout=timeout)
+            stdout = completed.stdout or ""
+            dispatcher_exit = completed.returncode
+        except subprocess.TimeoutExpired as exc:
+            timed_out = True
+            stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+
+        receipt = None
+        try:
+            parsed = json.loads(stdout) if stdout.strip() else None
+            if isinstance(parsed, dict):
+                receipt = parsed
+        except (json.JSONDecodeError, ValueError):
+            receipt = None
+        status = receipt.get("status") if receipt else None
+        if (
+            timed_out
+            or receipt is None
+            or status not in RECEIPT_EXIT
+            or (dispatcher_exit is not None and RECEIPT_EXIT[status] != dispatcher_exit)
+        ):
+            execution = "unknown"
+        else:
+            execution = status
+        receipt_digest = (
+            hashlib.sha256(stdout.encode("utf-8")).hexdigest() if stdout else None
+        )
+
+        identity = "missing"
+        report_ref = None
+        report_digest = None
+        adapter_exit = None
+        if receipt is not None:
+            receipt_exit = receipt.get("exit_code")
+            if isinstance(receipt_exit, int) and not isinstance(receipt_exit, bool):
+                adapter_exit = receipt_exit
+        substitution = False
+        raw_ref = receipt.get("report") if receipt else None
+        if isinstance(raw_ref, str) and raw_ref and not Path(raw_ref).is_absolute():
+            candidate = (home / raw_ref).resolve()
+            if not (candidate.is_relative_to(home.resolve()) and candidate.is_file()):
+                # Delegist stores reports under its platform data dir
+                # inside HOME; match by the ref's trailing path parts.
+                suffix = Path(raw_ref)
+                matches = sorted(
+                    p
+                    for p in home.rglob(suffix.name)
+                    if p.is_file()
+                    and p.resolve().is_relative_to(home.resolve())
+                    and str(p).endswith(str(suffix))
+                )
+                candidate = matches[0].resolve() if matches else candidate
+            if candidate.is_relative_to(home.resolve()) and candidate.is_file():
+                data = candidate.read_bytes()
+                if len(data) <= 1024 * 1024:
+                    report_ref = raw_ref
+                    report_digest = hashlib.sha256(data).hexdigest()
+                    try:
+                        report = json.loads(data.decode("utf-8"))
+                    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                        report = None
+                    if isinstance(report, dict):
+                        identity = "present"
+                        if adapter_exit is None:
+                            exit_code_value = report.get("exit_code")
+                            if isinstance(exit_code_value, int) and not isinstance(exit_code_value, bool):
+                                adapter_exit = exit_code_value
+                        model_selection = report.get("model_selection") or {}
+                        if isinstance(model_selection, dict):
+                            if model_selection.get("requested") not in (None, selector):
+                                substitution = True
+                            if model_selection.get("selected_after") not in (None, selector):
+                                substitution = True
+                            if model_selection.get("compliance") == "violation":
+                                substitution = True
+                            if model_selection.get("first_effective_mismatch"):
+                                substitution = True
+                        usage = report.get("worker_usage") or {}
+                        if isinstance(usage, dict) and usage.get("requested_model") not in (None, selector):
+                            substitution = True
+
+        after = tree_snapshot(worker)
+        changed = sorted(
+            path for path in set(before) | set(after) if before.get(path) != after.get(path)
+        )
+        patch_digest = hashlib.sha256(
+            json.dumps(
+                [
+                    {"path": p, "before": before.get(p), "after": after.get(p)}
+                    for p in changed
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        unauthorized = [p for p in changed if not _path_allowed(p, allowed_paths)]
+
+        hold_reasons = []
+        if execution == "unknown":
+            hold_reasons.append("unknown_outcome")
+        if identity == "missing":
+            hold_reasons.append("missing_identity_evidence")
+        if substitution:
+            hold_reasons.append("model_substitution")
+        if unauthorized:
+            hold_reasons.append("unauthorized_paths")
+        if hold_reasons:
+            state = "held"
+        elif execution == "completed":
+            state = "completed"
+        else:
+            state = "failed"
+
+        classified = self.store.classify_attempt(
+            actor,
+            attempt_id,
+            {
+                "product_id": payload["product_id"],
+                "state": state,
+                "receipt_status": execution,
+                "dispatcher_exit": dispatcher_exit,
+                "adapter_exit": adapter_exit,
+                "receipt_digest": receipt_digest,
+                "report_ref": report_ref,
+                "report_digest": report_digest,
+                "identity_evidence": identity,
+                "tree_digest_after": _tree_digest(after),
+                "patch_digest": patch_digest,
+                "patch_paths": changed,
+                "hold_reasons": hold_reasons,
+            },
+            now,
+            reason=reason,
+        )
+        return {**classified, "launches": 1, "unauthorized_paths": unauthorized}
+
+    def get_attempt(self, actor, attempt_id, now):
+        return self.store.get_attempt(actor, attempt_id, now)
