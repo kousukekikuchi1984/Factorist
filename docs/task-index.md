@@ -17,7 +17,7 @@ this index only points at entry points. Steps whose entry points say
 | F08 | [#9](https://github.com/kousukekikuchi1984/Factorist/issues/9) | Recovery from lost receipts / interruption | `tests/integration_host.py`, `tests/run_integration_recovery.py`, `tests/test_recovery_host.py` |
 | F09 | [#10](https://github.com/kousukekikuchi1984/Factorist/issues/10) | Resume from Contextist after handoff | `tests/integration_host.py`, `tests/run_integration_handoff.py`, `tests/test_handoff_host.py` |
 | F10 | [#11](https://github.com/kousukekikuchi1984/Factorist/issues/11) | Duplicate requests and last-slot contention | `tests/contention_host.py`, `tests/run_integration_contention.py`, `tests/test_contention_host.py` |
-| F11 | [#12](https://github.com/kousukekikuchi1984/Factorist/issues/12) | Compatibility and contract regression detection in CI | defined by the issue |
+| F11 | [#12](https://github.com/kousukekikuchi1984/Factorist/issues/12) | Compatibility and contract regression detection in CI | `workspace/compatibility.json`, `tests/compatibility_host.py`, `tests/run_compatibility.py`, `tests/test_compatibility_host.py`, `tests/fixtures/contract-expectations.json` |
 | F12 | [#13](https://github.com/kousukekikuchi1984/Factorist/issues/13) | Limited-trial readiness and recovery procedures | defined by the issue |
 
 Start with `AGENTS.md` for reading order, write boundaries, fetching,
