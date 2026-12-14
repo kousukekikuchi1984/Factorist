@@ -87,7 +87,9 @@ class StoreTestCase(unittest.TestCase):
 class CreateAndRestartTest(StoreTestCase):
     def test_create_and_restart_compare_ids_and_versions(self):
         store = self.open_store()
-        outcome = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        outcome = store.create_request(
+            self.actor(), "cmd-1", dict(PAYLOAD), NOW, reason="trial request"
+        )
         self.assertEqual(outcome["request_id"], "R1")
         self.assertEqual(outcome["version"], 1)
         self.assertFalse(outcome["replayed"])
@@ -104,6 +106,8 @@ class CreateAndRestartTest(StoreTestCase):
         facts = reopened.list_facts("R1")
         self.assertEqual(len(facts), 1)
         self.assertEqual(facts[0]["actor_id"], "alice")
+        self.assertEqual(facts[0]["actor_kind"], "human")
+        self.assertEqual(facts[0]["reason"], "trial request")
         self.assertEqual(facts[0]["grant_id"], "grant-alice-1")
         pending = reopened.list_pending_operations()
         self.assertEqual(len(pending), 1)
@@ -354,6 +358,9 @@ class CrashAtomicityTest(StoreTestCase):
 
 class ConcurrencyTest(StoreTestCase):
     def test_concurrent_duplicate_commands_mutate_once(self):
+        # Initialize the database once up front so the barrier races the
+        # commands (BEGIN IMMEDIATE serialization), not schema setup.
+        RequestStore(self.db).close()
         barrier = threading.Barrier(2)
         outcomes = []
         errors = []
@@ -414,6 +421,7 @@ class CliTest(StoreTestCase):
             "--request-id", "R1",
             "--product", "factorist",
             "--title", "Shorten manifest display",
+            "--reason", "trial request",
         )
         self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
         created_doc = json.loads(created.stdout)
@@ -445,6 +453,7 @@ class CliTest(StoreTestCase):
         self.assertIn(
             "unknown_principal", [row["code"] for row in store.list_audit()]
         )
+        self.assertEqual(store.list_facts()[0]["reason"], "trial request")
 
 
 if __name__ == "__main__":

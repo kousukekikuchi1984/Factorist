@@ -30,6 +30,7 @@ correlation ID and still returns the original outcome.
 import hashlib
 import json
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -78,6 +79,10 @@ class StaleVersion(StoreError):
 
 class RequestExists(StoreError):
     code = "request_exists"
+
+
+class SchemaIncompatible(StoreError):
+    code = "schema_incompatible"
 
 
 def parse_time(value):
@@ -269,16 +274,66 @@ class RequestStore:
     def __init__(self, path, fault_hook=None):
         self.path = str(path)
         self._fault_hook = fault_hook or (lambda point: None)
-        self._conn = sqlite3.connect(self.path, isolation_level=None)
+        self._conn = sqlite3.connect(self.path, isolation_level=None, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=FULL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.execute("PRAGMA busy_timeout=5000")
-        self._conn.executescript(SCHEMA)
+        self._init_schema()
+        self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version == 0:
             self._conn.execute("PRAGMA user_version=1")
+
+    def _init_schema(self):
+        # Two processes opening a brand-new database concurrently can
+        # race WAL/schema setup; retry briefly on lock contention.
+        delay = 0.02
+        for attempt in range(20):
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+                self._conn.execute("PRAGMA synchronous=FULL")
+                self._conn.execute("PRAGMA foreign_keys=ON")
+                self._conn.executescript(SCHEMA)
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 19:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 0.5)
+
+    def _check_schema_columns(self):
+        expected = {
+            "requests": {
+                "request_id", "product_id", "title", "state", "version",
+                "created_at", "updated_at",
+            },
+            "facts": {
+                "sequence", "request_id", "kind", "actor_id", "actor_kind",
+                "grant_id", "command_id", "correlation_id", "payload_digest",
+                "before_version", "after_version", "reason", "created_at",
+            },
+            "pending_operations": {
+                "operation_id", "operation_type", "status", "request_id",
+                "product_id", "created_sequence", "created_at",
+            },
+            "idempotencies": {
+                "principal_id", "command_id", "payload_digest", "request_id",
+                "outcome_version", "outcome_sequence",
+            },
+            "audit": {
+                "id", "created_at", "external_id", "principal_id",
+                "command_id", "code",
+            },
+        }
+        for table, columns in expected.items():
+            actual = {
+                row[1] for row in self._conn.execute(f"PRAGMA table_info({table})")
+            }
+            missing = columns - actual
+            if missing:
+                raise SchemaIncompatible(
+                    f"store schema in {table} is missing columns {sorted(missing)}; "
+                    "refusing to open an incompatible database"
+                )
 
     def close(self):
         self._conn.close()
@@ -334,13 +389,20 @@ class RequestStore:
         head_sequence, replayed.
         """
         correlation_id = correlation_id or command_id
-        if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
-            raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
         try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload(
+                    "command_id must be a non-empty string of at most 200 chars"
+                )
+            if not isinstance(correlation_id, str) or len(correlation_id) > 200:
+                raise InvalidPayload("correlation_id exceeds 200 characters")
+            if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
+                raise InvalidPayload("reason must be a string of at most 200 characters")
             self._validate_create_payload(payload)
             authorize(actor, "create_request", payload["product_id"], now)
         except StoreError as exc:
-            raise self._deny(actor, command_id, now, exc) from exc
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
         digest = payload_digest(payload, expected_version)
         now_s = format_time(now)
         conn = self._conn
@@ -460,7 +522,10 @@ class RequestStore:
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
-                conn.execute("ROLLBACK")
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
             raise
         return {
             "request_id": payload["request_id"],
@@ -490,7 +555,12 @@ class RequestStore:
                 raise InvalidPayload(f"payload.{field} exceeds 200 characters")
 
     def get_request(self, actor, request_id, now):
-        """Read a request by ID at its recorded sequence (grant-checked)."""
+        """Read a request by ID at its recorded sequence (grant-checked).
+
+        ``sequence`` is the request's last fact; ``head_sequence`` is
+        the live global head at read time (unlike create outcomes,
+        whose head is the stored outcome sequence).
+        """
         try:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
