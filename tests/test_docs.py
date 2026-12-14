@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ["README.md", "AGENTS.md", "docs/task-index.md", "workspace/README.md"]
+DOCS = [
+    "README.md",
+    "AGENTS.md",
+    "docs/task-index.md",
+    "workspace/README.md",
+    "docs/limited-trial-runbook.md",
+]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
 
@@ -52,6 +58,29 @@ class DocsTest(unittest.TestCase):
         self.assertIn("write boundar", lowered)
         self.assertIn("worktree", lowered)
         self.assertIn("separate clone", lowered)
+
+    def test_runbook_covers_required_topics(self):
+        runbook = read("docs/limited-trial-runbook.md").lower()
+        for topic in [
+            "ownership",
+            "budget",
+            "destination",
+            "effective model",
+            "billing account",
+            "retention",
+            "stop condition",
+            "credential revocation",
+            "reconciliation",
+        ]:
+            self.assertIn(topic, runbook, topic)
+
+    def test_runbook_separates_simulated_from_open_and_authorizes_nothing(self):
+        runbook = read("docs/limited-trial-runbook.md").lower()
+        normalized = " ".join(runbook.split())
+        self.assertIn("simulated results", normalized)
+        self.assertIn("open questions", normalized)
+        self.assertIn("does not authorize a trial", normalized)
+        self.assertIn("synthetic", normalized)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
