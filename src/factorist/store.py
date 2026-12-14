@@ -2643,6 +2643,20 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("plan was rejected", reason="plan_rejected"),
                 )
+            existing_attempt = conn.execute(
+                "SELECT disposition FROM attempts WHERE plan_id = ? AND work_id = ?"
+                " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER) DESC LIMIT 1",
+                (payload["plan_id"], payload["work_id"]),
+            ).fetchone()
+            if existing_attempt is not None and existing_attempt["disposition"] != "never_started":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    DuplicateRequest(
+                        "an attempt already exists for this work item",
+                        reason="duplicate_request",
+                    ),
+                )
             paused = conn.execute(
                 "SELECT paused FROM pauses WHERE product_id = ?", (payload["product_id"],)
             ).fetchone()
@@ -2924,6 +2938,17 @@ class RequestStore:
                     actor, command_id, now,
                     NotFound("dispatch intent not found"),
                 )
+            existing_attempt = conn.execute(
+                "SELECT disposition FROM attempts WHERE plan_id = ? AND work_id = ?"
+                " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER) DESC LIMIT 1",
+                (payload["plan_id"], payload["work_id"]),
+            ).fetchone()
+            if existing_attempt is not None and existing_attempt["disposition"] != "never_started":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    DuplicateRequest("an attempt already exists for this work item"),
+                )
             sequence = self._next_fact_seq(conn)
             attempt_id = f"attempt-{sequence}"
             conn.execute(
@@ -3106,6 +3131,10 @@ class RequestStore:
     def request_stop(self, actor, command_id, payload, now, reason=None):
         attempt_id = payload.get("attempt_id") if isinstance(payload, dict) else None
         row = self._attempt_for_command(actor, command_id, attempt_id, "stop_attempt", now)
+        try:
+            self._validate_reason(reason)
+        except StoreError as exc:
+            raise self._deny(actor, command_id, now, exc) from exc
         digest = payload_digest(payload, 0)
         now_s = format_time(now)
         conn = self._conn
@@ -3125,15 +3154,24 @@ class RequestStore:
                 "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
             ).fetchone()
             if row["stop_requested_at"] is not None:
+                prior_fact = conn.execute(
+                    "SELECT sequence FROM facts WHERE kind = 'stop_requested' AND entity_id = ?"
+                    " ORDER BY sequence LIMIT 1",
+                    (attempt_id,),
+                ).fetchone()
+                prior_sequence = prior_fact["sequence"] if prior_fact else 0
+                self._ledger_insert(
+                    conn, actor, command_id, digest, row["request_id"], 0, prior_sequence
+                )
                 outcome = {
                     "attempt_id": attempt_id,
                     "stop_requested": True,
-                    "sequence": None,
+                    "sequence": prior_sequence,
                     "replayed": True,
                 }
                 conn.execute("COMMIT")
                 return outcome
-            if row["state"] not in ("prepared", "held"):
+            if row["state"] not in ("prepared", "held", "failed"):
                 conn.execute("ROLLBACK")
                 raise self._deny(
                     actor, command_id, now,
@@ -3198,6 +3236,40 @@ class RequestStore:
                     actor, command_id, now,
                     InvalidPayload("stop must be requested before containment confirmation"),
                 )
+            if row["disposition"] is not None or row["state"] not in (
+                "prepared", "held", "failed",
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    InvalidPayload(
+                        f"attempt {attempt_id} is {row['state']}; containment not applicable"
+                    ),
+                )
+            if row["containment_state"] == "confirmed" and not contained:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    InvalidPayload("containment already confirmed; cannot flip to failed"),
+                )
+            if row["containment_state"] == "confirmed" and contained:
+                prior_fact = conn.execute(
+                    "SELECT sequence FROM facts WHERE kind = 'containment_confirmed'"
+                    " AND entity_id = ? ORDER BY sequence LIMIT 1",
+                    (attempt_id,),
+                ).fetchone()
+                prior_sequence = prior_fact["sequence"] if prior_fact else 0
+                self._ledger_insert(
+                    conn, actor, command_id, digest, row["request_id"], 1, prior_sequence
+                )
+                outcome = {
+                    "attempt_id": attempt_id,
+                    "containment_state": "confirmed",
+                    "sequence": prior_sequence,
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
             state = "confirmed" if contained else "failed"
             conn.execute(
                 "UPDATE attempts SET containment_state = ? WHERE attempt_id = ?",
@@ -3236,18 +3308,37 @@ class RequestStore:
         try:
             if not isinstance(inspection, dict):
                 raise InvalidPayload("payload.inspection must be an object")
+            unknown_keys = set(inspection) - {
+                "launches", "descendants", "changed_paths",
+                "report_present", "external_effects_checked",
+            }
+            if unknown_keys:
+                raise InvalidPayload(f"inspection has unknown fields: {sorted(unknown_keys)}")
             launches = inspection.get("launches")
             if isinstance(launches, bool) or not isinstance(launches, int) or launches < 0:
                 raise InvalidPayload("inspection.launches must be a non-negative integer")
             descendants = inspection.get("descendants")
             if not isinstance(descendants, list) or not all(
-                isinstance(d, dict) and isinstance(d.get("pid"), int) and isinstance(d.get("alive"), bool)
+                isinstance(d, dict)
+                and set(d) == {"pid", "alive"}
+                and isinstance(d.get("pid"), int)
+                and not isinstance(d.get("pid"), bool)
+                and d["pid"] > 0
+                and isinstance(d.get("alive"), bool)
                 for d in descendants
             ):
-                raise InvalidPayload("inspection.descendants must be [{pid, alive}]")
+                raise InvalidPayload("inspection.descendants must be [{pid>0, alive}]")
             changed = inspection.get("changed_paths")
-            if not isinstance(changed, list) or not all(isinstance(c, str) for c in changed):
-                raise InvalidPayload("inspection.changed_paths must be a list of strings")
+            if not isinstance(changed, list) or not all(
+                isinstance(c, str) and c.strip() and not c.startswith("/")
+                and ".." not in Path(c).parts
+                for c in changed
+            ):
+                raise InvalidPayload("inspection.changed_paths must be relative paths")
+            inspection = {
+                **inspection,
+                "changed_paths": list(dict.fromkeys(changed)),
+            }
             if not isinstance(inspection.get("report_present"), bool):
                 raise InvalidPayload("inspection.report_present must be a boolean")
             if not isinstance(inspection.get("external_effects_checked"), bool):
@@ -3270,6 +3361,20 @@ class RequestStore:
                 }
                 conn.execute("COMMIT")
                 return outcome
+            current_row = conn.execute(
+                "SELECT state, disposition FROM attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+            if current_row["disposition"] is not None or current_row["state"] not in (
+                "prepared", "held", "failed",
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    InvalidPayload(
+                        f"attempt {attempt_id} is {current_row['state']}; inspection not applicable"
+                    ),
+                )
             conn.execute(
                 "UPDATE attempts SET inspection_json = ? WHERE attempt_id = ?",
                 (json.dumps(inspection, sort_keys=True), attempt_id),
@@ -3296,20 +3401,50 @@ class RequestStore:
             "replayed": False,
         }
 
-    def reconcile_readiness(self, attempt_id):
+    def reconcile_readiness(self, attempt_id, disposition=None):
         """Host-internal prerequisite snapshot for disposition choices."""
         row = self._conn.execute(
             "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
         ).fetchone()
         if row is None:
-            return {"exists": False}
+            return {"exists": False, "can_reconcile": False, "missing": ["attempt"]}
         inspection = json.loads(row["inspection_json"]) if row["inspection_json"] else None
+        recorded_paths = set(json.loads(row["patch_paths_json"]))
+        alive = [d for d in (inspection or {}).get("descendants", []) if d.get("alive")]
         never_started_ok = bool(
             inspection
             and inspection.get("launches") == 0
             and inspection.get("changed_paths") == []
             and inspection.get("report_present") is False
+            and row["receipt_status"] is None
+            and row["dispatcher_exit"] is None
+            and row["report_ref"] is None
+            and not recorded_paths
+            and not alive
+            and inspection.get("external_effects_checked") is True
         )
+        missing = []
+        if row["disposition"] is not None:
+            missing.append("already_reconciled")
+        if row["state"] == "completed":
+            if disposition is not None and disposition != "accept_outcome":
+                missing.append("completed_requires_accept_outcome")
+        else:
+            if row["containment_state"] != "confirmed":
+                missing.append("containment_confirmation")
+            if inspection is None:
+                missing.append("inspection")
+            else:
+                if alive:
+                    missing.append("descendants_alive")
+                if inspection.get("external_effects_checked") is not True:
+                    missing.append("external_effects_unchecked")
+                if disposition in ("accept_outcome", "quarantined") and not recorded_paths.issubset(
+                    set(inspection.get("changed_paths") or [])
+                ):
+                    missing.append("inspection_incomplete")
+                if disposition == "never_started" and not never_started_ok:
+                    missing.append("never_started_evidence")
         return {
             "exists": True,
             "state": row["state"],
@@ -3317,9 +3452,9 @@ class RequestStore:
             "containment_confirmed": row["containment_state"] == "confirmed",
             "inspection_present": inspection is not None,
             "never_started_evidence_ok": never_started_ok,
-            "descendants_alive": [
-                d for d in (inspection or {}).get("descendants", []) if d.get("alive")
-            ],
+            "descendants_alive": alive,
+            "can_reconcile": not missing,
+            "missing": missing,
         }
 
     def reconcile_attempt(self, actor, command_id, payload, now, reason=None):
@@ -3341,9 +3476,15 @@ class RequestStore:
         try:
             seen = self._command_replay(conn, actor, command_id, digest, now)
             if seen is not None:
+                current = conn.execute(
+                    "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+                ).fetchone()
                 outcome = {
                     "attempt_id": attempt_id,
                     "disposition": disposition,
+                    "state": current["state"] if current else None,
+                    "receipt_status": current["receipt_status"] if current else None,
+                    "dispatcher_exit": current["dispatcher_exit"] if current else None,
                     "sequence": seen["outcome_sequence"],
                     "replayed": True,
                 }
@@ -3360,34 +3501,86 @@ class RequestStore:
                         f"attempt {attempt_id} already reconciled as {row['disposition']}"
                     ),
                 )
-            if row["containment_state"] != "confirmed":
+            if row["state"] == "completed" and disposition != "accept_outcome":
                 conn.execute("ROLLBACK")
                 raise self._deny(
                     actor, command_id, now,
-                    PrerequisiteMissing(
-                        "containment is not confirmed", missing="containment_confirmation"
+                    InvalidPayload(
+                        "a completed attempt can only be reconciled as accept_outcome"
+                    ),
+                )
+            if row["state"] not in ("prepared", "held", "failed", "completed"):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    InvalidPayload(
+                        f"attempt {attempt_id} is {row['state']}; reconcile not applicable"
                     ),
                 )
             inspection = json.loads(row["inspection_json"]) if row["inspection_json"] else None
-            if inspection is None:
-                conn.execute("ROLLBACK")
-                raise self._deny(
-                    actor, command_id, now,
-                    PrerequisiteMissing("inspection is missing", missing="inspection"),
-                )
-            if disposition == "never_started" and not (
-                inspection.get("launches") == 0
-                and inspection.get("changed_paths") == []
-                and inspection.get("report_present") is False
-            ):
-                conn.execute("ROLLBACK")
-                raise self._deny(
-                    actor, command_id, now,
-                    PrerequisiteMissing(
-                        "never-started evidence is incomplete",
-                        missing="never_started_evidence",
-                    ),
-                )
+            if row["state"] != "completed":
+                if row["containment_state"] != "confirmed":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "containment is not confirmed",
+                            missing="containment_confirmation",
+                        ),
+                    )
+                if inspection is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing("inspection is missing", missing="inspection"),
+                    )
+                alive = [d for d in inspection.get("descendants", []) if d.get("alive")]
+                if alive:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "descendants are still alive", missing="descendants_alive"
+                        ),
+                    )
+                if inspection.get("external_effects_checked") is not True:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "external effects were not checked",
+                            missing="external_effects_unchecked",
+                        ),
+                    )
+                recorded_paths = set(json.loads(row["patch_paths_json"]))
+                if disposition in ("accept_outcome", "quarantined") and not recorded_paths.issubset(
+                    set(inspection.get("changed_paths") or [])
+                ):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "inspection does not cover the recorded patch paths",
+                            missing="inspection_incomplete",
+                        ),
+                    )
+                if disposition == "never_started" and not (
+                    inspection.get("launches") == 0
+                    and inspection.get("changed_paths") == []
+                    and inspection.get("report_present") is False
+                    and row["receipt_status"] is None
+                    and row["dispatcher_exit"] is None
+                    and row["report_ref"] is None
+                    and not recorded_paths
+                ):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "never-started evidence is incomplete",
+                            missing="never_started_evidence",
+                        ),
+                    )
             conn.execute(
                 "UPDATE attempts SET state = 'reconciled', disposition = ?, reconciled_at = ?"
                 " WHERE attempt_id = ?",

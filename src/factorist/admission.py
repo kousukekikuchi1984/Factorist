@@ -213,6 +213,17 @@ class AdmissionService:
                 self.store, actor, command_id, now,
                 AdmissionDenied("admission paused for this product", reason="paused"),
             )
+        existing_attempt = self.store.find_attempt_by_work(plan_id, work_id)
+        if existing_attempt is not None and existing_attempt.get("disposition") != "never_started":
+            from .store import DuplicateRequest
+
+            raise _deny(
+                self.store, actor, command_id, now,
+                DuplicateRequest(
+                    "an attempt already exists for this work item",
+                    reason="duplicate_request",
+                ),
+            )
         allocist_input = payload.get("allocist_input") or {}
         snapshot_digest = _digest(allocist_input)
         if payload.get("budget") is not None:

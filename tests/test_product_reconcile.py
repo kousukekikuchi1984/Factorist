@@ -285,6 +285,82 @@ class HeldReconcileTest(ReconcileTestCase):
         )
         self.assertEqual(quarantined.read_text(encoding="utf-8"), "tampered\n")
 
+    def test_alive_descendant_blocks_reconcile(self):
+        admitted = self.admit("W1", "cmd-admit-w1")
+        self.fake.stdout_override = "garbage"
+        self.fake.exit_code = 2
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        attempt_id = outcome["attempt_id"]
+        self.stop_contain_inspect(
+            attempt_id,
+            {
+                "launches": 1,
+                "descendants": [{"pid": 424242, "alive": True}],
+                "changed_paths": ["scripts/validate_manifest.py"],
+                "report_present": False,
+                "external_effects_checked": True,
+            },
+        )
+        with self.assertRaises(PrerequisiteMissing):
+            self.service.reconcile(
+                self.actor(), "cmd-reconcile-alive", attempt_id, "accept_outcome", NOW
+            )
+
+    def test_failed_attempt_can_be_reconciled_and_frees_slot(self):
+        admitted = self.admit("W1", "cmd-admit-w1")
+        self.fake.receipt = {"status": "failed", "id": "exec-1", "report": "exec-1/report.json"}
+        self.fake.exit_code = 1
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-failed", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        self.assertEqual(outcome["state"], "failed")
+        attempt_id = outcome["attempt_id"]
+        self.stop_contain_inspect(
+            attempt_id,
+            {
+                "launches": 1,
+                "descendants": [],
+                "changed_paths": ["scripts/validate_manifest.py"],
+                "report_present": True,
+                "external_effects_checked": True,
+            },
+        )
+        reconciled = self.service.reconcile(
+            self.actor(), "cmd-reconcile-failed", attempt_id, "accept_outcome", NOW
+        )
+        self.assertEqual(reconciled["state"], "reconciled")
+        self.assertEqual(reconciled["receipt_status"], "failed")
+        follow_up = self.admit("W2", "cmd-admit-w2")
+        self.assertTrue(follow_up["admitted"])
+
+    def test_completed_attempt_reconciles_without_containment(self):
+        admitted = self.admit("W1", "cmd-admit-w1")
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+        reconciled = self.service.reconcile(
+            self.actor(), "cmd-reconcile-done", outcome["attempt_id"], "accept_outcome", NOW
+        )
+        self.assertEqual(reconciled["disposition"], "accept_outcome")
+        self.assertEqual(reconciled["receipt_status"], "completed")
+
+    def test_inspect_draft_shape_matches_record_input(self):
+        admitted = self.admit("W1", "cmd-admit-w1")
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        draft = self.service.inspect_attempt_draft(
+            self.actor(), outcome["attempt_id"], NOW
+        )
+        self.assertEqual(
+            draft["inspection"]["changed_paths"], ["scripts/validate_manifest.py"]
+        )
+        self.assertTrue(draft["inspection"]["report_present"])
+        self.assertFalse(draft["worker_missing"])
+
     def test_foreign_stop_rejected(self):
         admitted = self.admit("W1", "cmd-admit-w1")
         outcome = self.service.execute(

@@ -268,9 +268,9 @@ def main(argv):
         draft = service.inspect_attempt_draft(actor(), attempt_id, NOW)
         inspection = {
             "launches": launch_count(log),
-            "descendants": draft["descendants"],
-            "changed_paths": draft["changed_paths"],
-            "report_present": draft["report_present"],
+            "descendants": draft["inspection"]["descendants"],
+            "changed_paths": draft["inspection"]["changed_paths"],
+            "report_present": draft["inspection"]["report_present"],
             "external_effects_checked": True,
         }
         assert inspection["launches"] == 1 and inspection["changed_paths"] == ["greeting.txt"], inspection
@@ -312,6 +312,18 @@ def main(argv):
         assert outcome["state"] == "held", outcome
         assert "unknown_outcome" in outcome["hold_reasons"], outcome
         attempt_id = outcome["attempt_id"]
+        # The stalled mock survives the Delegist timeout kill as an
+        # orphan; terminate it before attesting containment honestly.
+        import os as _os
+        import signal as _signal
+
+        pid_path = tmp / "killed" / "mock.pid"
+        if pid_path.is_file():
+            pid = int(pid_path.read_text(encoding="utf-8").strip())
+            try:
+                _os.kill(pid, _signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
         store.close()
         # Restart: the held attempt and slot survive; no blind retry exists.
         store = RequestStore(tmp / "killed" / "requests.sqlite")

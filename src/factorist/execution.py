@@ -27,6 +27,7 @@ from .store import (
     DuplicateRequest,
     InvalidPayload,
     SelectorMismatch,
+    StoreError,
     authorize,
     payload_digest,
 )
@@ -382,7 +383,9 @@ class ExecutionService:
             return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
         # Stop-flag recheck immediately before crossing the boundary.
-        if self.store.is_paused(payload["product_id"]):
+        current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
+        stop_requested = current_attempt.get("stop_requested_at") is not None
+        if stop_requested or self.store.is_paused(payload["product_id"]):
             after = tree_snapshot(worker)
             return {
                 **self.store.classify_attempt(
@@ -401,7 +404,11 @@ class ExecutionService:
                         "tree_digest_after": _tree_digest(after),
                         "patch_digest": hashlib.sha256(b"[]").hexdigest(),
                         "patch_paths": [],
-                        "hold_reasons": ["paused_before_launch"],
+                        "hold_reasons": [
+                            "stop_requested_before_launch"
+                            if stop_requested
+                            else "paused_before_launch"
+                        ],
                     },
                     now,
                     reason=reason,
@@ -629,7 +636,15 @@ class ExecutionService:
     def inspect_attempt_draft(self, actor, attempt_id, now):
         """Compute draft inspection facts; launches must still be attested."""
         attempt = self.store.get_attempt(actor, attempt_id, now)
+        try:
+            authorize(actor, "inspect_attempt", attempt["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, f"inspect:{attempt_id}", now, exc) from exc
         attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+        if not attempt_root.is_dir():
+            legacy = self._legacy_attempt_root(attempt["plan_id"], attempt["work_id"])
+            if legacy.is_dir():
+                attempt_root = legacy
         worker = attempt_root / "worker"
         descendants = []
         if attempt_root.is_dir():
@@ -641,52 +656,133 @@ class ExecutionService:
                 try:
                     os.kill(pid, 0)
                     alive = True
-                except (ProcessLookupError, PermissionError, OSError):
+                except PermissionError:
+                    alive = True  # exists, owned by someone else
+                except (ProcessLookupError, OSError):
                     alive = False
                 descendants.append({"pid": pid, "alive": alive})
+        worker_missing = not worker.is_dir()
         changed = []
-        if worker.is_dir():
-            before = tree_snapshot(self.target_root)
-            after = tree_snapshot(worker)
-            changed = sorted(
-                p for p in set(before) | set(after) if before.get(p) != after.get(p)
+        if not worker_missing:
+            # Raw porcelain output: leading status spaces are significant.
+            proc = subprocess.run(
+                ["git", "-C", str(worker), "status", "--porcelain", "-z"],
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
+            code, status = proc.returncode, proc.stdout
+            if code == 0:
+                tokens = [t for t in status.split("\0") if t]
+                index = 0
+                while index < len(tokens):
+                    entry = tokens[index]
+                    index += 1
+                    if len(entry) < 4:
+                        continue
+                    code_xy = entry[:2]
+                    path = entry[3:]
+                    if "R" in code_xy or "C" in code_xy:
+                        index += 1  # consume the source path token
+                    changed.append(path)
+                changed = sorted(set(changed))
+            else:
+                before = tree_snapshot(self.target_root)
+                after = tree_snapshot(worker)
+                changed = sorted(
+                    p for p in set(before) | set(after) if before.get(p) != after.get(p)
+                )
+        home = attempt_root / "home"
+        report_present = attempt.get("report_ref") is not None or (
+            home.is_dir() and any(home.rglob("report.json"))
+        )
         return {
             "attempt_id": attempt_id,
-            "changed_paths": changed,
-            "descendants": descendants,
-            "report_present": attempt.get("report_ref") is not None,
+            "worker_missing": worker_missing,
+            "inspection": {
+                "descendants": descendants,
+                "changed_paths": changed,
+                "report_present": report_present,
+                "external_effects_checked": False,
+            },
             "known_launches_hint": (
-                "count launches outside the host and attest the total "
-                "in the recorded inspection"
+                "count launches outside the host and attest the total, "
+                "with external_effects_checked=true, in the recorded inspection"
             ),
         }
 
+    def _legacy_attempt_root(self, plan_id, work_id):
+        key = re.sub(r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}") + "-" + hashlib.sha256(
+            f"{plan_id}|{work_id}".encode()
+        ).hexdigest()[:8]
+        return self.workspaces_root / key
+
     def reconcile(self, actor, command_id, attempt_id, disposition, now, reason=None):
-        """Reconcile a held/prepared attempt; quarantines residuals first."""
+        """Reconcile a held/prepared attempt; quarantines residuals first.
+
+        Readiness (containment + inspection evidence) is validated
+        before anything moves; the store rechecks inside its
+        transaction before recording the disposition.
+        """
+        from .store import PrerequisiteMissing
+
         attempt = self.store.get_attempt(actor, attempt_id, now)
+        readiness = self.store.reconcile_readiness(attempt_id, disposition=disposition)
+        if not readiness.get("can_reconcile"):
+            missing = (readiness.get("missing") or ["prerequisite"])[0]
+            raise self.store._deny(
+                actor, command_id, now,
+                PrerequisiteMissing(
+                    f"reconcile prerequisites unmet: {readiness.get('missing')}",
+                    missing=missing,
+                ),
+            )
         quarantined = []
         if disposition == "quarantined":
-            readiness = self.store.reconcile_readiness(attempt_id)
-            if not readiness.get("containment_confirmed"):
-                from .store import PrerequisiteMissing
-
+            attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+            if not attempt_root.is_dir():
+                legacy = self._legacy_attempt_root(attempt["plan_id"], attempt["work_id"])
+                if legacy.is_dir():
+                    attempt_root = legacy
+            worker = attempt_root / "worker"
+            if not worker.is_dir():
                 raise self.store._deny(
                     actor, command_id, now,
-                    PrerequisiteMissing(
-                        "containment is not confirmed", missing="containment_confirmation"
-                    ),
+                    InvalidPayload("worker workspace not found for quarantine"),
                 )
-            attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
-            worker = attempt_root / "worker"
             quarantine_dir = attempt_root / "quarantine"
-            for relative in attempt.get("patch_paths") or []:
+            manifest_path = attempt_root / "quarantine-manifest.json"
+            already = []
+            if manifest_path.is_file():
+                try:
+                    already = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    already = []
+            attested = (attempt.get("inspection") or {}).get("changed_paths") or []
+            move_set = sorted(set(attempt.get("patch_paths") or []) | set(attested))
+            for relative in move_set:
+                if relative == ".git":
+                    hooks = worker / ".git" / "hooks"
+                    if hooks.is_dir():
+                        destination = quarantine_dir / ".git" / "hooks"
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(hooks), str(destination))
+                        if ".git" not in quarantined:
+                            quarantined.append(".git")
+                    continue
                 source = worker / relative
-                if source.is_symlink() or source.is_file():
-                    destination = quarantine_dir / relative
+                destination = quarantine_dir / relative
+                if source.is_symlink() or source.is_file() or source.is_dir():
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.move(str(source), str(destination))
-                    quarantined.append(relative)
+                    if relative not in quarantined:
+                        quarantined.append(relative)
+            merged = sorted(set(already) | set(quarantined))
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text(
+                json.dumps(merged, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            quarantined = merged
         outcome = self.store.reconcile_attempt(
             actor,
             command_id,
