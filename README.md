@@ -1,25 +1,19 @@
 # Factorist
 
-**Modular infrastructure for AI-driven software factories.**
+**Proposed product vision · awaiting product-owner review**
 
-Factorist is an integration and development workspace for building vendor-neutral software factories using independent, composable components.
+> Factorist is a vendor-neutral software factory where humans and AI agents collaboratively transform product intent into verified software.
 
-Its objective is to enable AI agents to collaborate, delegate execution, allocate computational resources, and preserve operational context without being tied to a specific AI provider, model, or agent runtime.
+A product manager should be able to ask for a change, see which existing rule it conflicts with, and approve a versioned alternative. An engineer should be able to trace the resulting artifact back to that decision, inspect the independent checks, and resume interrupted work with a different agent.
 
-## Motivation
-
-As AI-driven software development scales, the bottleneck shifts from code generation to orchestration, resource allocation, context management, and verification.
-
-Existing agent platforms often combine these responsibilities within a single vendor-specific environment. This creates dependencies on particular models, subscription plans, execution environments, and proprietary context management mechanisms.
-
-Factorist aims to separate these responsibilities into independent components while providing a unified environment for their development and integration.
+**Available today:** the F01–F12 workspace and offline verification suite. The product interaction and lifecycle described in the [design proposal](docs/product/README.md) are planned work. See the [bounded experiment](docs/product/trial.md) and [proposed task sequence](docs/product/tasks.md).
 
 ## Components
 
 | Project | Responsibility |
 | --- | --- |
 | [Delegist](https://github.com/kousukekikuchi1984/Delegist) | Deterministic execution delegation to coding agents, with bounded execution receipts. |
-| [Allocist](https://github.com/kousukekikuchi1984/Allocist) | Policy-driven allocation of AI compute resources across models, providers, and billing accounts. |
+| [Allocist](https://github.com/kousukekikuchi1984/Allocist) | Policy-driven recommendation of a compute resource for a fixed snapshot. |
 | [Contextist](https://github.com/kousukekikuchi1984/Contextist) | Durable operational context, preserving objectives, constraints, decisions, and evidence across agent sessions. |
 
 Each component is independently developed, usable, and replaceable.
@@ -30,7 +24,7 @@ Factorist provides a shared environment in which these components can be underst
 
 Start with [AGENTS.md](AGENTS.md), the common entry point for developers and agents. The [task index](docs/task-index.md) maps each step (F01–F12) to its issue and entry points, and the design rationale is in [docs/architecture.ja.md](docs/architecture.ja.md). Before considering any live trial, read the [limited-trial runbook](docs/limited-trial-runbook.md): it separates simulated offline evidence from open questions and lists the ownership, budget, destination, and recovery decisions an operator must make first. The runbook authorizes nothing by itself.
 
-The pinned component revisions live in [workspace/README.md](workspace/README.md) (`workspace/manifest.json`, currently an unverified candidate combination). Fetch them into an isolated task workspace with:
+The pinned component revisions live in [workspace/README.md](workspace/README.md) (`workspace/manifest.json` tracks a candidate, while [the registry](workspace/compatibility.json) records compatibility evidence for specific probes). Fetch them into an isolated task workspace with:
 
 ```sh
 python3 scripts/fetch_workspace.py /path/to/empty-task-workspace
@@ -43,7 +37,7 @@ Factorist separates the responsibilities of an AI-driven software factory into d
 
 - **Reasoning:** Planning, decision-making, and problem-solving.
 - **Context:** Knowledge, objectives, constraints, and operational continuity.
-- **Allocation:** Resource selection, scheduling, and policy enforcement.
+- **Allocation:** Resource recommendation, followed by separate host admission and reservation.
 - **Delegation:** Execution handoff and result reporting.
 - **Verification:** Independent evaluation of correctness and safety.
 
@@ -71,27 +65,8 @@ Shared architecture, interface contracts, design decisions, formal specification
 
 Component-specific implementations and tests remain within their respective projects.
 
-## Objectives
+## Product boundary under review
 
-- Provide a unified development workspace for independent software factory components.
-- Maintain consistency across component boundaries.
-- Reduce unnecessary context consumption and LLM inference.
-- Enable interchangeable AI providers and agent runtimes.
-- Preserve operational continuity across agent sessions and replacements.
-- Maximize the effective utilization of available AI compute resources.
-- Establish reproducible and independently verifiable execution workflows.
-- Support the continuous improvement of software factories themselves.
+Factorist would own the request, approval, work and acceptance records behind both conversation and operations views. Existing agents could propose plans or coordinate work under explicit grants. The [F01–F12 architecture](docs/architecture.ja.md) remains the rationale for the verification workspace. Its external host responsibilities are reconsidered in the proposal.
 
-## Status
-
-**Early-stage development.**
-
-The initial development of Delegist, Allocist, and Contextist is approaching its first milestone.
-
-Factorist focuses on their coordinated development, integration, interoperability, and system-level verification.
-
-Architecture, shared contracts, integration mechanisms, and release policies will evolve through practical experimentation.
-
----
-
-*Agents are replaceable. Context is durable. Execution is deterministic. Verification is independent.*
+No product rollout or live agent trial is authorized by this design.
