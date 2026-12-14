@@ -27,6 +27,7 @@ from .store import (
     DuplicateRequest,
     InvalidPayload,
     SelectorMismatch,
+    StoreError,
     authorize,
     payload_digest,
 )
@@ -230,7 +231,10 @@ class ExecutionService:
                 actor, command_id, now,
                 DuplicateRequest("dispatch intent is not in prepared state"),
             )
-        if self.store.find_attempt_by_work(payload["plan_id"], payload["work_id"]) is not None:
+        existing_attempt = self.store.find_attempt_by_work(
+            payload["plan_id"], payload["work_id"]
+        )
+        if existing_attempt is not None and existing_attempt.get("disposition") != "never_started":
             raise self.store._deny(
                 actor, command_id, now,
                 DuplicateRequest("an attempt already exists for this work item"),
@@ -324,12 +328,7 @@ class ExecutionService:
                     "adapter executable name is unsafe", reason="adapter_not_configured"
                 ),
             )
-        attempt_key = re.sub(
-            r"[^A-Za-z0-9._-]", "-", f"{payload['plan_id']}-{payload['work_id']}"
-        ) + "-" + hashlib.sha256(
-            f"{payload['plan_id']}|{payload['work_id']}".encode()
-        ).hexdigest()[:8]
-        attempt_root = self.workspaces_root / attempt_key
+        attempt_root = self._attempt_root(payload["plan_id"], payload["work_id"], admission["admission_id"])
         if attempt_root.exists():
             raise self.store._deny(
                 actor, command_id, now,
@@ -384,7 +383,9 @@ class ExecutionService:
             return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
         # Stop-flag recheck immediately before crossing the boundary.
-        if self.store.is_paused(payload["product_id"]):
+        current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
+        stop_requested = current_attempt.get("stop_requested_at") is not None
+        if stop_requested or self.store.is_paused(payload["product_id"]):
             after = tree_snapshot(worker)
             return {
                 **self.store.classify_attempt(
@@ -403,7 +404,11 @@ class ExecutionService:
                         "tree_digest_after": _tree_digest(after),
                         "patch_digest": hashlib.sha256(b"[]").hexdigest(),
                         "patch_paths": [],
-                        "hold_reasons": ["paused_before_launch"],
+                        "hold_reasons": [
+                            "stop_requested_before_launch"
+                            if stop_requested
+                            else "paused_before_launch"
+                        ],
                     },
                     now,
                     reason=reason,
@@ -596,3 +601,219 @@ class ExecutionService:
 
     def get_attempt(self, actor, attempt_id, now):
         return self.store.get_attempt(actor, attempt_id, now)
+
+    def _attempt_root(self, plan_id, work_id, admission_id=""):
+        key = re.sub(
+            r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
+        ) + "-" + hashlib.sha256(
+            f"{plan_id}|{work_id}|{admission_id}".encode()
+        ).hexdigest()[:8]
+        return self.workspaces_root / key
+
+    def request_stop(self, actor, command_id, attempt_id, now, reason=None):
+        return self.store.request_stop(
+            actor, command_id, {"attempt_id": attempt_id}, now, reason=reason
+        )
+
+    def confirm_containment(self, actor, command_id, attempt_id, contained, now, reason=None):
+        return self.store.confirm_containment(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "contained": contained},
+            now,
+            reason=reason,
+        )
+
+    def record_inspection(self, actor, command_id, attempt_id, inspection, now, reason=None):
+        return self.store.record_inspection(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "inspection": inspection},
+            now,
+            reason=reason,
+        )
+
+    def inspect_attempt_draft(self, actor, attempt_id, now):
+        """Compute draft inspection facts; launches must still be attested."""
+        attempt = self.store.get_attempt(actor, attempt_id, now)
+        try:
+            authorize(actor, "inspect_attempt", attempt["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, f"inspect:{attempt_id}", now, exc) from exc
+        attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+        if not attempt_root.is_dir():
+            legacy = self._legacy_attempt_root(attempt["plan_id"], attempt["work_id"])
+            if legacy.is_dir():
+                attempt_root = legacy
+        worker = attempt_root / "worker"
+        descendants = []
+        if attempt_root.is_dir():
+            for pid_file in sorted(attempt_root.rglob("*.pid")):
+                try:
+                    pid = int(pid_file.read_text(encoding="utf-8").strip())
+                except (OSError, ValueError):
+                    continue
+                try:
+                    os.kill(pid, 0)
+                    alive = True
+                except PermissionError:
+                    alive = True  # exists, owned by someone else
+                except (ProcessLookupError, OSError):
+                    alive = False
+                descendants.append({"pid": pid, "alive": alive})
+        worker_missing = not worker.is_dir()
+        changed = []
+        if not worker_missing:
+            # Raw porcelain output: leading status spaces are significant.
+            proc = subprocess.run(
+                ["git", "-C", str(worker), "status", "--porcelain", "-z"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            code, status = proc.returncode, proc.stdout
+            if code == 0:
+                tokens = [t for t in status.split("\0") if t]
+                index = 0
+                while index < len(tokens):
+                    entry = tokens[index]
+                    index += 1
+                    if len(entry) < 4:
+                        continue
+                    code_xy = entry[:2]
+                    path = entry[3:]
+                    if "R" in code_xy or "C" in code_xy:
+                        index += 1  # consume the source path token
+                    changed.append(path)
+                changed = sorted(set(changed))
+            else:
+                before = tree_snapshot(self.target_root)
+                after = tree_snapshot(worker)
+                changed = sorted(
+                    p for p in set(before) | set(after) if before.get(p) != after.get(p)
+                )
+        if not worker_missing:
+            target_git = tree_snapshot(self.target_root).get(".git")
+            worker_git = tree_snapshot(worker).get(".git")
+            if target_git != worker_git and ".git" not in changed:
+                changed = sorted(changed + [".git"])
+        home = attempt_root / "home"
+        report_present = attempt.get("report_ref") is not None or (
+            home.is_dir() and any(home.rglob("report.json"))
+        )
+        return {
+            "attempt_id": attempt_id,
+            "worker_missing": worker_missing,
+            "inspection": {
+                "descendants": descendants,
+                "changed_paths": changed,
+                "report_present": report_present,
+                "external_effects_checked": False,
+            },
+            "known_launches_hint": (
+                "count launches outside the host and attest the total, "
+                "with external_effects_checked=true, in the recorded inspection"
+            ),
+        }
+
+    def _legacy_attempt_root(self, plan_id, work_id):
+        key = re.sub(r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}") + "-" + hashlib.sha256(
+            f"{plan_id}|{work_id}".encode()
+        ).hexdigest()[:8]
+        return self.workspaces_root / key
+
+    def reconcile(self, actor, command_id, attempt_id, disposition, now, reason=None):
+        """Reconcile a held/prepared attempt; quarantines residuals first.
+
+        Readiness (containment + inspection evidence) is validated
+        before anything moves; the store rechecks inside its
+        transaction before recording the disposition.
+        """
+        from .store import PrerequisiteMissing
+
+        attempt = self.store.get_attempt(actor, attempt_id, now)
+        # Authorize before any filesystem side effect.
+        try:
+            authorize(actor, "reconcile_attempt", attempt["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
+        readiness = self.store.reconcile_readiness(attempt_id, disposition=disposition)
+        if not readiness.get("can_reconcile"):
+            missing = (readiness.get("missing") or ["prerequisite"])[0]
+            raise self.store._deny(
+                actor, command_id, now,
+                PrerequisiteMissing(
+                    f"reconcile prerequisites unmet: {readiness.get('missing')}",
+                    missing=missing,
+                ),
+            )
+        quarantined = []
+        if disposition == "quarantined":
+            attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+            if not attempt_root.is_dir():
+                legacy = self._legacy_attempt_root(attempt["plan_id"], attempt["work_id"])
+                if legacy.is_dir():
+                    attempt_root = legacy
+            worker = attempt_root / "worker"
+            if not worker.is_dir():
+                raise self.store._deny(
+                    actor, command_id, now,
+                    InvalidPayload("worker workspace not found for quarantine"),
+                )
+            quarantine_dir = attempt_root / "quarantine"
+            manifest_path = attempt_root / "quarantine-manifest.json"
+            already = []
+            if manifest_path.is_file():
+                try:
+                    already = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    already = []
+            attested = (attempt.get("inspection") or {}).get("changed_paths") or []
+            move_set = sorted(set(attempt.get("patch_paths") or []) | set(attested))
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+            def persist_manifest():
+                manifest_path.write_text(
+                    json.dumps(sorted(set(already) | set(quarantined)), sort_keys=True)
+                    + "\n",
+                    encoding="utf-8",
+                )
+
+            for relative in move_set:
+                if relative == ".git":
+                    hooks = worker / ".git" / "hooks"
+                    if hooks.is_dir():
+                        destination = quarantine_dir / ".git" / "hooks"
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(hooks), str(destination))
+                        if ".git" not in quarantined:
+                            quarantined.append(".git")
+                            persist_manifest()
+                    continue
+                source = worker / relative
+                destination = quarantine_dir / relative
+                if source.is_symlink() or source.is_file() or source.is_dir():
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(source), str(destination))
+                    if relative not in quarantined:
+                        quarantined.append(relative)
+                        persist_manifest()
+            merged = sorted(set(already) | set(quarantined))
+            persist_manifest()
+            quarantined = merged
+        outcome = self.store.reconcile_attempt(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "disposition": disposition},
+            now,
+            reason=reason,
+        )
+        refreshed = self.store.get_attempt(actor, attempt_id, now)
+        return {
+            **outcome,
+            "state": refreshed["state"],
+            "receipt_status": refreshed["receipt_status"],
+            "dispatcher_exit": refreshed["dispatcher_exit"],
+            "adapter_exit": refreshed["adapter_exit"],
+            "quarantined_paths": quarantined,
+        }
