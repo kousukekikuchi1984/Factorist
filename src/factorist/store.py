@@ -121,6 +121,10 @@ class DuplicateRequest(StoreError):
     code = "duplicate_request"
 
 
+class WrongDigest(StoreError):
+    code = "wrong_digest"
+
+
 class SelectorMismatch(StoreError):
     code = "selector_mismatch"
 
@@ -514,10 +518,52 @@ CREATE TABLE IF NOT EXISTS attempts (
     containment_state TEXT,
     inspection_json TEXT,
     disposition TEXT,
-    reconciled_at TEXT
+    reconciled_at TEXT,
+    base_commit TEXT,
+    allowed_paths_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TRIGGER IF NOT EXISTS attempts_no_delete BEFORE DELETE ON attempts
 BEGIN SELECT RAISE(ABORT, 'attempts are retained'); END;
+CREATE TABLE IF NOT EXISTS verifications (
+    verification_id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    tree_digest TEXT NOT NULL,
+    patch_digest TEXT,
+    criteria_digest TEXT NOT NULL,
+    oracle_version TEXT NOT NULL,
+    result TEXT NOT NULL,
+    checks_json TEXT NOT NULL,
+    verified_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS verifications_no_update BEFORE UPDATE ON verifications
+BEGIN SELECT RAISE(ABORT, 'verifications are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS verifications_no_delete BEFORE DELETE ON verifications
+BEGIN SELECT RAISE(ABORT, 'verifications are immutable'); END;
+CREATE TABLE IF NOT EXISTS acceptances (
+    acceptance_id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    verification_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    tree_digest TEXT NOT NULL,
+    criteria_digest TEXT NOT NULL,
+    accepted_by TEXT NOT NULL,
+    approver_kind TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS acceptances_no_update BEFORE UPDATE ON acceptances
+BEGIN SELECT RAISE(ABORT, 'acceptances are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS acceptances_no_delete BEFORE DELETE ON acceptances
+BEGIN SELECT RAISE(ABORT, 'acceptances are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -555,9 +601,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 9:
+        if existing_version > 10:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 9"
+                f"store schema version {existing_version} is newer than supported version 10"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -567,8 +613,8 @@ class RequestStore:
         self._migrate_attempts_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 9:
-            self._conn.execute("PRAGMA user_version=9")
+        if version < 10:
+            self._conn.execute("PRAGMA user_version=10")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -582,6 +628,8 @@ class RequestStore:
             ("inspection_json", "TEXT"),
             ("disposition", "TEXT"),
             ("reconciled_at", "TEXT"),
+            ("base_commit", "TEXT"),
+            ("allowed_paths_json", "TEXT NOT NULL DEFAULT '[]'"),
         ):
             if column not in columns:
                 try:
@@ -747,7 +795,19 @@ class RequestStore:
                 "patch_digest", "patch_paths_json", "hold_reasons_json",
                 "launched_by", "grant_id", "created_at", "finished_at",
                 "stop_requested_at", "containment_state", "inspection_json",
-                "disposition", "reconciled_at",
+                "disposition", "reconciled_at", "base_commit", "allowed_paths_json",
+            },
+            "verifications": {
+                "verification_id", "attempt_id", "request_id", "plan_id",
+                "work_id", "product_id", "tree_digest", "patch_digest",
+                "criteria_digest", "oracle_version", "result", "checks_json",
+                "verified_by", "grant_id", "created_at",
+            },
+            "acceptances": {
+                "acceptance_id", "attempt_id", "verification_id", "request_id",
+                "plan_id", "work_id", "product_id", "tree_digest",
+                "criteria_digest", "accepted_by", "approver_kind", "grant_id",
+                "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -2954,14 +3014,16 @@ class RequestStore:
             conn.execute(
                 "INSERT INTO attempts (attempt_id, admission_id, intent_id, request_id,"
                 " plan_id, work_id, product_id, state, selector, tree_digest_before,"
-                " launched_by, grant_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?)",
+                " launched_by, grant_id, created_at, base_commit, allowed_paths_json)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?, ?, ?)",
                 (
                     attempt_id, payload["admission_id"], payload["intent_id"],
                     payload["request_id"], payload["plan_id"], payload["work_id"],
                     payload["product_id"], payload["selector"],
                     payload["tree_digest_before"], actor.principal_id,
                     actor.grant_id, now_s,
+                    payload.get("base_commit"),
+                    json.dumps(payload.get("allowed_paths") or [], sort_keys=True),
                 ),
             )
             self._append_fact(
@@ -3076,7 +3138,13 @@ class RequestStore:
         result["inspection"] = (
             json.loads(row["inspection_json"]) if row["inspection_json"] else None
         )
-        del result["patch_paths_json"], result["hold_reasons_json"], result["inspection_json"]
+        result["allowed_paths"] = json.loads(row["allowed_paths_json"] or "[]")
+        del (
+            result["patch_paths_json"],
+            result["hold_reasons_json"],
+            result["inspection_json"],
+            result["allowed_paths_json"],
+        )
         return result
 
     def get_intent_by_admission(self, admission_id):
@@ -3099,7 +3167,13 @@ class RequestStore:
         result["inspection"] = (
             json.loads(row["inspection_json"]) if row["inspection_json"] else None
         )
-        del result["patch_paths_json"], result["hold_reasons_json"], result["inspection_json"]
+        result["allowed_paths"] = json.loads(row["allowed_paths_json"] or "[]")
+        del (
+            result["patch_paths_json"],
+            result["hold_reasons_json"],
+            result["inspection_json"],
+            result["allowed_paths_json"],
+        )
         return result
 
     def find_attempt_by_work(self, plan_id, work_id):
@@ -3619,6 +3693,286 @@ class RequestStore:
             "sequence": sequence,
             "replayed": False,
         }
+
+    # -- independent verification and acceptance (P08) ---------------------------
+
+    def record_verification(self, actor, command_id, payload, now, reason=None):
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            attempt_row = self._conn.execute(
+                "SELECT * FROM attempts WHERE attempt_id = ?", (payload.get("attempt_id"),)
+            ).fetchone() if isinstance(payload.get("attempt_id"), str) else None
+            if attempt_row is None or attempt_row["product_id"] not in actor.products:
+                raise NotFound(f"attempt {payload.get('attempt_id')} not found")
+            authorize(actor, "verify_attempt", attempt_row["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "verification_id": f"verification-{seen['outcome_sequence']}",
+                    "attempt_id": payload["attempt_id"],
+                    "result": payload["result"],
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            sequence = self._next_fact_seq(conn)
+            verification_id = f"verification-{sequence}"
+            conn.execute(
+                "INSERT INTO verifications (verification_id, attempt_id, request_id,"
+                " plan_id, work_id, product_id, tree_digest, patch_digest,"
+                " criteria_digest, oracle_version, result, checks_json, verified_by,"
+                " grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    verification_id, payload["attempt_id"], attempt_row["request_id"],
+                    attempt_row["plan_id"], attempt_row["work_id"],
+                    attempt_row["product_id"], payload["tree_digest"],
+                    payload.get("patch_digest"), payload["criteria_digest"],
+                    payload["oracle_version"], payload["result"],
+                    json.dumps(payload["checks"], sort_keys=True),
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            self._append_fact(
+                conn, request_id=attempt_row["request_id"], kind="verification_recorded",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=verification_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, attempt_row["request_id"], 0, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "verification_id": verification_id,
+            "attempt_id": payload["attempt_id"],
+            "result": payload["result"],
+            "checks": payload["checks"],
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def accept_attempt(self, actor, command_id, payload, now, reason=None):
+        """Record independent acceptance bound to a passing verification."""
+        attempt_id = payload.get("attempt_id") if isinstance(payload, dict) else None
+        verification_id = payload.get("verification_id") if isinstance(payload, dict) else None
+        attempt_row = self._conn.execute(
+            "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+        ).fetchone() if isinstance(attempt_id, str) else None
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if attempt_row is None or attempt_row["product_id"] not in actor.products:
+                raise NotFound(f"attempt {attempt_id} not found")
+            authorize(actor, "accept_attempt", attempt_row["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "acceptance_id": f"acceptance-{seen['outcome_sequence']}",
+                    "attempt_id": attempt_id,
+                    "verification_id": verification_id,
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            attempt_row = conn.execute(
+                "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            verification = conn.execute(
+                "SELECT * FROM verifications WHERE verification_id = ?", (verification_id,)
+            ).fetchone()
+            def refuse(exc):
+                conn.execute("ROLLBACK")
+                return self._deny(actor, command_id, now, exc)
+
+            if verification is None or verification["attempt_id"] != attempt_id:
+                raise refuse(NotFound(f"verification {verification_id} not found"))
+            eligible = attempt_row["state"] == "completed" or (
+                attempt_row["state"] == "reconciled"
+                and attempt_row["disposition"] == "accept_outcome"
+                and attempt_row["receipt_status"] == "completed"
+            )
+            if not eligible:
+                raise refuse(
+                    PrerequisiteMissing(
+                        "attempt outcome is not eligible for acceptance",
+                        missing="eligible_attempt",
+                    )
+                )
+            if verification["result"] != "passed":
+                raise refuse(
+                    PrerequisiteMissing(
+                        f"verification result is {verification['result']}",
+                        missing="passing_verification",
+                    )
+                )
+            if verification["tree_digest"] != attempt_row["tree_digest_after"]:
+                raise refuse(
+                    WrongDigest(
+                        "verification tree digest does not match the attempt artifact",
+                        reason="wrong_digest",
+                    )
+                )
+            plan = self._plan_row(conn, attempt_row["plan_id"])
+            current_plan = conn.execute(
+                "SELECT * FROM plans WHERE request_id = ? ORDER BY revision DESC LIMIT 1",
+                (attempt_row["request_id"],),
+            ).fetchone()
+            if verification["criteria_digest"] != current_plan["criteria_digest"]:
+                raise refuse(
+                    WrongDigest(
+                        "verification criteria are stale against the current plan",
+                        reason="stale_criteria",
+                    )
+                )
+            if actor.principal_id in (attempt_row["launched_by"], verification["verified_by"]):
+                raise refuse(
+                    SelfReview("the launcher and verifier cannot accept their own work")
+                )
+            sequence = self._next_fact_seq(conn)
+            acceptance_id = f"acceptance-{sequence}"
+            conn.execute(
+                "INSERT INTO acceptances (acceptance_id, attempt_id, verification_id,"
+                " request_id, plan_id, work_id, product_id, tree_digest, criteria_digest,"
+                " accepted_by, approver_kind, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    acceptance_id, attempt_id, verification_id,
+                    attempt_row["request_id"], attempt_row["plan_id"],
+                    attempt_row["work_id"], attempt_row["product_id"],
+                    attempt_row["tree_digest_after"], plan["criteria_digest"],
+                    actor.principal_id, actor.kind, actor.grant_id, now_s,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO pending_operations (operation_id, operation_type, status,"
+                " request_id, product_id, created_sequence, created_at)"
+                " VALUES (?, 'contextist_acceptance_sync', 'pending', ?, ?, ?, ?)",
+                (f"op-{sequence}", attempt_row["request_id"], attempt_row["product_id"], sequence, now_s),
+            )
+            self._append_fact(
+                conn, request_id=attempt_row["request_id"], kind="acceptance_recorded",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=acceptance_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, attempt_row["request_id"],
+                plan["revision"], sequence,
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "acceptance_id": acceptance_id,
+            "attempt_id": attempt_id,
+            "verification_id": verification_id,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def _scoped_row(self, actor, table, key_column, key_value, now, label):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"{label}:{key_value}", now, exc) from exc
+        row = self._conn.execute(
+            f"SELECT * FROM {table} WHERE {key_column} = ?", (key_value,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"{label}:{key_value}", now,
+                NotFound(f"{label} {key_value} not found"),
+            )
+        return dict(row)
+
+    def get_verification(self, actor, verification_id, now):
+        result = self._scoped_row(
+            actor, "verifications", "verification_id", verification_id, now, "verification"
+        )
+        result["checks"] = json.loads(result.pop("checks_json"))
+        return result
+
+    def get_acceptance(self, actor, acceptance_id, now):
+        return self._scoped_row(
+            actor, "acceptances", "acceptance_id", acceptance_id, now, "acceptance"
+        )
+
+    def get_acceptance_by_attempt(self, actor, attempt_id, now):
+        attempt = self.get_attempt(actor, attempt_id, now)
+        row = self._conn.execute(
+            "SELECT * FROM acceptances WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(acceptance_id, 12) AS INTEGER) DESC LIMIT 1",
+            (attempt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return dict(row)
+
+    def mark_acceptance_synced(self, actor, acceptance_id, now):
+        """Mark the acceptance sync pending operation delivered (host-internal tx)."""
+        row = self._conn.execute(
+            "SELECT * FROM acceptances WHERE acceptance_id = ?", (acceptance_id,)
+        ).fetchone()
+        if row is None:
+            raise NotFound(f"acceptance {acceptance_id} not found")
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(
+                "UPDATE pending_operations SET status = 'delivered', delivered_at = ?"
+                " WHERE operation_type = 'contextist_acceptance_sync' AND request_id = ?"
+                " AND status = 'pending'",
+                (now_s, row["request_id"]),
+            )
+            self._append_fact(
+                conn, request_id=row["request_id"], kind="acceptance_synced",
+                actor=actor, command_id=f"sync:{acceptance_id}",
+                digest=payload_digest({"acceptance_id": acceptance_id}, 0),
+                before=0, after=0, reason=None, now_s=now_s, entity_id=acceptance_id,
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {"acceptance_id": acceptance_id, "synced": True}
 
     # -- operator inspection --------------------------------------------------
 

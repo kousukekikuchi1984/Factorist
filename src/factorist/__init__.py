@@ -5,8 +5,10 @@ hosts under ``tests/``. Test hosts are never imported as privileged
 runtime code.
 """
 
+from .acceptance import AcceptanceService
 from .admission import AdmissionService, AllocistAdapter
 from .approvals import ApprovalService
+from .oracle import VerificationService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService, ScriptedParticipant
@@ -35,6 +37,7 @@ from .store import (
     StoreError,
     UnknownPrincipal,
     UnsupportedMode,
+    WrongDigest,
     load_mapping,
     resolve_principal,
 )
@@ -42,6 +45,7 @@ from .store import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "AcceptanceService",
     "AdmissionDenied",
     "AdmissionService",
     "AdvisoryMode",
@@ -75,6 +79,8 @@ __all__ = [
     "StoreError",
     "UnknownPrincipal",
     "UnsupportedMode",
+    "VerificationService",
+    "WrongDigest",
     "load_mapping",
     "resolve_principal",
 ]

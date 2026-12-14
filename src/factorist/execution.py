@@ -119,6 +119,12 @@ def _git(root, args):
     return result.returncode, result.stdout.strip(), result.stderr.strip()
 
 
+def _attempt_root_key(plan_id, work_id, admission_id=""):
+    return re.sub(
+        r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
+    ) + "-" + hashlib.sha256(f"{plan_id}|{work_id}|{admission_id}".encode()).hexdigest()[:8]
+
+
 def _path_allowed(path, allowed):
     for entry in allowed:
         if entry.endswith("/"):
@@ -369,6 +375,8 @@ class ExecutionService:
                     "product_id": payload["product_id"],
                     "selector": selector,
                     "tree_digest_before": _tree_digest(before),
+                    "base_commit": expected_base,
+                    "allowed_paths": allowed_paths,
                 },
                 now,
                 reason=reason,
@@ -603,12 +611,7 @@ class ExecutionService:
         return self.store.get_attempt(actor, attempt_id, now)
 
     def _attempt_root(self, plan_id, work_id, admission_id=""):
-        key = re.sub(
-            r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
-        ) + "-" + hashlib.sha256(
-            f"{plan_id}|{work_id}|{admission_id}".encode()
-        ).hexdigest()[:8]
-        return self.workspaces_root / key
+        return self.workspaces_root / _attempt_root_key(plan_id, work_id, admission_id)
 
     def request_stop(self, actor, command_id, attempt_id, now, reason=None):
         return self.store.request_stop(
