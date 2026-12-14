@@ -211,9 +211,6 @@ def main(argv):
         blocked_id, blocked = others[0]
         assert blocked["kind"] == "blocked", results
         assert_launch_denied(ledger, blocked_id, "blocked request")
-        blocked_case = tmp / "blocked-case"
-        blocked_case.mkdir()
-        assert host.inspect_case(blocked_case)["launches"] == 0
 
         case = tmp / "last-slot-case"
         grant, intent, launched, inspection = launch_granted(
@@ -263,14 +260,15 @@ def main(argv):
         )
         assert blocked["kind"] == "blocked", blocked
         assert_launch_denied(ledger, "next-blocked", "blocked after interruption")
-        next_case = tmp / "next-blocked-case"
-        next_case.mkdir()
-        assert host.inspect_case(next_case)["launches"] == 0
         state = ledger.snapshot()
         assert state["counts"]["unresolved_attempts"] == 1, state
         assert state["counts"]["active_reservations"] == 1, state
 
         quarantine = host.quarantine_residual(case, launched["worker"])
+        assert host.ARTIFACT_NAME in quarantine["quarantined"], quarantine
+        after_quarantine = host.inspect_case(case)
+        assert not after_quarantine["pids"]["mock"]["alive"], after_quarantine
+        assert not (launched["worker"] / host.ARTIFACT_NAME).exists(), after_quarantine
         ledger.recover(
             "interrupted",
             f"quarantined={quarantine['quarantined']},"
@@ -293,7 +291,7 @@ def main(argv):
         assert host.inspect_case(case)["launches"] == 1, "interrupted case relaunched"
         assert host.inspect_case(next_case)["launches"] == 1, "next case launch count"
         print(
-            "PASS interrupted-slot: elapsed time released 0, blocked launches=0, "
+            "PASS interrupted-slot: elapsed time released 0, blocked denied, "
             "explicit recovery then 1 launch"
         )
 

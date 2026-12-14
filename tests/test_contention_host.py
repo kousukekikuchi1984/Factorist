@@ -56,7 +56,8 @@ class DuplicateSubmissionTest(unittest.TestCase):
         with self.assertRaises(ContentionError):
             ledger.authorize_launch("sub-2")
         self.assertEqual(
-            ledger.authorize_launch("sub-1")["attempt_id"], "attempt-001"
+            ledger.authorize_launch("sub-1")["attempt_id"],
+            first["attempt"]["attempt_id"],
         )
 
     def test_concurrent_duplicates_create_one_attempt(self):
@@ -158,6 +159,63 @@ class InterruptionAndReleaseTest(unittest.TestCase):
             on_disk = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(on_disk, ledger.snapshot())
             self.assertEqual(on_disk["counts"]["active_reservations"], 1)
+
+
+class GrantAndReleaseStateTest(unittest.TestCase):
+    def test_grant_is_consumed_once(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        ledger.authorize_launch("sub-a")
+        with self.assertRaises(ContentionError):
+            ledger.authorize_launch("sub-a")
+        ledger.record_launch("sub-a", actual_launches=1)
+        self.assertEqual(ledger.snapshot()["attempts"][0]["launches"], 1)
+
+    def test_launch_cannot_be_recorded_without_grant(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        with self.assertRaises(ContentionError):
+            ledger.record_launch("sub-a", actual_launches=1)
+        self.assertEqual(
+            ledger.snapshot()["reservations"][0]["state"], "reserved"
+        )
+
+    def test_complete_requires_a_launched_attempt(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        ledger.authorize_launch("sub-a")
+        with self.assertRaises(ContentionError):
+            ledger.complete("sub-a", "not launched", now=1.0)
+        ledger.record_launch("sub-a", actual_launches=1)
+        ledger.complete("sub-a", "completed", now=2.0)
+        self.assertEqual(
+            ledger.snapshot()["counts"]["active_reservations"], 0
+        )
+
+    def test_recover_requires_a_held_unresolved_attempt(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        ledger.authorize_launch("sub-a")
+        with self.assertRaises(ContentionError):
+            ledger.recover("sub-a", "not unresolved", now=1.0)
+        ledger.mark_unresolved("sub-a", "interrupted before launch record")
+        with self.assertRaises(ContentionError):
+            ledger.complete("sub-a", "cannot complete unresolved", now=2.0)
+        ledger.recover("sub-a", "quarantined", now=3.0)
+        state = ledger.snapshot()
+        self.assertEqual(state["counts"]["unresolved_attempts"], 0)
+        self.assertEqual(state["counts"]["active_reservations"], 0)
+
+    def test_same_logical_request_can_be_resubmitted_after_release(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        ledger.authorize_launch("sub-a")
+        ledger.record_launch("sub-a", actual_launches=1)
+        ledger.complete("sub-a", "completed", now=1.0)
+        retried = ledger.submit("logical-a", "sub-a-2", now=2.0)
+        self.assertEqual(retried["kind"], "reserved")
+        self.assertEqual(retried["attempt"]["attempt_id"], "attempt-002")
+        self.assertEqual(ledger.snapshot()["counts"]["attempts"], 2)
 
 
 if __name__ == "__main__":

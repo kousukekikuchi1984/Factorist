@@ -163,7 +163,11 @@ class SlotLedger:
         )
 
     def authorize_launch(self, submission_id):
-        """Return the reservation only if this submission may launch."""
+        """Consume the launch grant for this submission.
+
+        A second call cannot reuse the same reservation, so one grant can
+        authorize at most one Delegist invocation.
+        """
         with self._lock:
             reservation = self._reservation_for_locked(submission_id)
             if reservation["state"] != "reserved":
@@ -171,15 +175,22 @@ class SlotLedger:
                     f"submission {submission_id!r} cannot launch in state "
                     f"{reservation['state']!r}"
                 )
+            reservation["state"] = "authorized"
+            self._persist_locked()
             return copy.deepcopy(reservation)
 
     def record_launch(self, submission_id, actual_launches):
-        """Record the launch count observed outside the host."""
+        """Record the launch count observed outside the host.
+
+        A launch is recordable only after its consumed grant, so a caller
+        cannot skip the gate and still account for a launch.
+        """
         with self._lock:
             reservation = self._reservation_for_locked(submission_id)
-            if reservation["state"] != "reserved":
+            if reservation["state"] != "authorized":
                 raise ContentionError(
-                    f"submission {submission_id!r} already left reserved state"
+                    f"submission {submission_id!r} has no consumed launch grant "
+                    f"(state {reservation['state']!r})"
                 )
             attempt = self._attempts[reservation["attempt_id"]]
             reservation["state"] = "launched"
@@ -192,7 +203,7 @@ class SlotLedger:
         """Hold the slot after an interrupted or unknown attempt."""
         with self._lock:
             reservation = self._reservation_for_locked(submission_id)
-            if reservation["state"] not in ("reserved", "launched"):
+            if reservation["state"] not in ("authorized", "launched"):
                 raise ContentionError(
                     f"submission {submission_id!r} cannot become unresolved "
                     f"from {reservation['state']!r}"
@@ -216,11 +227,11 @@ class SlotLedger:
             self._persist_locked()
             return released
 
-    def _release_locked(self, submission_id, state, disposition, now):
+    def _release_locked(self, submission_id, state, disposition, now, allowed_from):
         reservation = self._reservation_for_locked(submission_id)
-        if reservation["state"] not in ("held_unresolved", "launched"):
+        if reservation["state"] not in allowed_from:
             raise ContentionError(
-                f"submission {submission_id!r} cannot be released from "
+                f"submission {submission_id!r} cannot become {state} from "
                 f"{reservation['state']!r}"
             )
         attempt = self._attempts[reservation["attempt_id"]]
@@ -230,19 +241,30 @@ class SlotLedger:
         attempt["state"] = state
         attempt["unresolved"] = False
         self._active.discard(reservation["reservation_id"])
+        # A terminal attempt is history; the same logical request may be
+        # submitted again as a new attempt after the slot is free.
+        self._by_logical.pop(reservation["logical_id"], None)
         self._persist_locked()
         return copy.deepcopy(reservation)
 
     def recover(self, submission_id, disposition, now):
-        """Release after reconciliation/quarantine of an unresolved attempt."""
+        """Release only a held unresolved attempt after reconciliation."""
         with self._lock:
             return self._release_locked(
-                submission_id, "recovered", disposition, now
+                submission_id,
+                "recovered",
+                disposition,
+                now,
+                allowed_from=("held_unresolved",),
             )
 
     def complete(self, submission_id, disposition, now):
-        """Release after a completed attempt."""
+        """Release only a launched attempt that completed."""
         with self._lock:
             return self._release_locked(
-                submission_id, "completed", disposition, now
+                submission_id,
+                "completed",
+                disposition,
+                now,
+                allowed_from=("launched",),
             )
