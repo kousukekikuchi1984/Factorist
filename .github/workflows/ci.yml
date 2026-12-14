@@ -141,3 +141,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run P02 context scenarios against the real Contextist CLI
         run: python3 tests/run_product_p02.py
+
+  product-p05:
+    name: Product P05 routing and admission (real Allocist)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P05 admission scenarios against the real Allocist CLI
+        run: python3 tests/run_product_p05.py

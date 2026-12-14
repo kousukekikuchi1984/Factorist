@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .admission import AdmissionService, AllocistAdapter
 from .approvals import ApprovalService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
@@ -155,6 +156,23 @@ def main(argv=None):
     check_run.add_argument("--plan-id", required=True)
     check_run.add_argument("--work-id", required=True)
 
+    admit_parser = sub.add_parser("admit", help="evaluate Allocist routing and reserve the slot (no launch)")
+    admit_parser.add_argument("--command-id", required=True)
+    admit_parser.add_argument("--payload-file", required=True)
+    admit_parser.add_argument("--reason", default=None)
+    for name in ("pause-product", "resume-product"):
+        pause_parser = sub.add_parser(name, help=f"{name.split('-')[0]} admission for a product")
+        pause_parser.add_argument("--command-id", required=True)
+        pause_parser.add_argument("--product", required=True)
+        pause_parser.add_argument("--reason", default=None)
+    show_admission = sub.add_parser("show-admission", help="show one admission")
+    show_admission.add_argument("--admission-id", required=True)
+    list_evals = sub.add_parser("list-evaluations", help="list evaluations for a request")
+    list_evals.add_argument("--request-id", required=True)
+
+    parser.add_argument("--allocist-bin", default=None)
+    parser.add_argument("--catalog-file", default=None)
+
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
     # Also accept adapter flags after the subcommand (either position).
@@ -181,6 +199,10 @@ def main(argv=None):
         audit_command = f"converse:{args.request_id}"
     elif args.command == "show-plan":
         audit_command = f"plan:{args.plan_id}"
+    elif args.command == "show-admission":
+        audit_command = f"admission:{args.admission_id}"
+    elif args.command == "list-evaluations":
+        audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
         audit_command = f"run:{args.work_id}"
     else:
@@ -262,6 +284,35 @@ def main(argv=None):
             else:
                 authorization = approvals.check_run_authorization(actor, args.plan_id, args.work_id, now)
                 outcome = {**authorization, "ok": authorization["authorized"]}
+        elif args.command in (
+            "admit", "pause-product", "resume-product",
+            "show-admission", "list-evaluations",
+        ):
+            if args.command == "show-admission":
+                outcome = store.get_admission(actor, args.admission_id, now)
+            elif args.command == "list-evaluations":
+                outcome = {"evaluations": store.list_evaluations(actor, args.request_id, now)}
+            elif args.command in ("pause-product", "resume-product"):
+                service = AdmissionService(store, None, {})
+                outcome = service.set_pause(
+                    actor, args.command_id, args.product,
+                    args.command == "pause-product", now, reason=args.reason,
+                )
+            else:
+                if not args.allocist_bin or not args.catalog_file:
+                    return _emit(
+                        {"ok": False, "code": "adapter_not_configured",
+                         "detail": "allocist bin and catalog file are required"},
+                        2,
+                    )
+                catalog = _load_payload_file(args.catalog_file)
+                service = AdmissionService(
+                    store, AllocistAdapter(args.allocist_bin), catalog
+                )
+                admit_payload = _load_payload_file(args.payload_file)
+                outcome = service.admit(
+                    actor, args.command_id, admit_payload, now, reason=args.reason
+                )
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

@@ -113,6 +113,14 @@ class PlanRejected(StoreError):
     code = "plan_rejected"
 
 
+class AdmissionDenied(StoreError):
+    code = "admission_denied"
+
+
+class DuplicateRequest(StoreError):
+    code = "duplicate_request"
+
+
 def parse_time(value):
     """Parse an ISO-8601 timestamp (accepting trailing Z) to aware UTC."""
     if isinstance(value, datetime):
@@ -393,6 +401,85 @@ CREATE TRIGGER IF NOT EXISTS grants_no_update BEFORE UPDATE ON grants
 BEGIN SELECT RAISE(ABORT, 'grants are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS grants_no_delete BEFORE DELETE ON grants
 BEGIN SELECT RAISE(ABORT, 'grants are immutable'); END;
+CREATE TABLE IF NOT EXISTS evaluations (
+    evaluation_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    snapshot_digest TEXT NOT NULL,
+    decision_digest TEXT,
+    catalog_revision TEXT NOT NULL,
+    admission_reason TEXT,
+    reason_refs_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS evaluations_no_update BEFORE UPDATE ON evaluations
+BEGIN SELECT RAISE(ABORT, 'evaluations are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS evaluations_no_delete BEFORE DELETE ON evaluations
+BEGIN SELECT RAISE(ABORT, 'evaluations are immutable'); END;
+CREATE TABLE IF NOT EXISTS admissions (
+    admission_id TEXT PRIMARY KEY,
+    evaluation_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    selector TEXT NOT NULL,
+    model TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    account TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    launcher_agent TEXT NOT NULL,
+    adapter_executable TEXT NOT NULL,
+    adapter_version TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS admissions_no_update BEFORE UPDATE ON admissions
+BEGIN SELECT RAISE(ABORT, 'admissions are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS admissions_no_delete BEFORE DELETE ON admissions
+BEGIN SELECT RAISE(ABORT, 'admissions are immutable'); END;
+CREATE TABLE IF NOT EXISTS dispatch_intents (
+    intent_id TEXT PRIMARY KEY,
+    admission_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    selector TEXT NOT NULL,
+    account TEXT NOT NULL,
+    state TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS dispatch_intents_open_unique
+    ON dispatch_intents(plan_id, work_id) WHERE state IN ('prepared', 'held');
+CREATE TRIGGER IF NOT EXISTS dispatch_intents_no_delete BEFORE DELETE ON dispatch_intents
+BEGIN SELECT RAISE(ABORT, 'dispatch intents are immutable'); END;
+CREATE TABLE IF NOT EXISTS slot_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    admission_id TEXT,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT NOT NULL
+);
+INSERT OR IGNORE INTO slot_state (id, admission_id, updated_at, updated_by)
+    VALUES (1, NULL, '', 'system');
+CREATE TABLE IF NOT EXISTS pauses (
+    product_id TEXT PRIMARY KEY,
+    paused INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -430,9 +517,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 6:
+        if existing_version > 7:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 6"
+                f"store schema version {existing_version} is newer than supported version 7"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -441,8 +528,8 @@ class RequestStore:
         self._migrate_plans_creator_column()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 6:
-            self._conn.execute("PRAGMA user_version=6")
+        if version < 7:
+            self._conn.execute("PRAGMA user_version=7")
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -570,6 +657,26 @@ class RequestStore:
                 "subject_digest", "work_id", "approved_by", "approver_kind",
                 "created_at",
             },
+            "evaluations": {
+                "evaluation_id", "request_id", "plan_id", "work_id", "product_id",
+                "outcome", "snapshot_digest", "decision_digest",
+                "catalog_revision", "admission_reason", "reason_refs_json",
+                "created_by", "grant_id", "created_at",
+            },
+            "admissions": {
+                "admission_id", "evaluation_id", "request_id", "plan_id",
+                "work_id", "product_id", "resource", "agent", "selector",
+                "model", "provider", "account", "profile", "launcher_agent",
+                "adapter_executable", "adapter_version", "state",
+                "created_by", "grant_id", "created_at",
+            },
+            "dispatch_intents": {
+                "intent_id", "admission_id", "request_id", "plan_id", "work_id",
+                "product_id", "resource", "selector", "account", "state",
+                "created_by", "grant_id", "created_at",
+            },
+            "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
+            "pauses": {"product_id", "paused", "updated_by", "updated_at"},
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
                 "outcome_version", "outcome_sequence",
@@ -2311,6 +2418,348 @@ class RequestStore:
             "grant_id": run_grant["grant_id"],
             "subject_digest": subject,
         }
+
+    # -- routing evaluations and single-slot admission (P05) -------------------
+
+    def _next_fact_seq(self, conn):
+        return conn.execute(
+            "SELECT COALESCE(MAX(sequence), 0) + 1 AS nxt FROM facts"
+        ).fetchone()["nxt"]
+
+    def _insert_evaluation(self, conn, actor, payload, now_s, sequence):
+        conn.execute(
+            "INSERT INTO evaluations (evaluation_id, request_id, plan_id, work_id,"
+            " product_id, outcome, snapshot_digest, decision_digest, catalog_revision,"
+            " admission_reason, reason_refs_json, created_by, grant_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                f"eval-{sequence}", payload["request_id"], payload["plan_id"],
+                payload["work_id"], payload["product_id"], payload["outcome"],
+                payload["snapshot_digest"], payload.get("decision_digest"),
+                payload["catalog_revision"], payload.get("admission_reason"),
+                json.dumps(payload.get("reason_refs") or [], sort_keys=True),
+                actor.principal_id, actor.grant_id, now_s,
+            ),
+        )
+        return f"eval-{sequence}"
+
+    def record_evaluation(self, actor, command_id, payload, now, reason=None):
+        """Persist a non-admitted Allocist evaluation (deferred/rejected/invalid/denied)."""
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            for field in ("request_id", "plan_id", "work_id", "product_id", "outcome", "catalog_revision"):
+                if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if not self._is_digest(payload.get("snapshot_digest")):
+                raise InvalidPayload("payload.snapshot_digest must be 64 lowercase hex chars")
+            authorize(actor, "admit", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "evaluation_id": f"eval-{seen['outcome_sequence']}",
+                    "outcome": payload["outcome"],
+                    "admitted": False,
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            sequence = self._next_fact_seq(conn)
+            evaluation_id = self._insert_evaluation(conn, actor, payload, now_s, sequence)
+            self._append_fact(
+                conn, request_id=payload["request_id"], kind="evaluation_recorded",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=evaluation_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, payload["request_id"], 0, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "evaluation_id": evaluation_id,
+            "outcome": payload["outcome"],
+            "admitted": False,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def admit_reserved(self, actor, command_id, payload, now, reason=None):
+        """Atomically claim the single slot and record dispatch intent.
+
+        Pause is rechecked inside the transaction; the slot claim is a
+        single compare-and-set update. Launch itself stays disabled
+        in P05 — this only reserves.
+        """
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            authorize(actor, "admit", payload.get("product_id"), now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                admission_id = f"adm-{seen['outcome_sequence']}"
+                row = conn.execute(
+                    "SELECT * FROM admissions WHERE admission_id = ?", (admission_id,)
+                ).fetchone()
+                outcome = {
+                    "admission_id": admission_id,
+                    "evaluation_id": row["evaluation_id"] if row else None,
+                    "intent_id": f"intent-{seen['outcome_sequence']}",
+                    "work_id": payload.get("work_id"),
+                    "plan_id": payload.get("plan_id"),
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            paused = conn.execute(
+                "SELECT paused FROM pauses WHERE product_id = ?", (payload["product_id"],)
+            ).fetchone()
+            if paused is not None and paused["paused"]:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied("admission paused for this product", reason="paused"),
+                )
+            sequence = self._next_fact_seq(conn)
+            admission_id = f"adm-{sequence}"
+            intent_id = f"intent-{sequence}"
+            try:
+                conn.execute(
+                    "INSERT INTO dispatch_intents (intent_id, admission_id, request_id,"
+                    " plan_id, work_id, product_id, resource, selector, account, state,"
+                    " created_by, grant_id, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?)",
+                    (
+                        intent_id, admission_id, payload["request_id"], payload["plan_id"],
+                        payload["work_id"], payload["product_id"], payload["resource"],
+                        payload["selector"], payload["account"],
+                        actor.principal_id, actor.grant_id, now_s,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    DuplicateRequest(
+                        "an unresolved dispatch intent already exists for this work item",
+                        reason="duplicate_request",
+                    ),
+                )
+            claim = conn.execute(
+                "UPDATE slot_state SET admission_id = ?, updated_at = ?, updated_by = ?"
+                " WHERE id = 1 AND admission_id IS NULL",
+                (admission_id, now_s, actor.principal_id),
+            )
+            if claim.rowcount != 1:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied("single slot is already reserved", reason="slot_conflict"),
+                )
+            evaluation_id = self._insert_evaluation(
+                conn, actor, {**payload, "outcome": "selected"}, now_s, sequence
+            )
+            conn.execute(
+                "INSERT INTO admissions (admission_id, evaluation_id, request_id, plan_id,"
+                " work_id, product_id, resource, agent, selector, model, provider, account,"
+                " profile, launcher_agent, adapter_executable, adapter_version, state,"
+                " created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
+                (
+                    admission_id, evaluation_id, payload["request_id"], payload["plan_id"],
+                    payload["work_id"], payload["product_id"], payload["resource"],
+                    payload["agent"], payload["selector"], payload["model"],
+                    payload["provider"], payload["account"], payload["profile"],
+                    payload["launcher_agent"], payload["adapter_executable"],
+                    payload["adapter_version"], actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            fact_sequence = self._append_fact(
+                conn, request_id=payload["request_id"], kind="admission_granted",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=admission_id,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal admission sequence mismatch")
+            self._ledger_insert(
+                conn, actor, command_id, digest, payload["request_id"], 1, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "admission_id": admission_id,
+            "evaluation_id": evaluation_id,
+            "intent_id": intent_id,
+            "work_id": payload["work_id"],
+            "plan_id": payload["plan_id"],
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def set_pause(self, actor, command_id, payload, now, reason=None):
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            if not (isinstance(payload.get("product_id"), str) and payload["product_id"].strip()):
+                raise InvalidPayload("payload.product_id must be a non-empty string")
+            if not isinstance(payload.get("paused"), bool):
+                raise InvalidPayload("payload.paused must be a boolean")
+            authorize(actor, "set_pause", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "product_id": payload["product_id"],
+                    "paused": payload["paused"],
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            conn.execute(
+                "INSERT INTO pauses (product_id, paused, updated_by, updated_at) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT(product_id) DO UPDATE SET paused = excluded.paused,"
+                " updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+                (payload["product_id"], 1 if payload["paused"] else 0, actor.principal_id, now_s),
+            )
+            sequence = self._append_fact(
+                conn, request_id=payload["product_id"],
+                kind="pause_set" if payload["paused"] else "pause_cleared",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=payload["product_id"],
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, payload["product_id"],
+                1 if payload["paused"] else 0, sequence,
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "product_id": payload["product_id"],
+            "paused": payload["paused"],
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def is_paused(self, product_id):
+        row = self._conn.execute(
+            "SELECT paused FROM pauses WHERE product_id = ?", (product_id,)
+        ).fetchone()
+        return bool(row and row["paused"])
+
+    def get_admission(self, actor, admission_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"admission:{admission_id}", now, exc) from exc
+        row = self._conn.execute(
+            "SELECT * FROM admissions WHERE admission_id = ?", (admission_id,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"admission:{admission_id}", now,
+                NotFound(f"admission {admission_id} not found"),
+            )
+        return dict(row)
+
+    def get_evaluation(self, actor, evaluation_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"evaluation:{evaluation_id}", now, exc) from exc
+        row = self._conn.execute(
+            "SELECT * FROM evaluations WHERE evaluation_id = ?", (evaluation_id,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"evaluation:{evaluation_id}", now,
+                NotFound(f"evaluation {evaluation_id} not found"),
+            )
+        result = dict(row)
+        result["reason_refs"] = json.loads(row["reason_refs_json"])
+        del result["reason_refs_json"]
+        return result
+
+    def find_admission_by_work(self, plan_id, work_id):
+        row = self._conn.execute(
+            "SELECT * FROM admissions WHERE plan_id = ? AND work_id = ?"
+            " ORDER BY CAST(substr(admission_id, 5) AS INTEGER) DESC LIMIT 1",
+            (plan_id, work_id),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_evaluations(self, actor, request_id, now):
+        self.get_request(actor, request_id, now)
+        rows = self._conn.execute(
+            "SELECT * FROM evaluations WHERE request_id = ?"
+            " ORDER BY CAST(substr(evaluation_id, 6) AS INTEGER)",
+            (request_id,),
+        ).fetchall()
+        results = []
+        for row in rows:
+            entry = dict(row)
+            entry["reason_refs"] = json.loads(row["reason_refs_json"])
+            del entry["reason_refs_json"]
+            results.append(entry)
+        return results
 
     # -- operator inspection --------------------------------------------------
 
