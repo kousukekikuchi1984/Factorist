@@ -70,6 +70,8 @@ def main(argv=None):
     )
     try:
         store = RequestStore(args.db)
+    except StoreError as exc:
+        return _emit({"ok": False, "code": exc.code, "detail": exc.detail, **exc.fields}, 2)
     except sqlite3.Error as exc:
         return _emit({"ok": False, "code": "store_error", "detail": str(exc)}, 1)
     try:

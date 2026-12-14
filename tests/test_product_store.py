@@ -19,6 +19,7 @@ from factorist.store import (  # noqa: E402
     InvalidPayload,
     NotFound,
     RequestStore,
+    SchemaIncompatible,
     StaleVersion,
     UnknownPrincipal,
     load_mapping,
@@ -354,6 +355,18 @@ class CrashAtomicityTest(StoreTestCase):
                 self.assertFalse(outcome["replayed"])
                 self.assertEqual(len(reopened.list_facts()), 1)
                 reopened.close()
+
+
+class SchemaGuardTest(StoreTestCase):
+    def test_incompatible_existing_schema_is_refused(self):
+        legacy = sqlite3.connect(self.db)
+        legacy.execute(
+            "CREATE TABLE facts (sequence INTEGER PRIMARY KEY, request_id TEXT)"
+        )
+        legacy.commit()
+        legacy.close()
+        with self.assertRaises(SchemaIncompatible):
+            RequestStore(self.db)
 
 
 class ConcurrencyTest(StoreTestCase):

@@ -285,8 +285,10 @@ class RequestStore:
 
     def _init_schema(self):
         # Two processes opening a brand-new database concurrently can
-        # race WAL/schema setup; retry briefly on lock contention.
+        # race WAL/schema setup; retry briefly on lock contention,
+        # bounded by a total deadline.
         delay = 0.02
+        deadline = time.monotonic() + 30.0
         for attempt in range(20):
             try:
                 self._conn.execute("PRAGMA journal_mode=WAL")
@@ -295,7 +297,11 @@ class RequestStore:
                 self._conn.executescript(SCHEMA)
                 return
             except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc).lower() or attempt == 19:
+                if (
+                    "locked" not in str(exc).lower()
+                    or attempt == 19
+                    or time.monotonic() > deadline
+                ):
                     raise
                 time.sleep(delay)
                 delay = min(delay * 2, 0.5)
