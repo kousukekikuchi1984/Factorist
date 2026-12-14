@@ -210,8 +210,23 @@ class OperationsTest(VerificationTestCase):
         self.assertAlmostEqual(dims["reliability"]["unresolved_rate"]["value"], 1 / 3)
         accepted_only = self.dashboard(outcome="accepted")
         self.assertEqual(accepted_only["coverage"]["attempts"], 1)
+        # Evaluations are cohort-scoped too: only the accepted work's
+        # evaluation remains in the accepted cohort.
+        self.assertEqual(accepted_only["coverage"]["evaluations"], 1)
+        rejected_only = self.dashboard(outcome="rejected")
+        self.assertEqual(rejected_only["coverage"]["attempts"], 1)
         unresolved_only = self.dashboard(outcome="unresolved")
         self.assertEqual(unresolved_only["coverage"]["attempts"], 1)
+        drill = self.operations.drill_down(
+            self.olga,
+            "governance.denied_evaluations",
+            "factorist",
+            WINDOW[0],
+            WINDOW[1],
+            NOW,
+            outcome="accepted",
+        )
+        self.assertEqual(drill["rows"], [])
 
     def test_pause_resume_cross_view_and_stale(self):
         before = self.dashboard()
@@ -235,6 +250,62 @@ class OperationsTest(VerificationTestCase):
         # Resume through the admission service (the other view's command).
         self.admission.set_pause(self.olga, "cmd-resume-adm", "factorist", False, NOW)
         self.assertFalse(self.store.is_paused("factorist"))
+
+    def run_cli(self, *args):
+        import os
+        import subprocess
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "factorist",
+                "--db",
+                str(self.db),
+                "--mapping",
+                str(self.mapping_path),
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_cli_dashboard_and_stale_pause(self):
+        self.seed_accepted_w1()
+        dash = self.run_cli(
+            "--external-id", "os:olga",
+            "dashboard",
+            "--product", "factorist",
+            "--window-start", WINDOW[0],
+            "--window-end", WINDOW[1],
+        )
+        self.assertEqual(dash.returncode, 0, dash.stdout + dash.stderr)
+        doc = json.loads(dash.stdout)
+        self.assertEqual(
+            set(doc["dimensions"]),
+            {
+                "productivity", "economics", "quality", "capacity",
+                "autonomy", "governance", "reliability",
+            },
+        )
+        head_before = doc["head_sequence"]
+        self.operations.pause(
+            self.olga, "cmd-pause-cli-test", "factorist", True, NOW,
+            expected_head_sequence=head_before,
+        )
+        stale = self.run_cli(
+            "--external-id", "os:olga",
+            "pause-product",
+            "--command-id", "cmd-pause-stale-cli",
+            "--product", "factorist",
+            "--expected-head-sequence", str(head_before),
+        )
+        self.assertEqual(stale.returncode, 2, stale.stdout + stale.stderr)
+        self.assertEqual(json.loads(stale.stdout)["code"], "stale_version")
+        self.assertTrue(self.store.is_paused("factorist"))
 
     def test_restricted_product_invisible(self):
         outcome, _verification = self.seed_accepted_w1()

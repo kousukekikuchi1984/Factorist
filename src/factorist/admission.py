@@ -400,7 +400,8 @@ class AdmissionService:
             command_digest=caller_digest,
         ) | {"admitted": True, "outcome": "selected"}
 
-    def set_pause(self, actor, command_id, product_id, paused, now, reason=None):
+    def set_pause(self, actor, command_id, product_id, paused, now, reason=None, expected_head_sequence=None):
         return self.store.set_pause(
-            actor, command_id, {"product_id": product_id, "paused": paused}, now, reason=reason
+            actor, command_id, {"product_id": product_id, "paused": paused}, now,
+            reason=reason, expected_head_sequence=expected_head_sequence,
         )

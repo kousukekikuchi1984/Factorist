@@ -203,6 +203,7 @@ def main(argv=None):
     drill_parser.add_argument("--product", required=True)
     drill_parser.add_argument("--window-start", required=True)
     drill_parser.add_argument("--window-end", required=True)
+    drill_parser.add_argument("--outcome", default="all")
     trace_parser = sub.add_parser("trace-attempt", help="full evidence chain for one attempt")
     trace_parser.add_argument("--attempt-id", required=True)
     convo_parser = sub.add_parser("conversation-view", help="conversation view of one request")
@@ -579,7 +580,7 @@ def main(argv=None):
             elif args.command == "drill-down":
                 outcome = operations.drill_down(
                     actor, args.metric, args.product,
-                    args.window_start, args.window_end, now,
+                    args.window_start, args.window_end, now, outcome=args.outcome,
                 )
             elif args.command == "trace-attempt":
                 outcome = operations.trace_attempt(actor, args.attempt_id, now)

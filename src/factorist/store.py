@@ -2844,7 +2844,7 @@ class RequestStore:
             "replayed": False,
         }
 
-    def set_pause(self, actor, command_id, payload, now, reason=None):
+    def set_pause(self, actor, command_id, payload, now, reason=None, expected_head_sequence=None):
         try:
             self._validate_command_id(command_id)
             self._validate_reason(reason)
@@ -2873,6 +2873,20 @@ class RequestStore:
                 }
                 conn.execute("COMMIT")
                 return outcome
+            if expected_head_sequence is not None:
+                current_head = conn.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) AS seq FROM facts"
+                ).fetchone()["seq"]
+                if expected_head_sequence != current_head:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        StaleVersion(
+                            f"stale view: head sequence {current_head}, "
+                            f"expected {expected_head_sequence}",
+                            current_version=current_head,
+                        ),
+                    )
             conn.execute(
                 "INSERT INTO pauses (product_id, paused, updated_by, updated_at) VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(product_id) DO UPDATE SET paused = excluded.paused,"
@@ -4197,7 +4211,7 @@ class RequestStore:
         Window bounds are parsed to instants and normalized to
         canonical UTC text; the window is half-open [since, until).
         """
-        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations", "requests", "admissions", "grants", "plans", "work_items"}
+        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations", "requests", "admissions"}
         if table not in allowed:
             raise InvalidPayload(f"unsupported measurement table {table!r}")
         query = f"SELECT * FROM {table} WHERE product_id = ?"
@@ -4212,13 +4226,19 @@ class RequestStore:
         return [dict(row) for row in rows]
 
     def list_fact_rows(self, kinds, product_id, since=None, until=None):
-        """Host-internal fact rows for a product (via their request)."""
+        """Host-internal fact rows for a product (via their request).
+
+        Product-level facts (pause_set/pause_cleared) carry the
+        product_id as request_id and are included directly.
+        """
         placeholders = ", ".join("?" for _ in kinds)
         query = (
-            "SELECT f.* FROM facts f JOIN requests r ON r.request_id = f.request_id"
-            f" WHERE r.product_id = ? AND f.kind IN ({placeholders})"
+            "SELECT f.* FROM facts f"
+            " WHERE (f.request_id IN (SELECT request_id FROM requests WHERE product_id = ?)"
+            "        OR f.request_id = ?)"
+            f" AND f.kind IN ({placeholders})"
         )
-        params = [product_id, *kinds]
+        params = [product_id, product_id, *kinds]
         if since is not None:
             query += " AND f.created_at >= ?"
             params.append(format_time(parse_time(since)))

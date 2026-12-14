@@ -34,7 +34,7 @@ from factorist.oracle import VerificationService  # noqa: E402
 from factorist.store import RequestStore, StaleVersion, load_mapping, resolve_principal  # noqa: E402
 from integration_host import write_mock_peer  # noqa: E402
 from run_integration_clis import BINARIES, build_env, run  # noqa: E402
-from run_product_p08 import SUMMARY_SNIPPET, make_patch_peer  # noqa: E402
+from run_product_p08 import make_patch_peer  # noqa: E402
 
 NOW = "2026-01-01T00:00:00Z"
 WINDOW = ("2025-01-01T00:00:00Z", "2027-01-01T00:00:00Z")

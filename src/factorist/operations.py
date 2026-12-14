@@ -14,11 +14,12 @@ outdated state.
 import json
 
 from .admission import AdmissionService
-from .measurements import MeasurementService, summarize_dimensions, token_totals
+from .measurements import summarize_dimensions, token_totals
 from .store import (
     InvalidPayload,
     NotFound,
     StaleVersion,
+    StoreError,
     authorize,
     format_time,
     parse_time,
@@ -31,7 +32,6 @@ class OperationsService:
     def __init__(self, store):
         self.store = store
         self.admission = AdmissionService(store, None, {})
-        self.measurements = MeasurementService(store)
 
     def _scoped_product(self, actor, product_id, now, command_label):
         if product_id not in actor.products:
@@ -69,6 +69,53 @@ class OperationsService:
             return "unresolved"
         return "rejected"
 
+    def _parse_window(self, actor, label, window_start, window_end, now):
+        try:
+            start = parse_time(window_start)
+            end = parse_time(window_end)
+        except (ValueError, TypeError) as exc:
+            raise self.store._deny(
+                actor, label, now,
+                InvalidPayload("window bounds must be valid timestamps"),
+            ) from exc
+        if not start < end:
+            raise self.store._deny(
+                actor, label, now,
+                InvalidPayload("window start must be before window end"),
+            )
+        return start, end
+
+    def _filter_cohort(self, rows, outcome, product_id):
+        if outcome == "all":
+            return rows
+        accepted_ids = {a["attempt_id"] for a in rows["acceptances"]}
+        keep_attempts = [
+            a for a in rows["attempts"] if self._categorize(a, accepted_ids) == outcome
+        ]
+        keep_ids = {a["attempt_id"] for a in keep_attempts}
+        keep_keys = {
+            (a["request_id"], a["plan_id"], a["work_id"]) for a in keep_attempts
+        }
+        keep_requests = {a["request_id"] for a in keep_attempts}
+        return {
+            **rows,
+            "attempts": keep_attempts,
+            "verifications": [v for v in rows["verifications"] if v["attempt_id"] in keep_ids],
+            "acceptances": [a for a in rows["acceptances"] if a["attempt_id"] in keep_ids],
+            "evaluations": [
+                e
+                for e in rows["evaluations"]
+                if (e.get("request_id"), e.get("plan_id"), e.get("work_id")) in keep_keys
+            ],
+            "observations": [
+                o
+                for o in rows["observations"]
+                if o.get("attempt_id") in keep_ids
+                or (o.get("attempt_id") is None and o["request_id"] in keep_requests)
+            ],
+            "facts": [f for f in rows["facts"] if f["request_id"] in keep_requests],
+        }
+
     def dashboard(self, actor, product_id, window_start, window_end, now,
                   staffed_hours=None, outcome="all"):
         if outcome not in OUTCOMES:
@@ -77,39 +124,20 @@ class OperationsService:
                 InvalidPayload(f"outcome filter must be one of {OUTCOMES}"),
             )
         self._scoped_product(actor, product_id, now, f"dashboard:{product_id}")
-        start = parse_time(window_start)
-        end = parse_time(window_end)
-        if not start < end:
+        start, end = self._parse_window(
+            actor, f"dashboard:{product_id}", window_start, window_end, now
+        )
+        if staffed_hours is not None and staffed_hours <= 0:
             raise self.store._deny(
                 actor, f"dashboard:{product_id}", now,
-                InvalidPayload("window start must be before window end"),
+                InvalidPayload("staffed_hours must be positive"),
             )
+        head = self.store.head_sequence()
         rows = self._load_rows(product_id, window_start, window_end)
         for observation in rows["observations"]:
             observation["metrics"] = json.loads(observation["metrics_json"])
             del observation["metrics_json"]
-        accepted_ids = {a["attempt_id"] for a in rows["acceptances"]}
-        if outcome != "all":
-            keep = {
-                a["attempt_id"]
-                for a in rows["attempts"]
-                if self._categorize(a, accepted_ids) == outcome
-            }
-            rows = {
-                **rows,
-                "attempts": [a for a in rows["attempts"] if a["attempt_id"] in keep],
-                "verifications": [v for v in rows["verifications"] if v["attempt_id"] in keep],
-                "acceptances": [a for a in rows["acceptances"] if a["attempt_id"] in keep],
-            }
-            keep_requests = {
-                a["request_id"] for a in rows["attempts"]
-            }
-            rows["observations"] = [
-                o
-                for o in rows["observations"]
-                if o.get("attempt_id") in keep
-                or (o.get("attempt_id") is None and o["request_id"] in keep_requests)
-            ]
+        rows = self._filter_cohort(rows, outcome, product_id)
         return {
             "product_id": product_id,
             "window": {
@@ -118,7 +146,7 @@ class OperationsService:
                 "exclusive_end": True,
             },
             "filters": {"outcome": outcome},
-            "head_sequence": self.store.head_sequence(),
+            "head_sequence": head,
             "dimensions": summarize_dimensions(
                 rows,
                 staffed_hours=staffed_hours,
@@ -133,54 +161,95 @@ class OperationsService:
                 "acceptances": len(rows["acceptances"]),
                 "evaluations": len(rows["evaluations"]),
             },
+            "drill_down": {
+                "available_metrics": [
+                    "quality.first_pass_rate",
+                    "quality.rework_rate",
+                    "governance.denied_evaluations",
+                    "governance.substitutions",
+                    "governance.missing_identity_evidence",
+                    "reliability.unresolved_rate",
+                    "reliability.duplicate_launches",
+                    "productivity.accepted",
+                ]
+            },
         }
 
-    def drill_down(self, actor, metric, product_id, window_start, window_end, now):
+    def drill_down(self, actor, metric, product_id, window_start, window_end, now, outcome="all"):
+        if outcome not in OUTCOMES:
+            raise self.store._deny(
+                actor, f"drill:{metric}", now,
+                InvalidPayload(f"outcome filter must be one of {OUTCOMES}"),
+            )
         self._scoped_product(actor, product_id, now, f"drill:{metric}")
+        start, end = self._parse_window(
+            actor, f"drill:{metric}", window_start, window_end, now
+        )
+        head = self.store.head_sequence()
         rows = self._load_rows(product_id, window_start, window_end)
-        attempts = {a["attempt_id"]: a for a in rows["attempts"]}
+        rows = self._filter_cohort(rows, outcome, product_id)
+        window = {
+            "start": format_time(start),
+            "end": format_time(end),
+            "exclusive_end": True,
+        }
 
-        def slim(kind, row, id_key):
+        def slim(kind, row, id_key, counted=True):
             return {
                 "kind": kind,
                 "id": row[id_key],
                 "request_id": row.get("request_id"),
-                "attempt_id": row.get("attempt_id") or row.get("attempt_id"),
+                "attempt_id": row.get("attempt_id"),
                 "created_at": row.get("created_at"),
                 "state": row.get("state"),
                 "result": row.get("result") or row.get("outcome"),
+                "counted": counted,
+            }
+
+        def done(selected):
+            return {
+                "metric": metric,
+                "head_sequence": head,
+                "window": window,
+                "filters": {"outcome": outcome},
+                "rows": selected,
             }
 
         if metric == "quality.first_pass_rate":
             first = {}
             for v in sorted(rows["verifications"], key=lambda r: r.get("created_at") or ""):
                 first.setdefault(v["attempt_id"], v)
-            selected = list(first.values())
-            return {"metric": metric, "rows": [slim("verification", v, "verification_id") for v in selected]}
+            return done(
+                [
+                    slim("verification", v, "verification_id", counted=v.get("result") == "passed")
+                    for v in first.values()
+                ]
+            )
         if metric == "quality.rework_rate":
             counts = {}
             for v in rows["verifications"]:
                 counts[v["attempt_id"]] = counts.get(v["attempt_id"], 0) + 1
-            selected = [v for v in rows["verifications"] if counts[v["attempt_id"]] >= 2]
-            return {"metric": metric, "rows": [slim("verification", v, "verification_id") for v in selected]}
+            reworked_ids = {a for a, n in counts.items() if n >= 2}
+            selected = [a for a in rows["attempts"] if a["attempt_id"] in reworked_ids]
+            return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "governance.denied_evaluations":
             selected = [
                 e for e in rows["evaluations"]
                 if e.get("outcome") != "selected" or e.get("admission_reason")
             ]
-            return {"metric": metric, "rows": [slim("evaluation", e, "evaluation_id") for e in selected]}
+            return done([slim("evaluation", e, "evaluation_id") for e in selected])
         if metric == "governance.substitutions":
             selected = [
                 a for a in rows["attempts"]
                 if "model_substitution" in str(a.get("hold_reasons_json") or "")
             ]
-            return {"metric": metric, "rows": [slim("attempt", a, "attempt_id") for a in selected]}
+            return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "governance.missing_identity_evidence":
             selected = [a for a in rows["attempts"] if a.get("identity_evidence") != "present"]
-            return {"metric": metric, "rows": [slim("attempt", a, "attempt_id") for a in selected]}
+            return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "reliability.unresolved_rate":
             selected = [a for a in rows["attempts"] if a.get("state") in ("prepared", "held")]
-            return {"metric": metric, "rows": [slim("attempt", a, "attempt_id") for a in selected]}
+            return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "reliability.duplicate_launches":
             per_admission = {}
             for a in rows["attempts"]:
@@ -192,9 +261,9 @@ class OperationsService:
                 if len(group) > 1
                 for a in sorted(group, key=lambda r: r["attempt_id"])[1:]
             ]
-            return {"metric": metric, "rows": [slim("attempt", a, "attempt_id") for a in selected]}
+            return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "productivity.accepted":
-            return {"metric": metric, "rows": [slim("acceptance", a, "acceptance_id") for a in rows["acceptances"]]}
+            return done([slim("acceptance", a, "acceptance_id") for a in rows["acceptances"]])
         raise self.store._deny(
             actor, f"drill:{metric}", now,
             InvalidPayload(f"unknown drill-down metric {metric!r}"),
@@ -202,6 +271,7 @@ class OperationsService:
 
     def trace_attempt(self, actor, attempt_id, now):
         """Walk one attempt's full evidence chain (uniform not-found)."""
+        head = self.store.head_sequence()
         attempt = self.store.get_attempt(actor, attempt_id, now)
         request_id = attempt["request_id"]
         request = self.store.get_request(actor, request_id, now)
@@ -216,7 +286,7 @@ class OperationsService:
         if attempt.get("admission_id"):
             try:
                 admission = self.store.get_admission(actor, attempt["admission_id"], now)
-            except Exception:
+            except NotFound:
                 admission = None
         verifications = [
             self.store.get_verification(actor, v["verification_id"], now)
@@ -234,30 +304,28 @@ class OperationsService:
             "verifications": verifications,
             "acceptance": acceptance,
             "release": "disabled",
-            "head_sequence": self.store.head_sequence(),
+            "head_sequence": head,
         }
 
     def conversation_view(self, actor, request_id, now):
+        head = self.store.head_sequence()
         request = self.store.get_request(actor, request_id, now)
         return {
             "request": request,
             "messages": self.store.list_messages(actor, request_id, now),
             "proposals": self.store.list_proposals(actor, request_id, now),
-            "head_sequence": self.store.head_sequence(),
+            "head_sequence": head,
         }
 
     def pause(self, actor, command_id, product_id, paused, now,
               expected_head_sequence=None, reason=None):
-        if expected_head_sequence is not None:
-            head = self.store.head_sequence()
-            if expected_head_sequence != head:
-                raise self.store._deny(
-                    actor, command_id, now,
-                    StaleVersion(
-                        f"stale view: head sequence {head}, expected {expected_head_sequence}",
-                        current_version=head,
-                    ),
-                )
+        # Authorization precedes any head disclosure; the authoritative
+        # stale check runs inside the pause transaction itself.
+        try:
+            authorize(actor, "set_pause", product_id, now)
+        except StoreError as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
         return self.admission.set_pause(
-            actor, command_id, product_id, paused, now, reason=reason
+            actor, command_id, product_id, paused, now, reason=reason,
+            expected_head_sequence=expected_head_sequence,
         )
