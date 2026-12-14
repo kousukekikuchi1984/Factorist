@@ -208,6 +208,11 @@ def write_intent(case_root, admission, attempt_id=ATTEMPT_ID):
     return intent
 
 
+def load_intent(case_root):
+    """Load the dispatch intent persisted before launch (F08/F09)."""
+    return json.loads((Path(case_root) / "intent.json").read_text(encoding="utf-8"))
+
+
 def _pid_alive(pid):
     try:
         os.kill(pid, 0)
@@ -505,16 +510,103 @@ class ContextistClient:
         return reply["result"]
 
     def commit(self, head, command_id, change):
+        return self.commit_for(WORK, head, command_id, change)
+
+    def commit_for(self, work, head, command_id, change):
         result = self.call(
             {
                 "op": "commit",
-                "work": WORK,
+                "work": work,
                 "expected": head,
                 "command_id": command_id,
                 "change": change,
             }
         )
         return result["head"]
+
+
+def resume_summary(read_result):
+    """Extract the mandatory handoff context from a Contextist read.
+
+    Raises HostError when the read omitted supplemental evidence
+    references: a handoff must not silently lose evidence. Resolve each
+    omitted reference with ``read_evidence``. Omitted observations or
+    proposals do not affect this mandatory summary.
+    """
+    omitted_evidence = (
+        (read_result.get("omissions") or {}).get("supplemental") or {}
+    ).get("evidenceReferences", 0)
+    if omitted_evidence:
+        raise HostError(
+            f"handoff read omitted {omitted_evidence} evidence references; "
+            "resolve them with read_evidence before resuming"
+        )
+    mandatory = read_result.get("mandatory", {})
+    def texts(rows, key="?text"):
+        return [row[key] for row in rows or [] if isinstance(row, dict) and key in row]
+    checkpoint = mandatory.get("checkpoint") or {}
+    supplemental = read_result.get("supplemental") or {}
+    # Evidence cited by a decision appears in mandatory.evidence;
+    # otherwise it is returned as supplemental evidenceReferences.
+    evidence_sources = texts(mandatory.get("evidence"), "?source")
+    for source in texts(supplemental.get("evidenceReferences"), "?source"):
+        if source not in evidence_sources:
+            evidence_sources.append(source)
+    return {
+        "head": read_result.get("head"),
+        "objectives": texts(mandatory.get("objectives")),
+        "constraints": texts(mandatory.get("constraints")),
+        "evidence_sources": evidence_sources,
+        "open_questions": texts(mandatory.get("questions")),
+        "checkpoint": checkpoint.get("?nextStep"),
+    }
+
+
+def save_pending_write(case_root, record):
+    path = Path(case_root) / "pending-write.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_pending_write(case_root):
+    return json.loads((Path(case_root) / "pending-write.json").read_text(encoding="utf-8"))
+
+
+def discard_pending_write(case_root):
+    path = Path(case_root) / "pending-write.json"
+    if path.exists():
+        path.unlink()
+
+
+def commit_retaining_pending(case_root, client, request):
+    """Commit through Contextist; retain the write if the commit fails."""
+    try:
+        return client.call(request)["head"]
+    except HostError:
+        save_pending_write(
+            case_root,
+            {
+                "command_id": request["command_id"],
+                "expected": request.get("expected"),
+                "change": request["change"],
+            },
+        )
+        raise
+
+
+def record_attempt_outcome(case_root, record):
+    """Persist the recovered attempt outcome in the protected records."""
+    path = Path(case_root) / "attempt-outcome.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_attempt_outcome(case_root):
+    return json.loads(
+        (Path(case_root) / "attempt-outcome.json").read_text(encoding="utf-8")
+    )
 
 
 def run_allocist_raw(binary, data):

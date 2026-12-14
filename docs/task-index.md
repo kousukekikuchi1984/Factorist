@@ -15,7 +15,7 @@ this index only points at entry points. Steps whose entry points say
 | F06 | [#7](https://github.com/kousukekikuchi1984/Factorist/issues/7) | Block launches on capacity/policy failure | `tests/integration_host.py`, `tests/run_integration_blocked.py`, `tests/test_blocked_host.py` |
 | F07 | [#8](https://github.com/kousukekikuchi1984/Factorist/issues/8) | Independent acceptance vs. execution status | `tests/integration_host.py`, `tests/run_integration_acceptance.py`, `tests/test_acceptance_host.py` |
 | F08 | [#9](https://github.com/kousukekikuchi1984/Factorist/issues/9) | Recovery from lost receipts / interruption | `tests/integration_host.py`, `tests/run_integration_recovery.py`, `tests/test_recovery_host.py` |
-| F09 | [#10](https://github.com/kousukekikuchi1984/Factorist/issues/10) | Resume from Contextist after handoff | defined by the issue |
+| F09 | [#10](https://github.com/kousukekikuchi1984/Factorist/issues/10) | Resume from Contextist after handoff | `tests/integration_host.py`, `tests/run_integration_handoff.py`, `tests/test_handoff_host.py` |
 | F10 | [#11](https://github.com/kousukekikuchi1984/Factorist/issues/11) | Duplicate requests and last-slot contention | defined by the issue |
 | F11 | [#12](https://github.com/kousukekikuchi1984/Factorist/issues/12) | Compatibility and contract regression detection in CI | defined by the issue |
 | F12 | [#13](https://github.com/kousukekikuchi1984/Factorist/issues/13) | Limited-trial readiness and recovery procedures | defined by the issue |
