@@ -13,7 +13,7 @@ this index only points at entry points. Steps whose entry points say
 | F04 | [#5](https://github.com/kousukekikuchi1984/Factorist/issues/5) | Workspace entry points for developers and agents | `AGENTS.md`, this index, `tests/test_docs.py` |
 | F05 | [#6](https://github.com/kousukekikuchi1984/Factorist/issues/6) | Offline integration with the three real CLIs | `tests/integration_host.py`, `tests/run_integration_clis.py`, `tests/fixtures/allocist-selected.input.json`, `tests/test_integration_host.py` |
 | F06 | [#7](https://github.com/kousukekikuchi1984/Factorist/issues/7) | Block launches on capacity/policy failure | `tests/integration_host.py`, `tests/run_integration_blocked.py`, `tests/test_blocked_host.py` |
-| F07 | [#8](https://github.com/kousukekikuchi1984/Factorist/issues/8) | Independent acceptance vs. execution status | defined by the issue |
+| F07 | [#8](https://github.com/kousukekikuchi1984/Factorist/issues/8) | Independent acceptance vs. execution status | `tests/integration_host.py`, `tests/run_integration_acceptance.py`, `tests/test_acceptance_host.py` |
 | F08 | [#9](https://github.com/kousukekikuchi1984/Factorist/issues/9) | Recovery from lost receipts / interruption | defined by the issue |
 | F09 | [#10](https://github.com/kousukekikuchi1984/Factorist/issues/10) | Resume from Contextist after handoff | defined by the issue |
 | F10 | [#11](https://github.com/kousukekikuchi1984/Factorist/issues/11) | Duplicate requests and last-slot contention | defined by the issue |
