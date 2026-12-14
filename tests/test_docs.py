@@ -9,6 +9,7 @@ DOCS = [
     "docs/task-index.md",
     "workspace/README.md",
     "docs/limited-trial-runbook.md",
+    "docs/trial-decision-record.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -105,6 +106,34 @@ class DocsTest(unittest.TestCase):
         self.assertIn("synthetic", shutdown)
         self.assertIn("## simulated results", text.lower())
         self.assertIn("## open questions", text.lower())
+
+    def test_decision_record_template_covers_required_fields(self):
+        record = read("docs/trial-decision-record.md").lower()
+        for topic in [
+            "trial owner",
+            "operator",
+            "approver",
+            "credential custodian",
+            "billing owner",
+            "data owner",
+            "independent reviewer",
+            "replacement actor",
+            "development reviewer",
+            "reasoning route",
+            "coding route",
+            "hard cap",
+            "alert threshold",
+            "subscription allowance",
+            "retention",
+            "revocation",
+            "57adbdc6992ee321625d9e90100f99367bf7f61c",
+            "scripts/validate_manifest.py",
+            "synthetic example",
+            "incomplete example",
+            "no-go",
+        ]:
+            self.assertIn(topic, record, topic)
+        self.assertIn("not an authorization", record)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
