@@ -76,6 +76,7 @@ and `git status` before and after.
 python3 -m unittest discover -s tests               # offline tests only
 python3 tests/run_integration_fetch.py              # network: fetch integration (CI job)
 python3 tests/run_integration_clis.py               # builds the three CLIs, offline scenario with mock ACP (CI job)
+python3 tests/run_integration_blocked.py            # blocked-launch scenarios: zero launches when unmet (CI job)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the baseline checks and the fetch

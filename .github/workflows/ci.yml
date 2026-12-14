@@ -55,3 +55,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Build pinned CLIs and run the offline integration scenario
         run: python3 tests/run_integration_clis.py
+
+  integration-blocked:
+    name: Blocked launches (real Allocist, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run blocked-launch scenarios
+        run: python3 tests/run_integration_blocked.py
