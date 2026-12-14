@@ -310,9 +310,11 @@ class AmendInvalidationTest(ApprovalsTestCase):
         # The old revision's grants no longer authorize (superseded),
         # and the latest revision has no approvals yet.
         self.assertEqual(authorization["reason"], "plan_superseded")
-        latest = self.approvals.run_authorization("W2")
+        latest = self.approvals.run_authorization("W2", plan_id=amended["plan_id"])
         self.assertEqual(latest["reason"], "missing_requirement_approval")
         self.assertEqual(latest["plan_revision"], 2)
+        unscoped = self.approvals.run_authorization("W2")
+        self.assertEqual(unscoped["reason"], "plan_id_required")
 
         # Approving the superseded revision directly is a stale conflict.
         with self.assertRaises(StaleVersion) as ctx:
@@ -439,7 +441,7 @@ class MigrationV5Test(ApprovalsTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 5)
+        self.assertEqual(version, 6)
         shown = ApprovalService(reopened).get_plan(
             self.actor("os:carol"), "R1-plan-r1", NOW
         )

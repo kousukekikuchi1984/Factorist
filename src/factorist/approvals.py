@@ -104,6 +104,8 @@ class ApprovalService:
         self.store = store
 
     def _check_spec_drift(self, semantic):
+        # Registered sources must be referenced at their current
+        # revision/digest (fail-closed); unregistered refs are opaque.
         product_id = semantic.get("product_id")
         for ref in semantic.get("specification_refs") or []:
             history = self.store.list_source_history(ref["source_id"], product_id)
@@ -119,6 +121,7 @@ class ApprovalService:
                 )
 
     def create_plan(self, actor, command_id, semantic, now, reason=None):
+        validate_semantic(semantic)
         self._check_spec_drift(semantic)
         payload = {
             "request_id": semantic["request_id"],
@@ -130,6 +133,7 @@ class ApprovalService:
         return self.store.create_plan(actor, command_id, payload, now, reason=reason)
 
     def amend_plan(self, actor, command_id, semantic, now, reason=None):
+        validate_semantic(semantic)
         self._check_spec_drift(semantic)
         payload = {
             "plan_id": semantic["plan_id"],

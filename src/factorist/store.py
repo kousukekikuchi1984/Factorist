@@ -430,18 +430,29 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 5:
+        if existing_version > 6:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 5"
+                f"store schema version {existing_version} is newer than supported version 6"
             )
         self._init_schema()
         self._migrate_pending_operations()
         self._migrate_proposals_columns()
         self._migrate_facts_entity()
+        self._migrate_plans_creator_column()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 5:
-            self._conn.execute("PRAGMA user_version=5")
+        if version < 6:
+            self._conn.execute("PRAGMA user_version=6")
+
+    def _migrate_plans_creator_column(self):
+        # Early P04 drafts named the creator's mapping grant `grant_id`.
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(plans)")
+        }
+        if columns and "grant_id" in columns and "creator_grant_id" not in columns:
+            self._conn.execute(
+                "ALTER TABLE plans RENAME COLUMN grant_id TO creator_grant_id"
+            )
 
     def _migrate_facts_entity(self):
         columns = {
@@ -1983,6 +1994,7 @@ class RequestStore:
                 raise NotFound(f"plan {base_plan_id} not found")
             if payload.get("mode") is not None and payload["mode"] != base["mode"]:
                 raise InvalidPayload("plan mode cannot change via amend")
+            self._validate_reason(reason)
             digests = self._plan_digests(payload)
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
@@ -2252,20 +2264,20 @@ class RequestStore:
     def run_authorization(self, work_id, plan_id=None):
         """Host-internal check: may this work item execute now? (P05 boundary.)
 
-        ``plan_id`` scopes the work item to one plan revision's item;
-        without it the latest revision across requests is used only
-        for diagnostics and should not drive admission.
+        ``plan_id`` is required: work IDs are only unique within a
+        plan, so an unscoped check can never authorize.
         """
         conn = self._conn
-        if plan_id is not None:
-            work = self._plan_work(conn, plan_id, work_id)
-        else:
-            work = conn.execute(
-                "SELECT w.*, p.plan_id AS plan_id FROM work_items w"
-                " JOIN plans p ON p.plan_id = w.plan_id WHERE w.work_id = ?"
-                " ORDER BY p.revision DESC LIMIT 1",
-                (work_id,),
-            ).fetchone()
+        if plan_id is None:
+            return {
+                "authorized": False,
+                "reason": "plan_id_required",
+                "work_id": work_id,
+                "plan_id": None,
+                "plan_revision": None,
+                "grant_id": None,
+            }
+        work = self._plan_work(conn, plan_id, work_id)
         if work is None:
             return {"authorized": False, "reason": "work_not_found", "work_id": work_id}
         plan = self._plan_row(conn, work["plan_id"])
