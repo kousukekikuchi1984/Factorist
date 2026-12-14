@@ -34,6 +34,20 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _load_payload_file(path):
+    from .store import InvalidPayload
+
+    target = Path(path)
+    try:
+        if target.stat().st_size > 1024 * 1024:
+            raise InvalidPayload("payload file exceeds 1 MiB")
+        return json.loads(target.read_text(encoding="utf-8"))
+    except InvalidPayload:
+        raise
+    except (OSError, ValueError) as exc:
+        raise InvalidPayload(f"cannot read payload file: {exc}") from exc
+
+
 def _emit(document, code):
     print(json.dumps(document, sort_keys=True))
     return code
@@ -132,11 +146,13 @@ def main(argv=None):
     approve_run_parser.add_argument("--reason", default=None)
     record_pass = sub.add_parser("record-work-pass", help="record a work item pass")
     record_pass.add_argument("--command-id", required=True)
+    record_pass.add_argument("--plan-id", required=True)
     record_pass.add_argument("--work-id", required=True)
     record_pass.add_argument("--reason", default=None)
     show_plan = sub.add_parser("show-plan", help="show a plan with grants and work states")
     show_plan.add_argument("--plan-id", required=True)
     check_run = sub.add_parser("check-run-authorization", help="check run authorization for a work item")
+    check_run.add_argument("--plan-id", required=True)
     check_run.add_argument("--work-id", required=True)
 
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
@@ -226,10 +242,10 @@ def main(argv=None):
         ):
             approvals = ApprovalService(store)
             if args.command == "create-plan":
-                semantic = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
+                semantic = _load_payload_file(args.payload_file)
                 outcome = approvals.create_plan(actor, args.command_id, semantic, now, reason=args.reason)
             elif args.command == "amend-plan":
-                semantic = json.loads(Path(args.payload_file).read_text(encoding="utf-8"))
+                semantic = _load_payload_file(args.payload_file)
                 outcome = approvals.amend_plan(actor, args.command_id, semantic, now, reason=args.reason)
             elif args.command == "approve-requirement":
                 outcome = approvals.approve_requirement(actor, args.command_id, args.plan_id, now, reason=args.reason)
@@ -240,11 +256,11 @@ def main(argv=None):
             elif args.command == "approve-run":
                 outcome = approvals.approve_run(actor, args.command_id, args.plan_id, args.work_id, now, reason=args.reason)
             elif args.command == "record-work-pass":
-                outcome = approvals.record_work_pass(actor, args.command_id, args.work_id, now, reason=args.reason)
+                outcome = approvals.record_work_pass(actor, args.command_id, args.plan_id, args.work_id, now, reason=args.reason)
             elif args.command == "show-plan":
                 outcome = approvals.get_plan(actor, args.plan_id, now)
             else:
-                authorization = approvals.run_authorization(args.work_id)
+                authorization = approvals.check_run_authorization(actor, args.plan_id, args.work_id, now)
                 outcome = {**authorization, "ok": authorization["authorized"]}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)

@@ -58,7 +58,8 @@ def semantic(mode="supervised", criteria=None, work_items=None):
             }
         ],
         "criteria": criteria
-        or [
+        if criteria is not None
+        else [
             "summary lines match name format first12",
             "manifest storage bytes unchanged",
         ],
@@ -92,10 +93,14 @@ class ApprovalsTestCase(unittest.TestCase):
                             "os:carol",
                             "carol",
                             base_ops
-                            + ["create_plan", "amend_plan", "approve_requirement", "record_work_pass"],
+                            + ["create_plan", "amend_plan", "approve_requirement", "record_work_pass", "register_source"],
                         ),
                         entry("os:paula", "paula", base_ops + ["approve_requirement", "reject_plan"]),
-                        entry("os:leo", "leo", base_ops + ["approve_plan"]),
+                        entry(
+                            "os:leo",
+                            "leo",
+                            base_ops + ["approve_plan", "approve_requirement"],
+                        ),
                         entry("os:olga", "olga", base_ops + ["approve_run", "record_work_pass"]),
                         entry("os:mallory", "mallory", base_ops),
                     ]
@@ -153,17 +158,21 @@ class DependencyGateTest(ApprovalsTestCase):
                 self.actor("os:olga"), "cmd-run-w2-early", plan["plan_id"], "W2", NOW
             )
         self.assertEqual(ctx.exception.fields["unmet"], ["W1"])
-        authorization = self.approvals.run_authorization("W2")
+        authorization = self.approvals.run_authorization("W2", plan_id=plan["plan_id"])
         self.assertFalse(authorization["authorized"])
         self.assertEqual(authorization["reason"], "dependencies_unmet")
         self.assertEqual(authorization["unmet"], ["W1"])
 
+        # W1 needs its own run grant before a pass can be recorded.
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1", plan["plan_id"], "W1", NOW
+        )
         # Creator cannot record their own work pass (self-review).
         with self.assertRaises(SelfReview):
             self.approvals.record_work_pass(
-                self.actor("os:carol"), "cmd-pass-w1-self", "W1", NOW
+                self.actor("os:carol"), "cmd-pass-w1-self", plan["plan_id"], "W1", NOW
             )
-        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", "W1", NOW)
+        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", plan["plan_id"], "W1", NOW)
         shown = self.approvals.get_plan(self.actor("os:carol"), plan["plan_id"], NOW)
         states = {w["work_id"]: w["state"] for w in shown["work_items"]}
         self.assertEqual(states, {"W1": "passed", "W2": "ready"})
@@ -172,15 +181,18 @@ class DependencyGateTest(ApprovalsTestCase):
             self.actor("os:olga"), "cmd-run-w2", plan["plan_id"], "W2", NOW
         )
         self.assertFalse(granted["replayed"])
-        authorization = self.approvals.run_authorization("W2")
+        authorization = self.approvals.run_authorization("W2", plan_id=plan["plan_id"])
         self.assertTrue(authorization["authorized"])
         self.assertEqual(authorization["grant_id"], granted["grant_id"])
 
     def test_run_authorization_requires_separate_run_grant(self):
         plan = self.create_plan()
         self.approve_through_plan(plan["plan_id"])
-        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", "W1", NOW)
-        authorization = self.approvals.run_authorization("W2")
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1", plan["plan_id"], "W1", NOW
+        )
+        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", plan["plan_id"], "W1", NOW)
+        authorization = self.approvals.run_authorization("W2", plan_id=plan["plan_id"])
         self.assertFalse(authorization["authorized"])
         self.assertEqual(authorization["reason"], "missing_run_approval")
 
@@ -270,11 +282,14 @@ class AmendInvalidationTest(ApprovalsTestCase):
     def test_criterion_edit_invalidates_prior_approvals_but_keeps_them_readable(self):
         plan = self.create_plan()
         self.approve_through_plan(plan["plan_id"])
-        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", "W1", NOW)
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1", plan["plan_id"], "W1", NOW
+        )
+        self.approvals.record_work_pass(self.actor("os:olga"), "cmd-pass-w1", plan["plan_id"], "W1", NOW)
         self.approvals.approve_run(
             self.actor("os:olga"), "cmd-run-w2", plan["plan_id"], "W2", NOW
         )
-        self.assertTrue(self.approvals.run_authorization("W2")["authorized"])
+        self.assertTrue(self.approvals.run_authorization("W2", plan_id=plan["plan_id"])["authorized"])
 
         amended_semantic = semantic(
             criteria=["summary lines match name format first12", "storage unchanged", "extra criterion"]
@@ -290,12 +305,14 @@ class AmendInvalidationTest(ApprovalsTestCase):
         old = self.approvals.get_plan(self.actor("os:carol"), plan["plan_id"], NOW)
         self.assertEqual(old["status"], "superseded")
         self.assertTrue(any(g["kind"] == "run" for g in old["grants"]))
-        authorization = self.approvals.run_authorization("W2")
+        authorization = self.approvals.run_authorization("W2", plan_id=plan["plan_id"])
         self.assertFalse(authorization["authorized"])
-        # Latest revision (r2) has no approvals yet: the old run grant
-        # on r1 no longer authorizes anything.
-        self.assertEqual(authorization["reason"], "missing_requirement_approval")
-        self.assertEqual(authorization["plan_revision"], 2)
+        # The old revision's grants no longer authorize (superseded),
+        # and the latest revision has no approvals yet.
+        self.assertEqual(authorization["reason"], "plan_superseded")
+        latest = self.approvals.run_authorization("W2")
+        self.assertEqual(latest["reason"], "missing_requirement_approval")
+        self.assertEqual(latest["plan_revision"], 2)
 
         # Approving the superseded revision directly is a stale conflict.
         with self.assertRaises(StaleVersion) as ctx:
@@ -303,6 +320,133 @@ class AmendInvalidationTest(ApprovalsTestCase):
                 self.actor("os:leo"), "cmd-approve-old", plan["plan_id"], NOW
             )
         self.assertEqual(ctx.exception.fields["current_version"], 2)
+
+
+class PassScopingTest(ApprovalsTestCase):
+    def test_pass_does_not_carry_across_revisions(self):
+        plan = self.create_plan()
+        self.approve_through_plan(plan["plan_id"])
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1", plan["plan_id"], "W1", NOW
+        )
+        self.approvals.record_work_pass(
+            self.actor("os:olga"), "cmd-pass-w1", plan["plan_id"], "W1", NOW
+        )
+        amended_semantic = semantic(
+            criteria=["summary lines match name format first12", "storage unchanged", "extra"]
+        )
+        amended_semantic["plan_id"] = plan["plan_id"]
+        amended = self.approvals.amend_plan(
+            self.actor("os:carol"), "cmd-amend-1", amended_semantic, NOW
+        )
+        self.approvals.approve_requirement(
+            self.actor("os:paula"), "cmd-approve-req-2", amended["plan_id"], NOW
+        )
+        self.approvals.approve_plan(
+            self.actor("os:leo"), "cmd-approve-plan-2", amended["plan_id"], NOW
+        )
+        # r2's W1 has not passed: W2 run approval stays blocked.
+        with self.assertRaises(DependenciesUnmet) as ctx:
+            self.approvals.approve_run(
+                self.actor("os:olga"), "cmd-run-w2-r2", amended["plan_id"], "W2", NOW
+            )
+        self.assertEqual(ctx.exception.fields["unmet"], ["W1"])
+        shown = self.approvals.get_plan(
+            self.actor("os:carol"), amended["plan_id"], NOW
+        )
+        states = {w["work_id"]: w["state"] for w in shown["work_items"]}
+        self.assertEqual(states["W1"], "ready")
+
+    def test_cross_kind_command_reuse_rejected(self):
+        from factorist.store import ChangedPayload
+
+        plan = self.create_plan()
+        self.approvals.approve_requirement(
+            self.actor("os:leo"), "cmd-shared", plan["plan_id"], NOW
+        )
+        with self.assertRaises(ChangedPayload):
+            self.approvals.approve_plan(
+                self.actor("os:leo"), "cmd-shared", plan["plan_id"], NOW
+            )
+
+    def test_approval_replay_after_rejection_reports_status(self):
+        plan = self.create_plan()
+        self.approvals.approve_requirement(
+            self.actor("os:paula"), "cmd-req-1", plan["plan_id"], NOW
+        )
+        self.approvals.reject_plan(
+            self.actor("os:paula"), "cmd-reject-1", plan["plan_id"], NOW
+        )
+        # Carol lacks approve_requirement? No: she has it (self-review
+        # fixture) — replay must use Paula's original command.
+        replayed = self.approvals.approve_requirement(
+            self.actor("os:paula"), "cmd-req-1", plan["plan_id"], NOW
+        )
+        self.assertTrue(replayed["replayed"])
+        self.assertEqual(replayed.get("plan_status"), "rejected")
+
+    def test_specification_drift_rejected(self):
+        self.store.register_source(
+            self.actor("os:carol"),
+            "cmd-reg-rule",
+            {
+                "source_id": "manifest-rule",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "file:rule.txt",
+                "digest": hashlib.sha256(b"rule").hexdigest(),
+                "authority_class": "mandatory",
+                "custodian": "workspace-maintainers",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        drifted = semantic()
+        drifted["specification_refs"] = [
+            {
+                "source_id": "manifest-rule",
+                "revision": 1,
+                "digest": hashlib.sha256(b"other").hexdigest(),
+            }
+        ]
+        with self.assertRaises(InvalidPayload):
+            self.approvals.create_plan(
+                self.actor("os:carol"), "cmd-plan-drift", drifted, NOW
+            )
+
+    def test_amend_mode_change_rejected(self):
+        plan = self.create_plan()
+        changed = semantic(mode="advisory")
+        changed["plan_id"] = plan["plan_id"]
+        with self.assertRaises(InvalidPayload):
+            self.approvals.amend_plan(
+                self.actor("os:carol"), "cmd-amend-mode", changed, NOW
+            )
+
+    def test_empty_criteria_rejected(self):
+        with self.assertRaises(InvalidPayload):
+            self.create_plan(criteria=[])
+
+
+class MigrationV5Test(ApprovalsTestCase):
+    def test_v4_store_migrates_to_v5(self):
+        self.create_plan()
+        self.store.close()
+        raw = __import__("sqlite3").connect(self.db)
+        raw.execute("ALTER TABLE facts DROP COLUMN entity_id")
+        raw.execute("PRAGMA user_version=4")
+        raw.commit()
+        raw.close()
+        reopened = RequestStore(self.db)
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 5)
+        shown = ApprovalService(reopened).get_plan(
+            self.actor("os:carol"), "R1-plan-r1", NOW
+        )
+        self.assertEqual(shown["revision"], 1)
+        reopened.close()
+        self.store = RequestStore(self.db)
+        self.addCleanup(self.store.close)
 
 
 class CliApprovalsTest(ApprovalsTestCase):
@@ -344,6 +488,7 @@ class CliApprovalsTest(ApprovalsTestCase):
         check = self.run_cli(
             "--external-id", "os:carol",
             "check-run-authorization",
+            "--plan-id", plan_id,
             "--work-id", "W2",
         )
         self.assertEqual(check.returncode, 2, check.stdout + check.stderr)
