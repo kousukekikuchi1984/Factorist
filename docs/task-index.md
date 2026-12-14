@@ -11,7 +11,7 @@ this index only points at entry points. Steps whose entry points say
 | F02 | [#3](https://github.com/kousukekikuchi1984/Factorist/issues/3) | Pin the three component revisions | `workspace/manifest.json`, `workspace/README.md`, `scripts/validate_manifest.py`, `tests/test_manifest.py` |
 | F03 | [#4](https://github.com/kousukekikuchi1984/Factorist/issues/4) | Fetch pinned revisions into isolated workspaces | `scripts/fetch_workspace.py`, `tests/test_fetch_workspace.py`, `tests/run_integration_fetch.py` |
 | F04 | [#5](https://github.com/kousukekikuchi1984/Factorist/issues/5) | Workspace entry points for developers and agents | `AGENTS.md`, this index, `tests/test_docs.py` |
-| F05 | [#6](https://github.com/kousukekikuchi1984/Factorist/issues/6) | Offline integration with the three real CLIs | defined by the issue |
+| F05 | [#6](https://github.com/kousukekikuchi1984/Factorist/issues/6) | Offline integration with the three real CLIs | `tests/integration_host.py`, `tests/run_integration_clis.py`, `tests/fixtures/allocist-selected.input.json`, `tests/test_integration_host.py` |
 | F06 | [#7](https://github.com/kousukekikuchi1984/Factorist/issues/7) | Block launches on capacity/policy failure | defined by the issue |
 | F07 | [#8](https://github.com/kousukekikuchi1984/Factorist/issues/8) | Independent acceptance vs. execution status | defined by the issue |
 | F08 | [#9](https://github.com/kousukekikuchi1984/Factorist/issues/9) | Recovery from lost receipts / interruption | defined by the issue |
