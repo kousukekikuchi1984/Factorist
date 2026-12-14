@@ -17,8 +17,10 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .acceptance import AcceptanceService
 from .admission import AdmissionService, AllocistAdapter
 from .approvals import ApprovalService
+from .oracle import VerificationService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService
@@ -236,6 +238,25 @@ def main(argv=None):
         inspect_parser.add_argument(flag, default=argparse.SUPPRESS)
         reconcile_parser.add_argument(flag, default=argparse.SUPPRESS)
 
+    verify_parser = sub.add_parser("verify-attempt", help="run the protected oracle on an attempt")
+    verify_parser.add_argument("--command-id", required=True)
+    verify_parser.add_argument("--attempt-id", required=True)
+    verify_parser.add_argument("--reason", default=None)
+    show_verification = sub.add_parser("show-verification", help="show one verification run")
+    show_verification.add_argument("--verification-id", required=True)
+    accept_parser = sub.add_parser("accept-attempt", help="accept an attempt and sync to Contextist")
+    accept_parser.add_argument("--command-id", required=True)
+    accept_parser.add_argument("--attempt-id", required=True)
+    accept_parser.add_argument("--verification-id", required=True)
+    accept_parser.add_argument("--reason", default=None)
+    sync_parser = sub.add_parser("sync-acceptance", help="retry Contextist sync for an acceptance")
+    sync_parser.add_argument("--acceptance-id", required=True)
+    show_acceptance = sub.add_parser("show-acceptance", help="show acceptance for an attempt")
+    show_acceptance.add_argument("--attempt-id", required=True)
+    for subparser in (verify_parser, accept_parser, sync_parser):
+        for flag in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--target-root", "--workspaces-root"):
+            subparser.add_argument(flag, default=argparse.SUPPRESS)
+
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
     # Also accept adapter flags after the subcommand (either position).
@@ -268,6 +289,12 @@ def main(argv=None):
         audit_command = f"attempt:{args.attempt_id}"
     elif args.command == "inspect-attempt":
         audit_command = f"inspect:{args.attempt_id}"
+    elif args.command == "show-verification":
+        audit_command = f"verification:{args.verification_id}"
+    elif args.command == "sync-acceptance":
+        audit_command = f"sync:{args.acceptance_id}"
+    elif args.command == "show-acceptance":
+        audit_command = f"acceptance-for:{args.attempt_id}"
     elif args.command == "list-evaluations":
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
@@ -442,6 +469,49 @@ def main(argv=None):
                     actor, args.command_id, args.attempt_id, args.disposition, now,
                     reason=args.reason,
                 )
+        elif args.command in (
+            "verify-attempt", "show-verification", "accept-attempt",
+            "sync-acceptance", "show-acceptance",
+        ):
+            if args.command == "show-verification":
+                outcome = store.get_verification(actor, args.verification_id, now)
+            elif args.command == "show-acceptance":
+                found = store.get_acceptance_by_attempt(actor, args.attempt_id, now)
+                outcome = found or {
+                    "ok": False,
+                    "code": "not_found",
+                    "detail": f"no acceptance for attempt {args.attempt_id}",
+                }
+            else:
+                adapter = None
+                if args.contextist_bin and args.contextist_db and args.contextist_policy:
+                    adapter = ContextistAdapter(
+                        args.contextist_bin, args.contextist_db, args.contextist_policy
+                    )
+                if args.command == "verify-attempt":
+                    if not (args.target_root and args.workspaces_root):
+                        return _emit(
+                            {"ok": False, "code": "adapter_not_configured",
+                             "detail": "target root and workspaces root are required"},
+                            2,
+                        )
+                    verifier = VerificationService(store, args.target_root, args.workspaces_root)
+                    outcome = verifier.verify_attempt(
+                        actor, args.command_id, args.attempt_id, now, reason=args.reason
+                    )
+                elif args.command == "accept-attempt":
+                    service = AcceptanceService(store, adapter)
+                    outcome = service.accept_and_sync(
+                        actor, args.command_id, args.attempt_id, args.verification_id,
+                        now, reason=args.reason,
+                    )
+                    if outcome.get("synced") is False:
+                        outcome = {**outcome, "ok": False}
+                else:
+                    service = AcceptanceService(store, adapter)
+                    outcome = service.sync_acceptance(actor, args.acceptance_id, now)
+                    if outcome.get("synced") is False:
+                        outcome = {**outcome, "ok": False}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

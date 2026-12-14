@@ -251,7 +251,7 @@ class ExecutionTestCase(unittest.TestCase):
                     }
                 ],
                 "criteria": ["summary stable"],
-                "target": {"repo": "factorist", "base_commit": self.base_commit},
+                "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
                 "budget": {"cap": "25", "currency": "USD"},
                 "work_items": [
                     {"work_id": "W1", "title": "Implement", "depends_on": []}
@@ -290,7 +290,7 @@ class ExecutionTestCase(unittest.TestCase):
             "product_id": "factorist",
             "selector": "demo/m",
             "expected_base_commit": self.base_commit,
-            "target": {"repo": "factorist", "base_commit": self.base_commit},
+            "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
             "allowed_paths": ["scripts/validate_manifest.py"],
         }
         payload.update(overrides)
@@ -558,6 +558,17 @@ class ExecutionTestCase(unittest.TestCase):
             store._fault_hook = original
         self.assertEqual(outcome["state"], "held")
         self.assertIn("paused_before_launch", outcome["hold_reasons"])
+        self.assertEqual(self.launches(), 0)
+
+    def test_allowlist_mismatch_denied_before_launch(self):
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.execute(
+                self.actor(),
+                "cmd-exec-allowlist",
+                self.execute_payload(allowed_paths=["greeting.txt"]),
+                NOW,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "allowlist_mismatch")
         self.assertEqual(self.launches(), 0)
 
     def test_second_execute_new_command_rejected_duplicate(self):

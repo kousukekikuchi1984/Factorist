@@ -119,6 +119,12 @@ def _git(root, args):
     return result.returncode, result.stdout.strip(), result.stderr.strip()
 
 
+def _attempt_root_key(plan_id, work_id, admission_id=""):
+    return re.sub(
+        r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
+    ) + "-" + hashlib.sha256(f"{plan_id}|{work_id}|{admission_id}".encode()).hexdigest()[:8]
+
+
 def _path_allowed(path, allowed):
     for entry in allowed:
         if entry.endswith("/"):
@@ -256,6 +262,16 @@ class ExecutionService:
                 actor, command_id, now,
                 InvalidPayload("payload.expected_base_commit disagrees with payload.target"),
             )
+        if isinstance(target.get("allowed_paths"), list) and (
+            payload.get("allowed_paths") not in (None, target["allowed_paths"])
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "allowed_paths do not match the approved plan target",
+                    reason="allowlist_mismatch",
+                ),
+            )
         code, head, _err = _git(self.target_root, ["rev-parse", "HEAD"])
         if code != 0:
             raise self.store._deny(
@@ -369,6 +385,8 @@ class ExecutionService:
                     "product_id": payload["product_id"],
                     "selector": selector,
                     "tree_digest_before": _tree_digest(before),
+                    "base_commit": expected_base,
+                    "allowed_paths": allowed_paths,
                 },
                 now,
                 reason=reason,
@@ -603,12 +621,7 @@ class ExecutionService:
         return self.store.get_attempt(actor, attempt_id, now)
 
     def _attempt_root(self, plan_id, work_id, admission_id=""):
-        key = re.sub(
-            r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
-        ) + "-" + hashlib.sha256(
-            f"{plan_id}|{work_id}|{admission_id}".encode()
-        ).hexdigest()[:8]
-        return self.workspaces_root / key
+        return self.workspaces_root / _attempt_root_key(plan_id, work_id, admission_id)
 
     def request_stop(self, actor, command_id, attempt_id, now, reason=None):
         return self.store.request_stop(
