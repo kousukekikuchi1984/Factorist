@@ -18,6 +18,7 @@ from factorist.store import (  # noqa: E402
     GrantRevoked,
     RequestStore,
     load_mapping,
+    parse_time,
     resolve_principal,
 )
 
@@ -383,8 +384,8 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertTrue(outcome["admitted"])
 
     def test_availability_value_ignored_characterization(self):
-        # DIVERGENCE D7: availability.value is not checked unless
-        # the operator supplies available_resources.
+        # DIVERGENCE D7: availability.value is never checked (only
+        # an operator-supplied available_resources list is).
         payload = self.admit_payload()
         payload["allocist_input"]["state"]["resources"]["A"]["availability"][
             "value"
@@ -416,11 +417,12 @@ class BindingDenialTest(AdmissionTestCase):
     def test_snapshot_age_exactly_at_bound_admitted(self):
         # Boundary: age == bound is not stale (denial requires >).
         payload = self.admit_payload()
-        payload["allocist_input"]["evaluated_at"] = 1767225600
+        evaluated_at = int(parse_time(NOW).timestamp())
+        payload["allocist_input"]["evaluated_at"] = evaluated_at
         for kind in ("availability", "discovery"):
             payload["allocist_input"]["state"]["resources"]["A"][kind][
                 "expires_at"
-            ] = 1767225700
+            ] = evaluated_at + 100
         service = AdmissionService(
             self.store, self.fake, CATALOG, max_snapshot_age_seconds=0
         )

@@ -66,7 +66,7 @@ rows are blockers, not passes.
 | Discovery `selection_supported` absent | Exclude | Denied `selection_unenforceable` | `test_missing_selection_supported_denied` |
 | Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `stale_facts` | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
 | Expiry evidence missing entirely | Exclude | **Admitted**; comparison skipped when timestamps are absent/non-numeric (D7) | `test_missing_expiry_evidence_admitted_characterization` |
-| Availability value says unavailable | Exclude | **Admitted** unless operator supplies `available_resources` (D7) | `test_availability_value_ignored_characterization` |
+| Availability value says unavailable | Exclude | **Admitted**; the value is never checked (only an operator-supplied `available_resources` list is) (D7) | `test_availability_value_ignored_characterization` |
 | Snapshot older than configured bound | Exclude | Denied `stale_snapshot` only if `max_snapshot_age_seconds` configured (D6); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
 | Selector differs from catalog | Exclude | Denied `selector_mismatch` | `test_binding_denials` |
 | Selector not advertised | Exclude | Denied `selector_not_advertised` | `test_binding_denials` |
@@ -181,9 +181,10 @@ tests):
   not configure it. Live procedure must set and enforce a bound,
   or the product must default one.
 - **D7 — Freshness/availability evidence is optional.** Missing
-  or non-numeric `expires_at` timestamps skip the stale check
-  entirely, and the availability `value` is unchecked unless the
-  operator supplies `available_resources`. Live procedure must
+  or non-numeric `expires_at` (or `evaluated_at`) timestamps skip
+  the stale check entirely, and the availability `value` is never
+  checked (only an operator-supplied `available_resources` list
+  is). Live procedure must
   require present, in-bounds expiry evidence and a ready value,
   or the product must deny when evidence is missing.
 
