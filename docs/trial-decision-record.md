@@ -20,7 +20,9 @@ tracking — not a promotion):
 | Contextist | `9f16babe48b06df74608a25d75dcba05d53d1bf5` | sha1 |
 
 Disposable trial target (separate from the managing checkout):
-Factorist tree at `57adbdc6992ee321625d9e90100f99367bf7f61c`. The
+Factorist commit `57adbdc6992ee321625d9e90100f99367bf7f61c`. The
+managing checkout, pinned component sources, and verification
+oracle all stay outside the worker's write boundary. The
 proposed trial is limited to **one supervised implementation
 attempt** affecting only `scripts/validate_manifest.py` in that
 disposable copy. No automatic retry, no publication, no release.
@@ -30,11 +32,11 @@ disposable copy. No automatic retry, no publication, no release.
 Names live outside Git; record only role labels and evidence
 references (ticket/message IDs, timestamps) here.
 
-| Role | Responsibility | Decision authority | Holder (outside Git) | Term / expiry |
+| Role | Responsibility | Decision authority | Holder (outside Git) | Assignment term (review date) |
 | --- | --- | --- | --- | --- |
 | Trial owner | Go/no-go, scope | Final trial decision | `<pending>` | `<pending>` |
 | Operator | Dispatch, stop conditions, shutdown | Pause/stop execution | `<pending>` | `<pending>` |
-| Approver | Scope changes, retry after unresolved | Approve/reject retries | `<pending>` | `<pending>` |
+| Approver | Scope changes, retry after unresolved | Approve/reject retries — only after confirmed never-started plus fresh authorization; scope never widens past the one-file/one-attempt limit without a new decision | `<pending>` | `<pending>` |
 | Credential custodian | Issue/rotate/revoke trial credentials | Revoke access | `<pending>` | `<pending>` |
 | Billing owner | Budget cap, charge reconciliation | Spend approval | `<pending>` | `<pending>` |
 | Data owner | Data classes, destinations, retention | Data approval | `<pending>` | `<pending>` |
@@ -42,11 +44,12 @@ references (ticket/message IDs, timestamps) here.
 | Independent reviewer | Walkthrough and gate judgement | Recommend go/no-go (advisory to owner) | `<pending>` | `<pending>` |
 | Replacement actor | Post-handoff explanation from records | None (read-only) | `<pending>` | `<pending>` |
 
-The **development reviewer** (the read-only SubQ Savant review of
-preparation PRs in this repository) is a separate function from the
-trial verifier and trial participants; development-review approval
-never substitutes for a trial decision, and trial data must never
-be sent to the development reviewer.
+The **development reviewer** (the read-only review function for
+preparation PRs in this repository, currently performed through the
+authorized OpenCode setup with SubQ Savant 1.4 Max) is a separate
+function from the trial verifier and trial participants;
+development-review approval never substitutes for a trial decision,
+and trial data must never be sent to the development reviewer.
 
 Decision rules:
 
@@ -56,6 +59,12 @@ Decision rules:
   (revisions/digests), and an evidence reference kept outside Git.
 - Proposals (agent output, chats, this template) are not approvals.
   Only recorded decisions by the named authority count.
+
+Decision log (append-only; evidence itself stays outside Git):
+
+| Role | Decision | Timestamp | Scope bound (revisions/digests) | Evidence reference |
+| --- | --- | --- | --- | --- |
+| `<role>` | `<approve/reject/no-go>` | `<pending>` | `<pending>` | `<outside-Git reference>` |
 
 ## Routes, data, and budget
 
@@ -115,6 +124,8 @@ Effective-model and billing-account enforcement per route:
 8. Set the authorization expiry date and the renewal process.
 9. Confirm the execution environment is approved and isolated from this workspace's provider prohibition.
 10. Record the final go/no-go decision with evidence references.
+11. Re-run offline CI green on the exact proposed commits and confirm the compatibility baseline still matches them; re-confirm managing revision, pins, and target at decision time.
+12. Explicitly accept the runbook's open questions as risk, or reduce the trial scope to exclude them.
 
 ## Synthetic example (NOT an approval)
 
@@ -142,7 +153,8 @@ holders, and enforcement evidence are recorded by real owners.
 | Hard cap | `<pending>` | NO-GO: spend is unbounded |
 | Coding model | `synthetic-coder-1` | unresolved until owner-approved |
 | Credential custody | `<pending>` | NO-GO: no revocation path |
-| Authorization expiry | *(absent)* | NO-GO: authority never lapses |
+| Authorization expiry | *(absent)* | NO-GO: no expiry means authorization could remain valid indefinitely |
+| Authorization expiry (elapsed) | `2020-01-01` (synthetic, in the past) | NO-GO: expired authority blocks exactly like a missing one |
 
 Any single missing or expired row keeps the whole trial at NO-GO,
 regardless of how complete the rest looks.
@@ -160,4 +172,4 @@ regardless of how complete the rest looks.
 | Credential revocation | Retention and credentials |
 | Reconciliation | Stop and reconciliation commitments |
 | Shutdown and recovery walkthrough | Rehearsed offline in P11; operator rehearsal owner named under Stop commitments |
-| Pre-trial gate (go / no-go) | Unresolved choices 1–10 must all close before go |
+| Pre-trial gate (go / no-go) | Unresolved choices 1–12 must all close before go (11 = exact-commit CI + baseline match, 12 = open questions accepted or scoped out) |
