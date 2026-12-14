@@ -28,7 +28,7 @@ Factorist provides a shared environment in which these components can be underst
 
 ## Development workspace
 
-Start with [AGENTS.md](AGENTS.md), the common entry point for developers and agents. The [task index](docs/task-index.md) maps each step (F01–F12) to its issue and entry points, and the design rationale is in [docs/architecture.ja.md](docs/architecture.ja.md).
+Start with [AGENTS.md](AGENTS.md), the common entry point for developers and agents. The [task index](docs/task-index.md) maps each step (F01–F12) to its issue and entry points, and the design rationale is in [docs/architecture.ja.md](docs/architecture.ja.md). Before considering any live trial, read the [limited-trial runbook](docs/limited-trial-runbook.md): it separates simulated offline evidence from open questions and lists the ownership, budget, destination, and recovery decisions an operator must make first. The runbook authorizes nothing by itself.
 
 The pinned component revisions live in [workspace/README.md](workspace/README.md) (`workspace/manifest.json`, currently an unverified candidate combination). Fetch them into an isolated task workspace with:
 

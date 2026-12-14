@@ -3,7 +3,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ["README.md", "AGENTS.md", "docs/task-index.md", "workspace/README.md"]
+DOCS = [
+    "README.md",
+    "AGENTS.md",
+    "docs/task-index.md",
+    "workspace/README.md",
+    "docs/limited-trial-runbook.md",
+]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
 
@@ -52,6 +58,53 @@ class DocsTest(unittest.TestCase):
         self.assertIn("write boundar", lowered)
         self.assertIn("worktree", lowered)
         self.assertIn("separate clone", lowered)
+
+    def _runbook_sections(self):
+        text = read("docs/limited-trial-runbook.md")
+        sections = {}
+        current = "intro"
+        buffer = []
+        for line in text.splitlines():
+            if line.startswith("## "):
+                sections[current] = "\n".join(buffer)
+                current = line[3:].strip().lower()
+                buffer = []
+            else:
+                buffer.append(line)
+        sections[current] = "\n".join(buffer)
+        return sections
+
+    def test_runbook_covers_required_topics_in_pre_trial_decisions(self):
+        sections = self._runbook_sections()
+        decisions = sections["pre-trial decisions"].lower()
+        for topic in [
+            "ownership",
+            "budget",
+            "destination",
+            "effective model",
+            "billing account",
+            "retention",
+            "stop condition",
+            "credential revocation",
+            "reconciliation",
+        ]:
+            self.assertIn(topic, decisions, topic)
+
+    def test_runbook_separates_simulated_from_open_and_authorizes_nothing(self):
+        text = read("docs/limited-trial-runbook.md")
+        lowered = text.lower()
+        sections = self._runbook_sections()
+        normalized_intro = " ".join(sections["intro"].lower().split())
+        self.assertIn("does not authorize a trial", normalized_intro)
+        simulated_at = lowered.index("## simulated results")
+        open_at = lowered.index("## open questions")
+        shutdown_at = lowered.index("## shutdown and recovery walkthrough")
+        self.assertLess(simulated_at, open_at)
+        self.assertLess(open_at, shutdown_at)
+        shutdown = sections["shutdown and recovery walkthrough (synthetic data)"].lower()
+        self.assertIn("synthetic", shutdown)
+        self.assertIn("## simulated results", text.lower())
+        self.assertIn("## open questions", text.lower())
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
