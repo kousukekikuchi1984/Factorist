@@ -66,3 +66,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run blocked-launch scenarios
         run: python3 tests/run_integration_blocked.py
+
+  integration-acceptance:
+    name: Independent acceptance (real CLIs, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run independent-acceptance scenarios
+        run: python3 tests/run_integration_acceptance.py

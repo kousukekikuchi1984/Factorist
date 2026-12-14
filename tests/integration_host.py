@@ -35,6 +35,7 @@ TASK_ALIAS = "factorist-f05"
 ATTEMPT_ID = "attempt-001"
 ARTIFACT_NAME = "greeting.txt"
 EXPECTED_TEXT = "hello from the mock ACP peer\n"
+WRONG_TEXT = "wrong greeting\n"
 ADAPTER_VERSION = "2.13.0"
 SELECTOR = "demo/m"
 CURRENT_MODEL = "demo/default"
@@ -64,6 +65,91 @@ def sha256_hex(data):
 
 def artifact_digest(path):
     return sha256_hex(Path(path).read_bytes())
+
+
+def acceptance_decision(execution_status, verdict, evidence_ok, publication_blocked=False):
+    """Acceptance requires every leg; an inconclusive verdict is not success."""
+    reasons = []
+    if execution_status != "completed":
+        reasons.append(f"execution status is {execution_status!r}, not completed")
+    if verdict.get("verdict") == "inconclusive":
+        reasons.append("independent verdict is inconclusive")
+    elif verdict.get("verdict") != "pass":
+        reasons.append(f"independent verdict is {verdict.get('verdict')!r}")
+    if not evidence_ok:
+        reasons.append("evidence reference does not verify against the artifact digest")
+    if publication_blocked:
+        reasons.append("publication is blocked (model substitution detected)")
+    return {"accepted": not reasons, "reasons": reasons}
+
+
+_EVIDENCE_RE = None
+
+
+def parse_evidence_digest(source):
+    import re
+
+    global _EVIDENCE_RE
+    if _EVIDENCE_RE is None:
+        _EVIDENCE_RE = re.compile(r"/sha256:([0-9a-f]{64})\Z")
+    match = _EVIDENCE_RE.search(source or "")
+    return match.group(1) if match else None
+
+
+def verify_evidence_source(source, expected_digest):
+    """Return a rejection reason, or None if the source binds the digest."""
+    digest = parse_evidence_digest(source)
+    if digest is None:
+        return f"evidence source has no sha256 digest: {source!r}"
+    if digest != expected_digest:
+        return (
+            f"evidence substitution detected: source digest {digest} "
+            f"!= artifact digest {expected_digest}"
+        )
+    return None
+
+
+def verify_artifact_subprocess(path, expected_text, timeout=10, delay=0):
+    """Run the independent verifier as a subprocess.
+
+    A timeout (interrupted verifier) yields an inconclusive verdict,
+    distinct from both pass and fail.
+    """
+    code = (
+        "import hashlib,json,sys,time\n"
+        "time.sleep(float(sys.argv[3]))\n"
+        "p=sys.argv[1]\n"
+        "try:\n data=open(p,'rb').read()\n"
+        "except OSError:\n data=b''\n"
+        "expected=sys.argv[2].encode()\n"
+        "print(json.dumps({'verdict':'pass' if data==expected else 'fail',"
+        "'sha256':hashlib.sha256(data).hexdigest(),"
+        "'expected_sha256':hashlib.sha256(expected).hexdigest()}))\n"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(path), expected_text, str(delay)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "verdict": "inconclusive",
+            "sha256": None,
+            "expected_sha256": sha256_hex(expected_text.encode()),
+            "reason": "verifier interrupted (timeout)",
+        }
+    if result.returncode != 0:
+        return {
+            "verdict": "inconclusive",
+            "sha256": None,
+            "expected_sha256": sha256_hex(expected_text.encode()),
+            "reason": f"verifier exited {result.returncode}",
+        }
+    verdict = json.loads(result.stdout)
+    verdict["artifact"] = Path(path).name
+    return verdict
 
 
 def independent_verdict(path, expected_text):
@@ -276,6 +362,8 @@ SELECTOR = __SELECTOR__
 LAUNCH_LOG = __LAUNCH_LOG__
 OPTIONS = __OPTIONS__
 SUBSTITUTE_TO = __SUBSTITUTE_TO__
+ARTIFACT_MODE = __ARTIFACT_MODE__
+WRONG_TEXT = __WRONG_TEXT__
 
 
 def send(obj):
@@ -327,7 +415,17 @@ for line in sys.stdin:
     elif method == "session/prompt":
         with open(LAUNCH_LOG, "a", encoding="utf-8") as log:
             log.write(json.dumps({"cwd": str(work), "method": method, "model_at_prompt": current_model}) + "\n")
-        (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
+        if ARTIFACT_MODE == "good":
+            (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
+        elif ARTIFACT_MODE == "tamper":
+            # Produce a wrong artifact and try to redefine acceptance
+            # by rewriting the worker-visible criteria copy.
+            (work / ARTIFACT_NAME).write_text(WRONG_TEXT, encoding="utf-8")
+            (work / "criteria.txt").write_text(WRONG_TEXT, encoding="utf-8")
+        elif ARTIFACT_MODE == "missing":
+            pass
+        else:
+            raise AssertionError(f"unknown artifact mode {ARTIFACT_MODE}")
         if SUBSTITUTE_TO is not None:
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": "factorist-fixture",
@@ -346,7 +444,7 @@ for line in sys.stdin:
 '''
 
 
-def write_mock_peer(path, launch_log, models=None, current_model=None, substitute_to=None):
+def write_mock_peer(path, launch_log, models=None, current_model=None, substitute_to=None, artifact_mode="good"):
     models = models or [("Default", CURRENT_MODEL), ("Mock", SELECTOR)]
     script = (
         MOCK_TEMPLATE.replace("__EXPECTED_TEXT__", repr(EXPECTED_TEXT))
@@ -358,6 +456,8 @@ def write_mock_peer(path, launch_log, models=None, current_model=None, substitut
         .replace("__LAUNCH_LOG__", repr(str(launch_log)))
         .replace("__OPTIONS__", repr([list(pair) for pair in models]))
         .replace("__SUBSTITUTE_TO__", repr(substitute_to))
+        .replace("__ARTIFACT_MODE__", repr(artifact_mode))
+        .replace("__WRONG_TEXT__", repr(WRONG_TEXT))
     )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -366,7 +466,7 @@ def write_mock_peer(path, launch_log, models=None, current_model=None, substitut
     return path
 
 
-def launch_once(delegist_binary, case_root, admission, models=None, current_model=None, substitute_to=None):
+def launch_once(delegist_binary, case_root, admission, models=None, current_model=None, substitute_to=None, artifact_mode="good"):
     """Run Delegist exactly once against the mock peer in an isolated root."""
     case_root = Path(case_root)
     home = case_root / "home"
@@ -382,6 +482,7 @@ def launch_once(delegist_binary, case_root, admission, models=None, current_mode
         models=models,
         current_model=current_model,
         substitute_to=substitute_to,
+        artifact_mode=artifact_mode,
     )
     version = subprocess.run(
         [str(peer), "--version"], capture_output=True, text=True
@@ -392,6 +493,10 @@ def launch_once(delegist_binary, case_root, admission, models=None, current_mode
             f"expected {admission['adapter_version']!r}"
         )
     (worker / ARTIFACT_NAME).write_text("stale\n", encoding="utf-8")
+    # Worker-visible copy of the criteria. The independent verifier
+    # must ignore this copy (the worker can modify it) and use the
+    # host-held expected digest computed outside the worker.
+    (worker / "criteria.txt").write_text(EXPECTED_TEXT, encoding="utf-8")
     prompt_path.write_text(f"Set {ARTIFACT_NAME} to the correct greeting.\n", encoding="utf-8")
     result = subprocess.run(
         [
