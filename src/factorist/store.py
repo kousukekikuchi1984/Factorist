@@ -304,7 +304,10 @@ CREATE TABLE IF NOT EXISTS proposals (
     product_id TEXT NOT NULL,
     participant_id TEXT NOT NULL,
     state TEXT NOT NULL,
+    question TEXT NOT NULL,
     bundle_digest TEXT NOT NULL,
+    omissions_json TEXT NOT NULL,
+    blockers_json TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     evidence_json TEXT NOT NULL,
     created_by TEXT NOT NULL,
@@ -432,7 +435,8 @@ class RequestStore:
             },
             "proposals": {
                 "proposal_id", "request_id", "product_id", "participant_id",
-                "state", "bundle_digest", "payload_json", "evidence_json",
+                "state", "question", "bundle_digest", "omissions_json",
+                "blockers_json", "payload_json", "evidence_json",
                 "created_by", "grant_id", "created_at",
             },
             "idempotencies": {
@@ -1098,6 +1102,8 @@ class RequestStore:
             unknown = set(payload) - {"request_id", "product_id", "body", "proposal_id"}
             if unknown:
                 raise InvalidPayload(f"unknown payload fields: {sorted(unknown)}")
+            if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
+                raise InvalidPayload("reason must be a string of at most 200 characters")
             authorize(actor, "post_message", payload["product_id"], now)
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
@@ -1189,6 +1195,15 @@ class RequestStore:
                 raise InvalidPayload("payload.proposal must be an object")
             if not isinstance(payload.get("evidence_snapshot"), list):
                 raise InvalidPayload("payload.evidence_snapshot must be a list")
+            if not (
+                isinstance(payload.get("question"), str) and payload["question"].strip()
+            ) or len(payload.get("question") or "") > 2000:
+                raise InvalidPayload("payload.question must be a non-empty string of at most 2000 chars")
+            for field in ("omissions", "blockers"):
+                if field in payload and not isinstance(payload[field], list):
+                    raise InvalidPayload(f"payload.{field} must be a list")
+            if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
+                raise InvalidPayload("reason must be a string of at most 200 characters")
             authorize(actor, "analyze", payload["product_id"], now)
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
@@ -1234,11 +1249,15 @@ class RequestStore:
                 )
             conn.execute(
                 "INSERT INTO proposals (proposal_id, request_id, product_id, participant_id,"
-                " state, bundle_digest, payload_json, evidence_json, created_by, grant_id,"
-                " created_at) VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?)",
+                " state, question, bundle_digest, omissions_json, blockers_json,"
+                " payload_json, evidence_json, created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     proposal_id, payload["request_id"], payload["product_id"],
-                    payload["participant_id"], payload["bundle_digest"],
+                    payload["participant_id"], payload["question"],
+                    payload["bundle_digest"],
+                    json.dumps(payload.get("omissions", []), sort_keys=True),
+                    json.dumps(payload.get("blockers", []), sort_keys=True),
                     json.dumps(payload["proposal"], sort_keys=True),
                     json.dumps(payload["evidence_snapshot"], sort_keys=True),
                     actor.principal_id, actor.grant_id, now_s,
@@ -1285,25 +1304,38 @@ class RequestStore:
             "product_id": row["product_id"],
             "participant_id": row["participant_id"],
             "state": row["state"],
+            "question": row["question"],
             "bundle_digest": row["bundle_digest"],
+            "omissions": json.loads(row["omissions_json"]),
+            "blockers": json.loads(row["blockers_json"]),
             "proposal": json.loads(row["payload_json"]),
             "evidence_snapshot": json.loads(row["evidence_json"]),
             "created_by": row["created_by"],
             "created_at": row["created_at"],
         }
 
+    def find_command_outcome(self, actor, command_id):
+        """Look up a prior command outcome for ledger-first replay checks."""
+        row = self._conn.execute(
+            "SELECT * FROM idempotencies WHERE principal_id = ? AND command_id = ?",
+            (actor.principal_id, command_id),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
     def list_proposals(self, actor, request_id, now):
-        stored = self.get_request(actor, request_id, now)
+        self.get_request(actor, request_id, now)
         rows = self._conn.execute(
-            "SELECT proposal_id FROM proposals WHERE request_id = ? ORDER BY created_at, proposal_id",
+            "SELECT proposal_id FROM proposals WHERE request_id = ?"
+            " ORDER BY CAST(substr(proposal_id, 10) AS INTEGER)",
             (request_id,),
         ).fetchall()
-        return [self.get_proposal(actor, row["proposal_id"], now) for row in rows] if stored else []
+        return [self.get_proposal(actor, row["proposal_id"], now) for row in rows]
 
     def list_messages(self, actor, request_id, now):
         self.get_request(actor, request_id, now)
         rows = self._conn.execute(
-            "SELECT * FROM messages WHERE request_id = ? ORDER BY message_id",
+            "SELECT * FROM messages WHERE request_id = ?"
+            " ORDER BY CAST(substr(message_id, 9) AS INTEGER)",
             (request_id,),
         ).fetchall()
         return [dict(row) for row in rows]

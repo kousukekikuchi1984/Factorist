@@ -173,6 +173,37 @@ class TrialConflictTest(ConversationTestCase):
         self.assertEqual(request["version"], 1)
         self.assertEqual(request["state"], "draft")
 
+    def test_real_pinned_readme_rule_produces_cited_conflict(self):
+        self.create_and_register()
+        real_rule = (ROOT / "workspace/README.md").read_bytes()
+        (self.sources_root / "real-rule.txt").write_bytes(real_rule)
+        self.context.register_source(
+            self.actor(),
+            "cmd-reg-real-rule",
+            {
+                "source_id": "workspace-readme",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "file:real-rule.txt",
+                "digest": hashlib.sha256(real_rule).hexdigest(),
+                "authority_class": "mandatory",
+                "custodian": "workspace-maintainers",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        outcome = self.analyze_trial()
+        proposal = self.conversation.show_proposal(
+            self.actor(), outcome["proposal_id"], NOW
+        )["proposal"]
+        cited = {
+            ref["source_id"]
+            for claim in proposal["claims"]
+            for ref in claim["citations"]
+        }
+        self.assertIn("workspace-readme", cited)
+        self.assertEqual(len(proposal["proposals"]), 3)
+
     def test_analyze_replay_returns_same_proposal_once(self):
         self.create_and_register()
         first = self.analyze_trial()
@@ -297,6 +328,171 @@ class RejectionTest(ConversationTestCase):
         self.assertNotIn(digest(RULE), ctx.exception.detail)
 
 
+class HardeningTest(ConversationTestCase):
+    def test_bundle_mutating_participant_cannot_fabricate_citation(self):
+        self.create_and_register()
+
+        class MutatingParticipant:
+            participant_id = "mutating"
+
+            def analyze(self, bundle):
+                bundle["citations"].append(
+                    {
+                        "source_id": "ghost-rule",
+                        "revision": 99,
+                        "authority_class": "mandatory",
+                        "excerpt": "invented",
+                        "digest": "0" * 64,
+                    }
+                )
+                return {
+                    "claims": [
+                        {
+                            "text": "Invented.",
+                            "citations": [{"source_id": "ghost-rule", "revision": 99}],
+                        }
+                    ],
+                    "uncertainties": [],
+                    "impacts": [],
+                    "proposals": [],
+                    "open_questions": [],
+                }
+
+        self.conversation.register_participant("mutating", MutatingParticipant())
+        with self.assertRaises(ProposalRejected):
+            self.conversation.analyze(
+                self.actor(),
+                "cmd-mutating",
+                {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "mutating"},
+                NOW,
+            )
+        self.assertEqual(self.store.list_proposals(self.actor(), "R1", NOW), [])
+
+    def test_malformed_citation_types_rejected_cleanly(self):
+        self.create_and_register()
+
+        class MalformedParticipant:
+            participant_id = "malformed"
+
+            def analyze(self, bundle):
+                return {
+                    "claims": [
+                        {
+                            "text": "Bad ref.",
+                            "citations": [{"source_id": [], "revision": 1}],
+                        }
+                    ],
+                    "uncertainties": [],
+                    "impacts": [],
+                    "proposals": [],
+                    "open_questions": [],
+                }
+
+        self.conversation.register_participant("malformed", MalformedParticipant())
+        with self.assertRaises(ProposalRejected):
+            self.conversation.analyze(
+                self.actor(),
+                "cmd-malformed",
+                {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "malformed"},
+                NOW,
+            )
+
+    def test_tuple_smuggled_forbidden_key_rejected(self):
+        self.create_and_register()
+
+        class TupleParticipant:
+            participant_id = "tuple"
+
+            def analyze(self, bundle):
+                return {
+                    "claims": [],
+                    "uncertainties": [],
+                    "impacts": [],
+                    "proposals": [],
+                    "open_questions": [],
+                    "meta": ({"approve": True},),
+                }
+
+        self.conversation.register_participant("tuple", TupleParticipant())
+        with self.assertRaises(ProposalRejected):
+            self.conversation.analyze(
+                self.actor(),
+                "cmd-tuple",
+                {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "tuple"},
+                NOW,
+            )
+
+    def test_analyze_replay_does_not_rerun_participant(self):
+        self.create_and_register()
+        from factorist.conversation import ScriptedParticipant
+
+        class CountingParticipant:
+            participant_id = "counting"
+
+            def __init__(self):
+                self.calls = 0
+                self.inner = ScriptedParticipant()
+
+            def analyze(self, bundle):
+                self.calls += 1
+                return self.inner.analyze(bundle)
+
+        counting = CountingParticipant()
+        self.conversation.register_participant("counting", counting)
+        payload = {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "counting"}
+        first = self.conversation.analyze(self.actor(), "cmd-count-1", payload, NOW)
+        # Change the evidence bundle; a replay must still return the
+        # original proposal without invoking the participant again.
+        (self.sources_root / "rule.txt").write_text("Changed.\n", encoding="utf-8")
+        second = self.conversation.analyze(self.actor(), "cmd-count-1", payload, NOW)
+        self.assertTrue(second["replayed"])
+        self.assertEqual(second["proposal_id"], first["proposal_id"])
+        self.assertEqual(counting.calls, 1)
+
+    def test_message_ordering_is_numeric(self):
+        self.create_and_register()
+        for index in range(12):
+            self.conversation.post_message(
+                self.actor(),
+                f"cmd-msg-{index}",
+                {
+                    "request_id": "R1",
+                    "product_id": "factorist",
+                    "body": f"message {index}",
+                },
+                NOW,
+            )
+        bodies = [m["body"] for m in self.store.list_messages(self.actor(), "R1", NOW)]
+        self.assertEqual(bodies, [f"message {i}" for i in range(12)])
+
+    def test_foreign_post_is_forbidden_without_content(self):
+        self.create_and_register()
+        from factorist.store import Forbidden
+
+        with self.assertRaises(Forbidden):
+            self.conversation.post_message(
+                self.actor("os:mallory"),
+                "cmd-foreign-msg",
+                {"request_id": "R1", "product_id": "factorist", "body": "hi"},
+                NOW,
+            )
+        self.assertEqual(self.store.list_messages(self.actor(), "R1", NOW), [])
+
+    def test_proposal_immutability_and_stored_question(self):
+        self.create_and_register()
+        outcome = self.analyze_trial()
+        proposal = self.conversation.show_proposal(
+            self.actor(), outcome["proposal_id"], NOW
+        )
+        self.assertEqual(proposal["question"], TRIAL_QUESTION)
+        import sqlite3
+
+        with self.assertRaises(sqlite3.Error):
+            self.store._conn.execute(
+                "UPDATE proposals SET state = 'approved'"
+            )
+
+
 class CliConversationTest(ConversationTestCase):
     def run_cli(self, *args, stdin=None):
         env = dict(os.environ)
@@ -349,6 +545,27 @@ class CliConversationTest(ConversationTestCase):
         bodies = [m["body"] for m in self.store.list_messages(self.actor(), "R1", NOW)]
         self.assertIn("looks fine", bodies)
 
+    def test_cli_converse_second_session_works(self):
+        self.create_and_register()
+        first = self.run_cli(
+            "--external-id", "os:alice",
+            "converse",
+            "--request-id", "R1",
+            "--product", "factorist",
+            stdin="hello again\nexit\n",
+        )
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        second = self.run_cli(
+            "--external-id", "os:alice",
+            "converse",
+            "--request-id", "R1",
+            "--product", "factorist",
+            stdin="hello again\nexit\n",
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        bodies = [m["body"] for m in self.store.list_messages(self.actor(), "R1", NOW)]
+        self.assertEqual(bodies.count("hello again"), 2)
+
     def test_cli_has_no_approve_subcommand(self):
         result = self.run_cli(
             "--external-id", "os:alice",
@@ -359,7 +576,8 @@ class CliConversationTest(ConversationTestCase):
 
 
 class SchemaV3MigrationTest(ConversationTestCase):
-    def test_v2_store_migrates_to_v3(self):
+    def test_v2_store_migrates_to_v3_preserving_data(self):
+        self.create_and_register()
         self.store.close()
         raw = __import__("sqlite3").connect(self.db)
         raw.execute("DROP TABLE proposals")
@@ -368,10 +586,12 @@ class SchemaV3MigrationTest(ConversationTestCase):
         raw.commit()
         raw.close()
         reopened = RequestStore(self.db)
-        import sqlite3 as _sq
-
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(version, 3)
+        # Pre-existing v2 data survives the migration.
+        request = reopened.get_request(self.actor(), "R1", NOW)
+        self.assertEqual(request["title"], "Shorten manifest display")
+        self.assertEqual(len(reopened.list_source_history("manifest-rule", "factorist")), 1)
         reopened.close()
         self.store = RequestStore(self.db)
         self.addCleanup(self.store.close)

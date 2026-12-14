@@ -13,6 +13,7 @@ import getpass
 import json
 import sqlite3
 import sys
+import uuid
 from datetime import datetime, timezone
 
 from .context import ContextService
@@ -212,6 +213,12 @@ def main(argv=None):
                      "detail": "contextist bin/db/policy and sources root are required"},
                     2,
                 )
+            if args.command in ("analyze", "converse") and not args.sources_root:
+                return _emit(
+                    {"ok": False, "code": "adapter_not_configured",
+                     "detail": "sources root is required for analyze/converse"},
+                    2,
+                )
             adapter = (
                 ContextistAdapter(args.contextist_bin, args.contextist_db, args.contextist_policy)
                 if configured
@@ -247,6 +254,7 @@ def main(argv=None):
                 outcome = {**outcome, "proposal": store.get_proposal(actor, outcome["proposal_id"], now)["proposal"]}
             else:  # converse
                 conversation = ConversationService(store, service)
+                session = uuid.uuid4().hex[:8]
                 turns = 0
                 for raw_line in sys.stdin:
                     text = raw_line.strip()
@@ -255,42 +263,51 @@ def main(argv=None):
                     if not text:
                         continue
                     turns += 1
-                    turn_id = f"conv-{args.request_id}-{turns}"
+                    turn_id = f"conv-{session}-{args.request_id}-{turns}"
                     turn_now = _now()
-                    if text.startswith("ask "):
-                        recorded = conversation.analyze(
-                            actor,
-                            turn_id,
-                            {
-                                "request_id": args.request_id,
-                                "question": text[4:],
-                                "participant": args.participant,
-                            },
-                            turn_now,
-                        )
-                        proposal = store.get_proposal(actor, recorded["proposal_id"], turn_now)
+                    try:
+                        if text.startswith("ask "):
+                            recorded = conversation.analyze(
+                                actor,
+                                turn_id,
+                                {
+                                    "request_id": args.request_id,
+                                    "question": text[4:],
+                                    "participant": args.participant,
+                                },
+                                turn_now,
+                            )
+                            proposal = store.get_proposal(actor, recorded["proposal_id"], turn_now)
+                            print(
+                                json.dumps(
+                                    {
+                                        "ok": True,
+                                        "proposal_id": proposal["proposal_id"],
+                                        "proposal": proposal["proposal"],
+                                    },
+                                    sort_keys=True,
+                                )
+                            )
+                        else:
+                            posted = conversation.post_message(
+                                actor,
+                                turn_id,
+                                {
+                                    "request_id": args.request_id,
+                                    "product_id": args.product,
+                                    "body": text,
+                                },
+                                turn_now,
+                            )
+                            print(json.dumps({"ok": True, **posted}, sort_keys=True))
+                    except (StoreError, ContextistAdapterError) as exc:
+                        code = getattr(exc, "code", "error")
                         print(
                             json.dumps(
-                                {
-                                    "ok": True,
-                                    "proposal_id": proposal["proposal_id"],
-                                    "proposal": proposal["proposal"],
-                                },
+                                {"ok": False, "code": code, "detail": getattr(exc, "detail", str(exc))},
                                 sort_keys=True,
                             )
                         )
-                    else:
-                        posted = conversation.post_message(
-                            actor,
-                            turn_id,
-                            {
-                                "request_id": args.request_id,
-                                "product_id": args.product,
-                                "body": text,
-                            },
-                            turn_now,
-                        )
-                        print(json.dumps({"ok": True, **posted}, sort_keys=True))
                 outcome = {"request_id": args.request_id, "turns": turns}
     except ContextistAdapterError as exc:
         return _emit({"ok": False, "code": exc.code, "detail": exc.detail}, 2)

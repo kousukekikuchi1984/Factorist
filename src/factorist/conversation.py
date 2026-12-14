@@ -13,13 +13,19 @@ approve/dispatch operation at all. Proposals are stored in state
 (P04+) can act on them.
 """
 
+import copy
 import hashlib
 import json
+import re
 
 from .context import ContextService
-from .store import ProposalRejected
+from .store import ProposalRejected, StoreError, authorize
 
-FORBIDDEN_KEYS = {"approve", "approval", "dispatch", "state", "decision", "grant", "execute"}
+FORBIDDEN_KEYS = {
+    "approve", "approval", "approved", "dispatch", "state", "decision",
+    "grant", "execute", "action", "status",
+}
+MAX_PROPOSAL_BYTES = 65536
 
 
 class ScriptedParticipant:
@@ -30,11 +36,18 @@ class ScriptedParticipant:
     def analyze(self, bundle):
         question = (bundle.get("question") or "").lower()
         citations = bundle.get("citations") or []
+
+        def full_text(citation):
+            return citation.get("text") or citation.get("excerpt") or ""
+
+        # Match on the full source text when available (excerpts are
+        # truncated); mandatory and specification authorities both count.
         mandatory_full = [
             c
             for c in citations
-            if c.get("authority_class") == "mandatory"
-            and "full" in (c.get("excerpt") or "").lower()
+            if c.get("authority_class") in ("mandatory", "specification")
+            and re.search(r"\bfull\b", full_text(c), re.IGNORECASE)
+            and re.search(r"\b(40|64)\b", full_text(c))
         ]
         claims = []
         uncertainties = []
@@ -47,19 +60,24 @@ class ScriptedParticipant:
 
         if "12" in question or "short" in question:
             if mandatory_full:
-                rule = mandatory_full[0]
-                claims.append(
-                    {
-                        "text": (
-                            "Registered mandatory rule requires full 40/64-character "
-                            f"commit identities; storing 12-character IDs conflicts "
-                            f"with {rule['source_id']}@{rule['revision']}."
-                        ),
-                        "citations": [ref(rule)],
-                    }
-                )
+                rule_refs = [ref(rule) for rule in mandatory_full]
+                for rule in mandatory_full:
+                    claims.append(
+                        {
+                            "text": (
+                                "Registered mandatory rule requires full 40/64-character "
+                                f"commit identities; storing 12-character IDs conflicts "
+                                f"with {rule['source_id']}@{rule['revision']}."
+                            ),
+                            "citations": [ref(rule)],
+                        }
+                    )
                 impacts.append("Manifest storage format and fetch resolution")
                 impacts.append("Validator length/case checks")
+                open_questions.append(
+                    "Should reviewers get an opt-in display summary, "
+                    "or is the current full-ID CLI output acceptable?"
+                )
                 proposals = [
                     {
                         "id": "keep-current-cli",
@@ -68,7 +86,7 @@ class ScriptedParticipant:
                             "No storage change and no identity risk",
                             "Review tables stay wide",
                         ],
-                        "citations": [ref(rule)],
+                        "citations": rule_refs,
                     },
                     {
                         "id": "store-prefixes",
@@ -78,7 +96,7 @@ class ScriptedParticipant:
                             "Conflicts with the mandatory full-ID rule",
                             "Ambiguous identity; fetch resolution would need pinning rules",
                         ],
-                        "citations": [ref(rule)],
+                        "citations": rule_refs,
                     },
                     {
                         "id": "display-summary",
@@ -87,7 +105,7 @@ class ScriptedParticipant:
                             "Compact review tables with stable storage",
                             "Display prefixes may collide and must never select identity",
                         ],
-                        "citations": [ref(rule)],
+                        "citations": rule_refs,
                     },
                 ]
             else:
@@ -149,6 +167,14 @@ def validate_proposal(proposal, bundle):
     """Reject malformed, fabricated, or state-mutating participant output."""
     if not isinstance(proposal, dict):
         raise ProposalRejected("participant output must be an object")
+    try:
+        serialized = json.dumps(proposal, sort_keys=True)
+    except (TypeError, ValueError) as exc:
+        raise ProposalRejected(f"participant output is not JSON-serializable: {exc}") from exc
+    if len(serialized.encode("utf-8")) > MAX_PROPOSAL_BYTES:
+        raise ProposalRejected("participant output exceeds the maximum proposal size")
+    # JSON round-trip: tuples become lists and cannot smuggle keys past walk().
+    proposal = json.loads(serialized)
     allowed_top = {"claims", "uncertainties", "impacts", "proposals", "open_questions"}
     unknown = set(proposal) - allowed_top
     if unknown:
@@ -163,7 +189,7 @@ def validate_proposal(proposal, bundle):
                 )
             for value in node.values():
                 walk(value)
-        elif isinstance(node, list):
+        elif isinstance(node, (list, tuple)):
             for value in node:
                 walk(value)
 
@@ -178,6 +204,10 @@ def validate_proposal(proposal, bundle):
         for ref in refs:
             if not isinstance(ref, dict) or set(ref) != {"source_id", "revision"}:
                 raise ProposalRejected(f"{where} has a malformed citation: {ref!r}")
+            if not isinstance(ref["source_id"], str) or not isinstance(
+                ref["revision"], int
+            ) or isinstance(ref["revision"], bool):
+                raise ProposalRejected(f"{where} has a malformed citation: {ref!r}")
             if (ref["source_id"], ref["revision"]) not in known:
                 raise ProposalRejected(
                     f"fabricated citation {ref['source_id']}@{ref['revision']} in {where}"
@@ -187,8 +217,12 @@ def validate_proposal(proposal, bundle):
     if not isinstance(claims, list):
         raise ProposalRejected("claims must be a list")
     for index, claim in enumerate(claims):
-        if not isinstance(claim, dict) or not isinstance(claim.get("text"), str):
-            raise ProposalRejected(f"claims[{index}] must carry text")
+        if (
+            not isinstance(claim, dict)
+            or not isinstance(claim.get("text"), str)
+            or len(claim["text"]) > 2000
+        ):
+            raise ProposalRejected(f"claims[{index}] must carry text of at most 2000 chars")
         check_citations(claim.get("citations", []), f"claims[{index}]")
     for field in ("uncertainties", "impacts", "open_questions"):
         values = proposal.get(field, [])
@@ -201,8 +235,11 @@ def validate_proposal(proposal, bundle):
         if not isinstance(item, dict):
             raise ProposalRejected(f"proposals[{index}] must be an object")
         for field in ("id", "title"):
-            if not (isinstance(item.get(field), str) and item[field].strip()):
-                raise ProposalRejected(f"proposals[{index}].{field} is required")
+            if (
+                not (isinstance(item.get(field), str) and item[field].strip())
+                or len(item[field]) > 200
+            ):
+                raise ProposalRejected(f"proposals[{index}].{field} is required (max 200 chars)")
         tradeoffs = item.get("tradeoffs", [])
         if not isinstance(tradeoffs, list) or not all(
             isinstance(v, str) for v in tradeoffs
@@ -229,7 +266,9 @@ class ConversationService:
 
         The participant receives only the authorized retrieval bundle.
         Its output is validated (structure + citations + no
-        state-mutating keys) before anything is recorded.
+        state-mutating keys) before anything is recorded. A ledger
+        hit for (principal, command ID) returns the stored proposal
+        without re-running retrieval or the participant.
         """
         request_id = payload.get("request_id")
         participant_id = payload.get("participant") or "scripted"
@@ -239,7 +278,35 @@ class ConversationService:
                 actor, command_id, now,
                 ProposalRejected(f"unknown reasoning participant {participant_id!r}"),
             )
-        bundle_result = self.context.retrieve_context(actor, request_id, now)
+        prior = self.store.find_command_outcome(actor, command_id)
+        if prior is not None:
+            proposal_id = f"proposal-{prior['outcome_sequence']}"
+            stored = self.store.get_proposal(actor, proposal_id, now)
+            try:
+                authorize(actor, "analyze", stored["product_id"], now)
+            except StoreError as exc:
+                raise self.store._deny(actor, command_id, now, exc) from exc
+            if (
+                stored["request_id"] != request_id
+                or stored["question"] != (payload.get("question") or "")
+                or stored["participant_id"] != participant_id
+            ):
+                raise self.store._deny(
+                    actor, command_id, now,
+                    ProposalRejected(
+                        "command already used with a changed analysis request"
+                    ),
+                )
+            return {
+                "proposal_id": proposal_id,
+                "request_id": stored["request_id"],
+                "state": stored["state"],
+                "sequence": prior["outcome_sequence"],
+                "replayed": True,
+            }
+        bundle_result = self.context.retrieve_context(
+            actor, request_id, now, include_full_text=True
+        )
         bundle = {
             "request_id": request_id,
             "product_id": bundle_result["product_id"],
@@ -250,14 +317,17 @@ class ConversationService:
             "blockers": bundle_result["blockers"],
             "contextist": bundle_result.get("contextist"),
         }
-        raw = participant.analyze(bundle)
-        try:
-            proposal = validate_proposal(raw, bundle)
-        except ProposalRejected as exc:
-            raise self.store._deny(actor, command_id, now, exc) from exc
+        # Snapshot evidence/digest from the pristine bundle; the
+        # participant receives a deep copy it cannot poison.
+        pristine_citations = copy.deepcopy(bundle["citations"])
         bundle_digest = hashlib.sha256(
             json.dumps(bundle, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
+        raw = participant.analyze(copy.deepcopy(bundle))
+        try:
+            proposal = validate_proposal(raw, {"citations": pristine_citations})
+        except ProposalRejected as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
         return self.store.record_proposal(
             actor,
             command_id,
@@ -265,9 +335,12 @@ class ConversationService:
                 "request_id": request_id,
                 "product_id": bundle_result["product_id"],
                 "participant_id": participant_id,
+                "question": bundle["question"],
                 "bundle_digest": bundle_digest,
+                "omissions": bundle_result["omissions"],
+                "blockers": bundle_result["blockers"],
                 "proposal": proposal,
-                "evidence_snapshot": bundle_result["citations"],
+                "evidence_snapshot": pristine_citations,
             },
             now,
             reason=reason,
