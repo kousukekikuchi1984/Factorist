@@ -528,21 +528,18 @@ class ContextistClient:
 def resume_summary(read_result):
     """Extract the mandatory handoff context from a Contextist read.
 
-    Raises HostError when the read omitted supplemental rows: a handoff
-    must not silently lose evidence references. Re-read with a larger
-    ``supplemental_limit`` or resolve a reference with ``read_evidence``.
+    Raises HostError when the read omitted supplemental evidence
+    references: a handoff must not silently lose evidence. Resolve each
+    omitted reference with ``read_evidence``. Omitted observations or
+    proposals do not affect this mandatory summary.
     """
-    omitted = {
-        section: count
-        for section, count in (
-            (read_result.get("omissions") or {}).get("supplemental") or {}
-        ).items()
-        if count
-    }
-    if omitted:
+    omitted_evidence = (
+        (read_result.get("omissions") or {}).get("supplemental") or {}
+    ).get("evidenceReferences", 0)
+    if omitted_evidence:
         raise HostError(
-            f"handoff read omitted supplemental rows {omitted}; "
-            "re-read with a larger supplemental_limit or use read_evidence"
+            f"handoff read omitted {omitted_evidence} evidence references; "
+            "resolve them with read_evidence before resuming"
         )
     mandatory = read_result.get("mandatory", {})
     def texts(rows, key="?text"):

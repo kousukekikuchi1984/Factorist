@@ -52,13 +52,23 @@ class ResumeSummaryTest(unittest.TestCase):
         summary = host.resume_summary(read_result)
         self.assertEqual(summary["evidence_sources"], ["source-a", "source-b"])
 
-    def test_omitted_supplemental_rows_are_an_error(self):
+    def test_omitted_evidence_references_are_an_error(self):
         read_result = {
             "mandatory": {},
             "omissions": {"supplemental": {"evidenceReferences": 1}},
         }
         with self.assertRaises(host.HostError):
             host.resume_summary(read_result)
+
+    def test_other_omissions_do_not_block_the_summary(self):
+        read_result = {
+            "mandatory": {"objectives": [{"?text": "keep going"}]},
+            "omissions": {
+                "supplemental": {"evidenceReferences": 0, "observations": 5}
+            },
+        }
+        summary = host.resume_summary(read_result)
+        self.assertEqual(summary["objectives"], ["keep going"])
 
     def test_missing_sections_are_empty(self):
         summary = host.resume_summary({"mandatory": {}})
