@@ -170,7 +170,7 @@ class VerificationTestCase(unittest.TestCase):
                             "os:olga",
                             "olga",
                             BASE_OPS
-                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt", "stop_attempt", "confirm_containment", "inspect_attempt", "reconcile_attempt"],
+                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt", "set_pause", "stop_attempt", "confirm_containment", "inspect_attempt", "reconcile_attempt"],
                         ),
                         entry("os:vera", "vera", BASE_OPS + ["verify_attempt", "accept_attempt"]),
                         entry("os:rhea", "rhea", BASE_OPS + ["accept_attempt"]),

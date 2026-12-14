@@ -4197,7 +4197,7 @@ class RequestStore:
         Window bounds are parsed to instants and normalized to
         canonical UTC text; the window is half-open [since, until).
         """
-        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations", "requests", "admissions"}
+        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations", "requests", "admissions", "grants", "plans", "work_items"}
         if table not in allowed:
             raise InvalidPayload(f"unsupported measurement table {table!r}")
         query = f"SELECT * FROM {table} WHERE product_id = ?"
@@ -4227,6 +4227,10 @@ class RequestStore:
             params.append(format_time(parse_time(until)))
         rows = self._conn.execute(query + " ORDER BY f.sequence", params).fetchall()
         return [dict(row) for row in rows]
+
+    def head_sequence(self):
+        """Current global fact sequence (both views read the same head)."""
+        return self._head_sequence()
 
     # -- operator inspection --------------------------------------------------
 

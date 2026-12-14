@@ -200,3 +200,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run P09 measurement scenarios against the real CLIs
         run: python3 tests/run_product_p09.py
+
+  product-p10:
+    name: Product P10 operations view (real CLIs, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P10 operations scenarios against the real CLIs
+        run: python3 tests/run_product_p10.py
