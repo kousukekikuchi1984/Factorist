@@ -142,6 +142,35 @@ class NormalizeTest(unittest.TestCase):
             metrics["computed_total_tokens"]["status"], "unavailable"
         )
 
+    def test_opencode_measured_reasoning_included_in_computed_total(self):
+        metrics, _ = normalize_worker_usage(
+            {
+                "completeness": "partial",
+                "prompt_usage": {
+                    "scope": "opencode:final-message",
+                    "output": "excludes_reasoning",
+                    "counts": counts(reasoning_tokens=7, total_tokens=None),
+                },
+            },
+            "opencode",
+            NOW,
+        )
+        self.assertEqual(metrics["reasoning_tokens"]["value"], 7)
+        # 100 fresh + 40 cache read + 10 cache write + 50 output + 7 reasoning.
+        self.assertEqual(metrics["computed_total_tokens"]["value"], 207)
+
+    def test_invalid_metadata_completeness(self):
+        metrics, completeness = normalize_worker_usage(
+            {"completeness": "invalid_metadata", "omitted": "report_budget"},
+            "codex",
+            NOW,
+        )
+        self.assertEqual(completeness, "invalid_metadata")
+        self.assertEqual(metrics["input_tokens"]["status"], "unavailable")
+        self.assertEqual(metrics["input_tokens"]["reason"], "invalid_metadata")
+        self.assertEqual(metrics["charge"]["status"], "unsupported")
+        self.assertEqual(metrics["entitlement_consumed"]["status"], "unsupported")
+
     def test_unavailable_and_invalid_completeness(self):
         metrics, completeness = normalize_worker_usage(
             {"completeness": "unavailable"}, "codex", NOW
@@ -342,6 +371,13 @@ class WindowAndUnitTest(ExecutionTestCase):
         self.assertEqual(
             totals["attempt"]["JPY"]["charge"]["measured_total"], 1000
         )
+
+    def test_summarize_invalid_window_rejected_cleanly(self):
+        service = MeasurementService(self.store)
+        with self.assertRaises(InvalidPayload):
+            service.summarize(
+                self.actor(), "factorist", "not-a-time", "2026-01-01T00:00:01Z", NOW
+            )
 
     def test_summarize_window_half_open_and_offsets(self):
         self._record_charge("cmd-w1", "2026-01-01T00:00:00.500000Z", 1, "USD")

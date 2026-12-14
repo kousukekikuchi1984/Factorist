@@ -15,7 +15,7 @@ import json
 import math
 import statistics
 
-from .store import InvalidPayload, authorize, format_time, parse_time
+from .store import InvalidPayload, StoreError, authorize, format_time, parse_time
 
 METRIC_STATUSES = {"measured", "estimated", "unavailable", "unsupported"}
 TOKEN_METRICS = [
@@ -504,14 +504,17 @@ class MeasurementService:
 
     def summarize(self, actor, product_id, window_start, window_end, now, staffed_hours=None):
         try:
-            start = parse_time(window_start)
-            end = parse_time(window_end)
+            try:
+                start = parse_time(window_start)
+                end = parse_time(window_end)
+            except (ValueError, TypeError) as exc:
+                raise InvalidPayload("window bounds must be valid timestamps") from exc
             if not start < end:
                 raise InvalidPayload("window start must be before window end")
             if staffed_hours is not None and staffed_hours <= 0:
                 raise InvalidPayload("staffed_hours must be positive")
             authorize(actor, "read_request", product_id, now)
-        except Exception as exc:
+        except StoreError as exc:
             raise self.store._deny(actor, f"summarize:{product_id}", now, exc) from exc
         rows = {
             "attempts": self.store.list_product_rows("attempts", product_id, window_start, window_end),
