@@ -29,6 +29,7 @@ correlation ID and still returns the original outcome.
 
 import hashlib
 import json
+import math
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -141,7 +142,9 @@ def parse_time(value):
 
 
 def format_time(value):
-    return parse_time(value).isoformat().replace("+00:00", "Z")
+    # Fixed microsecond precision keeps lexicographic order equal to
+    # chronological order for canonical UTC timestamps.
+    return parse_time(value).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 @dataclass(frozen=True)
@@ -4072,8 +4075,42 @@ class RequestStore:
                 raise InvalidPayload("payload.role must be reasoning/worker/verification/acceptance")
             if not isinstance(payload.get("metrics"), dict) or not payload["metrics"]:
                 raise InvalidPayload("payload.metrics must be a non-empty object")
+            for _name, _entry in payload["metrics"].items():
+                if not isinstance(_entry, dict) or _entry.get("status") not in (
+                    "measured", "estimated", "unavailable", "unsupported",
+                ):
+                    raise InvalidPayload(f"metrics.{_name} has an invalid status")
+                if _entry["status"] in ("measured", "estimated"):
+                    _value = _entry.get("value")
+                    if (
+                        isinstance(_value, bool)
+                        or not isinstance(_value, (int, float))
+                        or not math.isfinite(_value)
+                        or _value < 0
+                    ):
+                        raise InvalidPayload(f"metrics.{_name}.value must be finite and non-negative")
             if not isinstance(payload.get("route") or {}, dict):
                 raise InvalidPayload("payload.route must be an object")
+            if payload.get("attempt_id"):
+                _attempt = self._conn.execute(
+                    "SELECT request_id, plan_id, work_id, product_id FROM attempts"
+                    " WHERE attempt_id = ?",
+                    (payload["attempt_id"],),
+                ).fetchone()
+                if (
+                    _attempt is None
+                    or _attempt["request_id"] != payload["request_id"]
+                    or _attempt["product_id"] != payload["product_id"]
+                    or (
+                        payload.get("plan_id") is not None
+                        and _attempt["plan_id"] != payload["plan_id"]
+                    )
+                    or (
+                        payload.get("work_id") is not None
+                        and _attempt["work_id"] != payload["work_id"]
+                    )
+                ):
+                    raise InvalidPayload("payload attempt/plan/work do not belong to the request")
             authorize(actor, "record_observation", payload["product_id"], now)
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
@@ -4155,18 +4192,22 @@ class RequestStore:
         return results
 
     def list_product_rows(self, table, product_id, since=None, until=None):
-        """Host-internal product-window rows for measurement aggregation."""
-        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations"}
+        """Host-internal product-window rows for measurement aggregation.
+
+        Window bounds are parsed to instants and normalized to
+        canonical UTC text; the window is half-open [since, until).
+        """
+        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations", "requests", "admissions"}
         if table not in allowed:
             raise InvalidPayload(f"unsupported measurement table {table!r}")
         query = f"SELECT * FROM {table} WHERE product_id = ?"
         params = [product_id]
         if since is not None:
             query += " AND created_at >= ?"
-            params.append(since)
+            params.append(format_time(parse_time(since)))
         if until is not None:
-            query += " AND created_at <= ?"
-            params.append(until)
+            query += " AND created_at < ?"
+            params.append(format_time(parse_time(until)))
         rows = self._conn.execute(query + " ORDER BY created_at", params).fetchall()
         return [dict(row) for row in rows]
 
@@ -4180,10 +4221,10 @@ class RequestStore:
         params = [product_id, *kinds]
         if since is not None:
             query += " AND f.created_at >= ?"
-            params.append(since)
+            params.append(format_time(parse_time(since)))
         if until is not None:
-            query += " AND f.created_at <= ?"
-            params.append(until)
+            query += " AND f.created_at < ?"
+            params.append(format_time(parse_time(until)))
         rows = self._conn.execute(query + " ORDER BY f.sequence", params).fetchall()
         return [dict(row) for row in rows]
 

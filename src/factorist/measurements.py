@@ -12,6 +12,7 @@ separate in every aggregate.
 """
 
 import json
+import math
 import statistics
 
 from .store import InvalidPayload, authorize, format_time, parse_time
@@ -64,23 +65,40 @@ def normalize_worker_usage(usage, adapter_kind, observed_at):
     scope_base = f"{adapter_kind}:prompt"
     metrics = {}
     if not isinstance(usage, dict) or usage.get("completeness") == "unavailable":
-        reason = "usage_unavailable"
+        omitted = usage.get("omitted") if isinstance(usage, dict) else None
+        reason = f"usage_unavailable:{omitted}" if omitted else "usage_unavailable"
         for name in TOKEN_METRICS:
+            if name in ("charge", "entitlement_consumed"):
+                continue
             metrics[name] = _metric(
-                None, "unavailable", "token" if name.endswith("tokens") else "count",
+                None, "unavailable", "token",
                 scope_base, "delegist-report", observed_at, reason=reason,
             )
         metrics["charge"] = _metric(
             None, "unsupported", "currency", scope_base, "delegist-report",
             observed_at, reason="not_in_worker_usage",
         )
+        metrics["entitlement_consumed"] = _metric(
+            None, "unsupported", "count", scope_base, "delegist-report",
+            observed_at, reason="not_in_worker_usage",
+        )
         return metrics, "unavailable"
     if usage.get("completeness") == "invalid_metadata":
         for name in TOKEN_METRICS:
+            if name in ("charge", "entitlement_consumed"):
+                continue
             metrics[name] = _metric(
-                None, "unavailable", "token" if name.endswith("tokens") else "count",
+                None, "unavailable", "token",
                 scope_base, "delegist-report", observed_at, reason="invalid_metadata",
             )
+        metrics["charge"] = _metric(
+            None, "unsupported", "currency", scope_base, "delegist-report",
+            observed_at, reason="not_in_worker_usage",
+        )
+        metrics["entitlement_consumed"] = _metric(
+            None, "unsupported", "count", scope_base, "delegist-report",
+            observed_at, reason="not_in_worker_usage",
+        )
         return metrics, "invalid_metadata"
 
     prompt = usage.get("prompt_usage") if isinstance(usage.get("prompt_usage"), dict) else {}
@@ -194,8 +212,19 @@ def validate_metrics(metrics):
                 raise InvalidPayload(f"metrics.{name}.{field} is required")
         value = entry.get("value")
         if status in ("measured", "estimated"):
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise InvalidPayload(f"metrics.{name}.value must be numeric for {status}")
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(value)
+                or value < 0
+            ):
+                raise InvalidPayload(f"metrics.{name}.value must be finite and non-negative for {status}")
+            if name.endswith("_tokens") and not isinstance(value, int):
+                raise InvalidPayload(f"metrics.{name}.value must be an integer token count")
+            if status == "estimated" and not (
+                isinstance(entry.get("method"), str) and entry["method"].strip()
+            ):
+                raise InvalidPayload(f"metrics.{name}.method is required for estimated")
         else:
             if value is not None:
                 raise InvalidPayload(f"metrics.{name}.value must be null for {status}")
@@ -205,13 +234,15 @@ def validate_metrics(metrics):
 
 
 def token_totals(observations):
-    """Sum measured counters per declared scope; scopes never merge."""
+    """Sum counters per (scope, unit); scopes and units never merge."""
     result = {}
     for observation in observations:
         for name, entry in (observation.get("metrics") or {}).items():
             scope = entry.get("scope", "unknown")
+            unit = entry.get("unit", "unknown")
             per_scope = result.setdefault(scope, {})
-            bucket = per_scope.setdefault(
+            per_unit = per_scope.setdefault(unit, {})
+            bucket = per_unit.setdefault(
                 name,
                 {
                     "measured_total": 0,
@@ -243,7 +274,7 @@ def _ratio(numerator, denominator):
     return numerator / denominator
 
 
-def summarize_dimensions(rows, staffed_hours=None, now=None):
+def summarize_dimensions(rows, staffed_hours=None, now=None, window_seconds=None):
     """Compute trial.md dashboard dimensions over disclosed cohorts."""
     attempts = rows.get("attempts") or []
     verifications = rows.get("verifications") or []
@@ -251,9 +282,11 @@ def summarize_dimensions(rows, staffed_hours=None, now=None):
     evaluations = rows.get("evaluations") or []
     observations = rows.get("observations") or []
     facts = rows.get("facts") or []
+    requests = {r["request_id"]: r for r in rows.get("requests") or []}
+    admissions = {a["admission_id"]: a for a in rows.get("admissions") or []}
     accepted_count = len(acceptances)
 
-    # Productivity
+    # Productivity (request creation -> acceptance)
     per_hour = None
     if staffed_hours:
         per_hour = accepted_count / staffed_hours
@@ -261,9 +294,10 @@ def summarize_dimensions(rows, staffed_hours=None, now=None):
     durations = []
     for attempt in attempts:
         acc = acceptance_by_attempt.get(attempt["attempt_id"])
-        if acc and attempt.get("created_at") and acc.get("created_at"):
+        started = (requests.get(attempt["request_id"]) or {}).get("created_at") or attempt.get("created_at")
+        if acc and started and acc.get("created_at"):
             durations.append(
-                (parse_time(acc["created_at"]) - parse_time(attempt["created_at"])).total_seconds()
+                (parse_time(acc["created_at"]) - parse_time(started)).total_seconds()
             )
     median_seconds = statistics.median(durations) if durations else None
 
@@ -315,7 +349,9 @@ def summarize_dimensions(rows, staffed_hours=None, now=None):
     ]
 
     # Governance / reliability
-    linked = sum(1 for a in attempts if a.get("admission_id"))
+    linked = sum(
+        1 for a in attempts if a.get("admission_id") in admissions
+    )
     substitutions = sum(
         1
         for a in attempts
@@ -324,20 +360,19 @@ def summarize_dimensions(rows, staffed_hours=None, now=None):
     )
     missing_proof = sum(1 for a in attempts if a.get("identity_evidence") != "present")
     unresolved = [a for a in attempts if a.get("state") in ("prepared", "held")]
-    oldest_hold = None
-    if unresolved and now:
-        oldest_hold = max(
-            (parse_time(now) - parse_time(a["created_at"])).total_seconds()
-            for a in unresolved
-            if a.get("created_at")
-        )
+    hold_ages = [
+        (parse_time(now) - parse_time(a["created_at"])).total_seconds()
+        for a in unresolved
+        if now and a.get("created_at")
+    ]
+    oldest_hold = max(hold_ages) if hold_ages else None
     recoveries = []
     for attempt in attempts:
-        if attempt.get("reconciled_at") and attempt.get("created_at"):
+        started = attempt.get("finished_at") or attempt.get("created_at")
+        if attempt.get("reconciled_at") and started:
             recoveries.append(
                 (
-                    parse_time(attempt["reconciled_at"])
-                    - parse_time(attempt["created_at"])
+                    parse_time(attempt["reconciled_at"]) - parse_time(started)
                 ).total_seconds()
             )
     per_admission = {}
@@ -384,6 +419,8 @@ def summarize_dimensions(rows, staffed_hours=None, now=None):
         },
         "capacity": {
             "slot_seconds": slot_seconds,
+            "available_slot_seconds": window_seconds,
+            "utilization": (slot_seconds / window_seconds) if window_seconds else None,
             "attempts": len(attempts),
             "queue_ms_measured": len(queue_values),
             "queue_ms_mean": (sum(queue_values) / len(queue_values)) if queue_values else None,
@@ -431,9 +468,18 @@ class MeasurementService:
         return self.store.record_observation(actor, command_id, payload, now, reason=reason)
 
     def record_worker_observation(self, actor, command_id, attempt, usage, adapter_kind, route, now):
-        metrics, _completeness = normalize_worker_usage(
+        metrics, completeness = normalize_worker_usage(
             usage, adapter_kind, format_time(now)
         )
+        elapsed_ms = None
+        if attempt.get("created_at") and attempt.get("finished_at"):
+            elapsed_ms = int(
+                (
+                    parse_time(attempt["finished_at"])
+                    - parse_time(attempt["created_at"])
+                ).total_seconds()
+                * 1000
+            )
         return self.record_observation(
             actor,
             command_id,
@@ -445,9 +491,10 @@ class MeasurementService:
                 "product_id": attempt["product_id"],
                 "role": "worker",
                 "actor_id": attempt.get("launched_by"),
-                "route": route,
+                "route": {**route, "usage_completeness": completeness},
                 "started_at": attempt.get("created_at"),
                 "ended_at": attempt.get("finished_at"),
+                "elapsed_ms": elapsed_ms,
                 "terminal_reason": attempt.get("receipt_status"),
                 "evidence_source": f"delegist-report:{attempt.get('report_ref') or 'missing'}",
                 "metrics": metrics,
@@ -457,6 +504,12 @@ class MeasurementService:
 
     def summarize(self, actor, product_id, window_start, window_end, now, staffed_hours=None):
         try:
+            start = parse_time(window_start)
+            end = parse_time(window_end)
+            if not start < end:
+                raise InvalidPayload("window start must be before window end")
+            if staffed_hours is not None and staffed_hours <= 0:
+                raise InvalidPayload("staffed_hours must be positive")
             authorize(actor, "read_request", product_id, now)
         except Exception as exc:
             raise self.store._deny(actor, f"summarize:{product_id}", now, exc) from exc
@@ -466,6 +519,8 @@ class MeasurementService:
             "acceptances": self.store.list_product_rows("acceptances", product_id, window_start, window_end),
             "evaluations": self.store.list_product_rows("evaluations", product_id, window_start, window_end),
             "observations": self.store.list_product_rows("observations", product_id, window_start, window_end),
+            "requests": self.store.list_product_rows("requests", product_id, window_start, window_end),
+            "admissions": self.store.list_product_rows("admissions", product_id, window_start, window_end),
             "facts": self.store.list_fact_rows(
                 ("stop_requested", "pause_set", "pause_cleared", "attempt_reconciled"),
                 product_id,
@@ -478,8 +533,13 @@ class MeasurementService:
             del observation["metrics_json"]
         return {
             "product_id": product_id,
-            "window": {"start": window_start, "end": window_end},
-            "dimensions": summarize_dimensions(rows, staffed_hours=staffed_hours, now=now),
+            "window": {"start": format_time(start), "end": format_time(end), "exclusive_end": True},
+            "dimensions": summarize_dimensions(
+                rows,
+                staffed_hours=staffed_hours,
+                now=now,
+                window_seconds=(end - start).total_seconds(),
+            ),
             "token_totals": token_totals(rows["observations"]),
             "coverage": {
                 "attempts": len(rows["attempts"]),

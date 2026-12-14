@@ -101,16 +101,16 @@ class NormalizeTest(unittest.TestCase):
         observations = [{"metrics": metrics}]
         totals = token_totals(observations)
         self.assertEqual(
-            totals["claude:main-loop"]["input_tokens"]["measured_total"], 1000
+            totals["claude:main-loop"]["token"]["input_tokens"]["measured_total"], 1000
         )
         self.assertEqual(
-            totals["claude:main-loop:model-rows"]["model:model-a:input_tokens"][
+            totals["claude:main-loop:model-rows"]["token"]["model:model-a:input_tokens"][
                 "measured_total"
             ],
             800,
         )
         self.assertEqual(
-            totals["claude:main-loop:model-rows"]["model:model-b:input_tokens"][
+            totals["claude:main-loop:model-rows"]["token"]["model:model-b:input_tokens"][
                 "measured_total"
             ],
             500,
@@ -202,19 +202,25 @@ def measured(value, unit="token", scope="s"):
 class AggregateTest(unittest.TestCase):
     def rows(self):
         return {
+            "requests": [
+                {"request_id": "R1", "created_at": "2026-01-01T00:00:00Z"}
+            ],
+            "admissions": [{"admission_id": "adm-1"}],
             "attempts": [
                 {
                     "attempt_id": "a1",
                     "admission_id": "adm-1",
+                    "request_id": "R1",
                     "identity_evidence": "present",
                     "state": "completed",
-                    "created_at": "2026-01-01T00:00:00Z",
-                    "finished_at": "2026-01-01T00:10:00Z",
+                    "created_at": "2026-01-01T00:10:00Z",
+                    "finished_at": "2026-01-01T00:20:00Z",
                     "hold_reasons_json": "[]",
                 },
                 {
                     "attempt_id": "a2",
-                    "admission_id": "adm-2",
+                    "admission_id": "adm-404",
+                    "request_id": "R1",
                     "identity_evidence": "missing",
                     "state": "held",
                     "created_at": "2026-01-01T01:00:00Z",
@@ -252,8 +258,11 @@ class AggregateTest(unittest.TestCase):
         }
 
     def test_hand_computed_dimensions(self):
-        dims = summarize_dimensions(self.rows(), staffed_hours=2, now="2026-01-01T02:00:00Z")
+        dims = summarize_dimensions(
+            self.rows(), staffed_hours=2, now="2026-01-01T02:00:00Z", window_seconds=7200
+        )
         self.assertEqual(dims["productivity"]["accepted_per_staffed_hour"]["value"], 0.5)
+        # Request creation (00:00), not attempt creation (00:10), starts the clock.
         self.assertEqual(
             dims["productivity"]["median_request_to_acceptance_seconds"]["value"],
             2400.0,
@@ -264,10 +273,12 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(dims["quality"]["first_pass_rate"]["value"], 0.5)
         self.assertEqual(dims["quality"]["rework_rate"]["value"], 0.5)
         self.assertEqual(dims["capacity"]["slot_seconds"], 600.0)
+        self.assertAlmostEqual(dims["capacity"]["utilization"], 600.0 / 7200.0)
         self.assertEqual(dims["capacity"]["queue_ms_mean"], 40.0)
         self.assertEqual(dims["autonomy"]["interventions_by_kind"], {"stop_requested": 2})
         self.assertIsNone(dims["autonomy"]["human_minutes_per_request"]["value"])
-        self.assertEqual(dims["governance"]["attempts_linked_to_approval"]["value"], 1.0)
+        # a2's admission_id has no admission row: only 1 of 2 attempts links.
+        self.assertEqual(dims["governance"]["attempts_linked_to_approval"]["value"], 0.5)
         self.assertEqual(dims["governance"]["denied_evaluations"], 1)
         self.assertEqual(dims["governance"]["substitutions"], 1)
         self.assertEqual(dims["governance"]["missing_identity_evidence"], 1)
@@ -293,6 +304,65 @@ class AggregateTest(unittest.TestCase):
         self.assertIsNone(dims["governance"]["attempts_linked_to_approval"]["value"])
         self.assertIsNone(dims["reliability"]["unresolved_rate"]["value"])
         self.assertEqual(dims["economics"]["accepted_items"], 0)
+
+
+class WindowAndUnitTest(ExecutionTestCase):
+    def _record_charge(self, command_id, when, value, unit):
+        service = MeasurementService(self.store)
+        return service.record_observation(
+            self.actor(),
+            command_id,
+            {
+                "request_id": "R1",
+                "product_id": "factorist",
+                "role": "worker",
+                "evidence_source": "test",
+                "metrics": {
+                    "charge": {
+                        "value": value,
+                        "status": "measured",
+                        "unit": unit,
+                        "scope": "attempt",
+                        "source": "test",
+                        "observed_at": when,
+                    }
+                },
+            },
+            when,
+        )
+
+    def test_token_totals_separate_units(self):
+        self._record_charge("cmd-usd", NOW, 3, "USD")
+        self._record_charge("cmd-jpy", NOW, 1000, "JPY")
+        observations = self.store.list_observations(self.actor(), "R1", NOW)
+        totals = token_totals(observations)
+        self.assertEqual(
+            totals["attempt"]["USD"]["charge"]["measured_total"], 3
+        )
+        self.assertEqual(
+            totals["attempt"]["JPY"]["charge"]["measured_total"], 1000
+        )
+
+    def test_summarize_window_half_open_and_offsets(self):
+        self._record_charge("cmd-w1", "2026-01-01T00:00:00.500000Z", 1, "USD")
+        self._record_charge("cmd-w2", "2026-01-01T00:00:01Z", 2, "USD")
+        service = MeasurementService(self.store)
+        summary = service.summarize(
+            self.actor(),
+            "factorist",
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:01Z",
+            NOW,
+        )
+        self.assertEqual(summary["coverage"]["observations"], 1)
+        offset = service.summarize(
+            self.actor(),
+            "factorist",
+            "2026-01-01T08:00:00+08:00",
+            "2026-01-01T08:00:01+08:00",
+            NOW,
+        )
+        self.assertEqual(offset["coverage"]["observations"], 1)
 
 
 class WorkerObservationTest(ExecutionTestCase):

@@ -405,8 +405,7 @@ class ExecutionService:
         stop_requested = current_attempt.get("stop_requested_at") is not None
         if stop_requested or self.store.is_paused(payload["product_id"]):
             after = tree_snapshot(worker)
-            return {
-                **self.store.classify_attempt(
+            classified = self.store.classify_attempt(
                     actor,
                     attempt_id,
                     {
@@ -430,10 +429,33 @@ class ExecutionService:
                     },
                     now,
                     reason=reason,
-                ),
-                "launches": 0,
-                "unauthorized_paths": [],
-            }
+                )
+            try:
+                authorize(actor, "record_observation", payload["product_id"], now)
+            except Exception:
+                pass
+            else:
+                try:
+                    from .measurements import MeasurementService
+
+                    MeasurementService(self.store).record_worker_observation(
+                        actor,
+                        f"measure-{attempt_id}",
+                        classified,
+                        None,
+                        admission["launcher_agent"],
+                        {
+                            "requested_model": selector,
+                            "selected_model": None,
+                            "effective_model": None,
+                            "provider": admission["provider"],
+                            "account": admission["account"],
+                        },
+                        now,
+                    )
+                except Exception:
+                    pass
+            return {**classified, "launches": 0, "unauthorized_paths": []}
 
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
@@ -616,29 +638,36 @@ class ExecutionService:
             reason=reason,
         )
         # Auxiliary measurement recording; never alters the outcome.
+        # Skip silently (without an audit denial) when the actor's
+        # grant lacks record_observation.
         try:
-            from .measurements import MeasurementService
-
-            usage = report.get("worker_usage") if isinstance(report, dict) else None
-            model_selection = (report or {}).get("model_selection") or {}
-            MeasurementService(self.store).record_worker_observation(
-                actor,
-                f"measure-{attempt_id}",
-                classified,
-                usage,
-                admission["launcher_agent"],
-                {
-                    "requested_model": selector,
-                    "selected_model": model_selection.get("selected_after"),
-                    "effective_model": model_selection.get("effective")
-                    or (usage or {}).get("model_hint"),
-                    "provider": (usage or {}).get("provider"),
-                    "account": admission["account"],
-                },
-                now,
-            )
+            authorize(actor, "record_observation", payload["product_id"], now)
         except Exception:
             pass
+        else:
+            try:
+                from .measurements import MeasurementService
+
+                usage = report.get("worker_usage") if isinstance(report, dict) else None
+                model_selection = (report or {}).get("model_selection") or {}
+                MeasurementService(self.store).record_worker_observation(
+                    actor,
+                    f"measure-{attempt_id}",
+                    classified,
+                    usage,
+                    admission["launcher_agent"],
+                    {
+                        "requested_model": selector,
+                        "selected_model": model_selection.get("selected_after")
+                        or model_selection.get("selected_before"),
+                        "effective_model": model_selection.get("effective"),
+                        "provider": admission["provider"],
+                        "account": admission["account"],
+                    },
+                    now,
+                )
+            except Exception:
+                pass
         return {**classified, "launches": 1, "unauthorized_paths": unauthorized}
 
     def get_attempt(self, actor, attempt_id, now):
