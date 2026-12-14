@@ -212,3 +212,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run P10 operations scenarios against the real CLIs
         run: python3 tests/run_product_p10.py
+
+  product-p11:
+    name: Product P11 offline rehearsal (real CLIs, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P11 rehearsal scenarios against the real CLIs
+        run: python3 tests/run_product_p11.py --output gate-report.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: p11-gate-report
+          path: gate-report.json
+          if-no-files-found: error
