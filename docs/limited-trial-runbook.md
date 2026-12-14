@@ -130,6 +130,12 @@ code.
 
 ### Effective model and billing account checks
 
+The offline evidence rules — mandatory enforcement evidence, the
+expected-vs-observed matrix, reconciliation mapping, usage-counter
+rules, stop rules, and the blocking divergences D1–D7 between the
+readiness rules and current product behavior — are defined in
+[evidence rules](evidence-rules.md).
+
 Before dispatch (preflight):
 
 1. Confirm the Allocist decision is `Selected` for the intended
