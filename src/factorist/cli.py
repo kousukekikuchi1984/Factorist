@@ -15,7 +15,9 @@ import sqlite3
 import sys
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
+from .approvals import ApprovalService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService
@@ -30,6 +32,20 @@ from .store import (
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+def _load_payload_file(path):
+    from .store import InvalidPayload
+
+    target = Path(path)
+    try:
+        if target.stat().st_size > 1024 * 1024:
+            raise InvalidPayload("payload file exceeds 1 MiB")
+        return json.loads(target.read_text(encoding="utf-8"))
+    except InvalidPayload:
+        raise
+    except (OSError, ValueError) as exc:
+        raise InvalidPayload(f"cannot read payload file: {exc}") from exc
 
 
 def _emit(document, code):
@@ -106,6 +122,39 @@ def main(argv=None):
     converse.add_argument("--product", required=True)
     converse.add_argument("--participant", default="scripted")
 
+    for name, help_text in [
+        ("create-plan", "create a plan revision from a semantic payload file"),
+        ("amend-plan", "amend a plan (new revision) from a semantic payload file"),
+    ]:
+        subparser = sub.add_parser(name, help=help_text)
+        subparser.add_argument("--command-id", required=True)
+        subparser.add_argument("--payload-file", required=True)
+        subparser.add_argument("--reason", default=None)
+    for name, help_text in [
+        ("approve-requirement", "approve requirement+specification binding"),
+        ("approve-plan", "approve a plan revision"),
+        ("reject-plan", "reject a plan revision"),
+    ]:
+        subparser = sub.add_parser(name, help=help_text)
+        subparser.add_argument("--command-id", required=True)
+        subparser.add_argument("--plan-id", required=True)
+        subparser.add_argument("--reason", default=None)
+    approve_run_parser = sub.add_parser("approve-run", help="authorize one work item to run")
+    approve_run_parser.add_argument("--command-id", required=True)
+    approve_run_parser.add_argument("--plan-id", required=True)
+    approve_run_parser.add_argument("--work-id", required=True)
+    approve_run_parser.add_argument("--reason", default=None)
+    record_pass = sub.add_parser("record-work-pass", help="record a work item pass")
+    record_pass.add_argument("--command-id", required=True)
+    record_pass.add_argument("--plan-id", required=True)
+    record_pass.add_argument("--work-id", required=True)
+    record_pass.add_argument("--reason", default=None)
+    show_plan = sub.add_parser("show-plan", help="show a plan with grants and work states")
+    show_plan.add_argument("--plan-id", required=True)
+    check_run = sub.add_parser("check-run-authorization", help="check run authorization for a work item")
+    check_run.add_argument("--plan-id", required=True)
+    check_run.add_argument("--work-id", required=True)
+
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
     # Also accept adapter flags after the subcommand (either position).
@@ -130,6 +179,10 @@ def main(argv=None):
         audit_command = f"retrieve:{args.request_id}"
     elif args.command == "converse":
         audit_command = f"converse:{args.request_id}"
+    elif args.command == "show-plan":
+        audit_command = f"plan:{args.plan_id}"
+    elif args.command == "check-run-authorization":
+        audit_command = f"run:{args.work_id}"
     else:
         audit_command = f"read:{args.request_id}"
     try:
@@ -182,6 +235,33 @@ def main(argv=None):
                 now,
                 reason=args.reason,
             )
+        elif args.command in (
+            "create-plan", "amend-plan", "approve-requirement", "approve-plan",
+            "reject-plan", "approve-run", "record-work-pass", "show-plan",
+            "check-run-authorization",
+        ):
+            approvals = ApprovalService(store)
+            if args.command == "create-plan":
+                semantic = _load_payload_file(args.payload_file)
+                outcome = approvals.create_plan(actor, args.command_id, semantic, now, reason=args.reason)
+            elif args.command == "amend-plan":
+                semantic = _load_payload_file(args.payload_file)
+                outcome = approvals.amend_plan(actor, args.command_id, semantic, now, reason=args.reason)
+            elif args.command == "approve-requirement":
+                outcome = approvals.approve_requirement(actor, args.command_id, args.plan_id, now, reason=args.reason)
+            elif args.command == "approve-plan":
+                outcome = approvals.approve_plan(actor, args.command_id, args.plan_id, now, reason=args.reason)
+            elif args.command == "reject-plan":
+                outcome = approvals.reject_plan(actor, args.command_id, args.plan_id, now, reason=args.reason)
+            elif args.command == "approve-run":
+                outcome = approvals.approve_run(actor, args.command_id, args.plan_id, args.work_id, now, reason=args.reason)
+            elif args.command == "record-work-pass":
+                outcome = approvals.record_work_pass(actor, args.command_id, args.plan_id, args.work_id, now, reason=args.reason)
+            elif args.command == "show-plan":
+                outcome = approvals.get_plan(actor, args.plan_id, now)
+            else:
+                authorization = approvals.check_run_authorization(actor, args.plan_id, args.work_id, now)
+                outcome = {**authorization, "ok": authorization["authorized"]}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

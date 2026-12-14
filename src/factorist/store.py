@@ -89,6 +89,30 @@ class ProposalRejected(StoreError):
     code = "proposal_rejected"
 
 
+class UnsupportedMode(StoreError):
+    code = "unsupported_mode"
+
+
+class AdvisoryMode(StoreError):
+    code = "advisory_mode"
+
+
+class SelfReview(StoreError):
+    code = "self_review"
+
+
+class DependenciesUnmet(StoreError):
+    code = "dependencies_unmet"
+
+
+class PrerequisiteMissing(StoreError):
+    code = "prerequisite_missing"
+
+
+class PlanRejected(StoreError):
+    code = "plan_rejected"
+
+
 def parse_time(value):
     """Parse an ISO-8601 timestamp (accepting trailing Z) to aware UTC."""
     if isinstance(value, datetime):
@@ -230,6 +254,7 @@ CREATE TABLE IF NOT EXISTS facts (
     before_version INTEGER NOT NULL,
     after_version INTEGER NOT NULL,
     reason TEXT,
+    entity_id TEXT,
     created_at TEXT NOT NULL
 );
 CREATE TRIGGER IF NOT EXISTS facts_no_update BEFORE UPDATE ON facts
@@ -318,6 +343,56 @@ CREATE TRIGGER IF NOT EXISTS proposals_no_update BEFORE UPDATE ON proposals
 BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS proposals_no_delete BEFORE DELETE ON proposals
 BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
+CREATE TABLE IF NOT EXISTS plans (
+    plan_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    mode TEXT NOT NULL,
+    requirements_digest TEXT NOT NULL,
+    criteria_digest TEXT NOT NULL,
+    target_digest TEXT NOT NULL,
+    budget_digest TEXT NOT NULL,
+    plan_digest TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    creator_grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (request_id, revision)
+);
+CREATE TRIGGER IF NOT EXISTS plans_no_update BEFORE UPDATE ON plans
+BEGIN SELECT RAISE(ABORT, 'plans are immutable per revision'); END;
+CREATE TRIGGER IF NOT EXISTS plans_no_delete BEFORE DELETE ON plans
+BEGIN SELECT RAISE(ABORT, 'plans are immutable per revision'); END;
+CREATE TABLE IF NOT EXISTS work_items (
+    work_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    depends_on_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (plan_id, work_id)
+);
+CREATE TRIGGER IF NOT EXISTS work_items_no_update BEFORE UPDATE ON work_items
+BEGIN SELECT RAISE(ABORT, 'work items are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS work_items_no_delete BEFORE DELETE ON work_items
+BEGIN SELECT RAISE(ABORT, 'work items are immutable'); END;
+CREATE TABLE IF NOT EXISTS grants (
+    grant_id TEXT PRIMARY KEY,
+    plan_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    subject_digest TEXT NOT NULL,
+    work_id TEXT,
+    approved_by TEXT NOT NULL,
+    approver_kind TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS grants_no_update BEFORE UPDATE ON grants
+BEGIN SELECT RAISE(ABORT, 'grants are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS grants_no_delete BEFORE DELETE ON grants
+BEGIN SELECT RAISE(ABORT, 'grants are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -355,17 +430,40 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 4:
+        if existing_version > 6:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 4"
+                f"store schema version {existing_version} is newer than supported version 6"
             )
         self._init_schema()
         self._migrate_pending_operations()
         self._migrate_proposals_columns()
+        self._migrate_facts_entity()
+        self._migrate_plans_creator_column()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 4:
-            self._conn.execute("PRAGMA user_version=4")
+        if version < 6:
+            self._conn.execute("PRAGMA user_version=6")
+
+    def _migrate_plans_creator_column(self):
+        # Early P04 drafts named the creator's mapping grant `grant_id`.
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(plans)")
+        }
+        if columns and "grant_id" in columns and "creator_grant_id" not in columns:
+            self._conn.execute(
+                "ALTER TABLE plans RENAME COLUMN grant_id TO creator_grant_id"
+            )
+
+    def _migrate_facts_entity(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(facts)")
+        }
+        if columns and "entity_id" not in columns:
+            try:
+                self._conn.execute("ALTER TABLE facts ADD COLUMN entity_id TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_proposals_columns(self):
         # Early v3 drafts lacked question/omissions/blockers columns.
@@ -430,7 +528,7 @@ class RequestStore:
             "facts": {
                 "sequence", "request_id", "kind", "actor_id", "actor_kind",
                 "grant_id", "command_id", "correlation_id", "payload_digest",
-                "before_version", "after_version", "reason", "created_at",
+                "before_version", "after_version", "reason", "created_at", "entity_id",
             },
             "pending_operations": {
                 "operation_id", "operation_type", "status", "request_id",
@@ -456,6 +554,21 @@ class RequestStore:
                 "state", "question", "bundle_digest", "omissions_json",
                 "blockers_json", "payload_json", "evidence_json",
                 "created_by", "grant_id", "created_at",
+            },
+            "plans": {
+                "plan_id", "request_id", "product_id", "revision", "mode",
+                "requirements_digest", "criteria_digest", "target_digest",
+                "budget_digest", "plan_digest", "created_by", "creator_grant_id",
+                "created_at",
+            },
+            "work_items": {
+                "work_id", "plan_id", "request_id", "product_id", "title",
+                "depends_on_json", "created_at",
+            },
+            "grants": {
+                "grant_id", "plan_id", "request_id", "product_id", "kind",
+                "subject_digest", "work_id", "approved_by", "approver_kind",
+                "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -1361,6 +1474,843 @@ class RequestStore:
             (request_id,),
         ).fetchall()
         return [dict(row) for row in rows]
+
+    # -- versioned plans, grants, dependent work (P04) --------------------------
+
+    @staticmethod
+    def _validate_reason(reason):
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 200):
+            raise InvalidPayload("reason must be a string of at most 200 characters")
+
+    @staticmethod
+    def _is_digest(value):
+        return (
+            isinstance(value, str)
+            and len(value) == 64
+            and all(c in "0123456789abcdef" for c in value)
+        )
+
+    def _append_fact(self, conn, *, request_id, kind, actor, command_id, digest,
+                     before, after, reason, now_s, entity_id=None):
+        cursor = conn.execute(
+            "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+            " command_id, correlation_id, payload_digest, before_version, after_version,"
+            " reason, entity_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                request_id, kind, actor.principal_id, actor.kind, actor.grant_id,
+                command_id, command_id, digest, before, after, reason, entity_id, now_s,
+            ),
+        )
+        return cursor.lastrowid
+
+    def _ledger_insert(self, conn, actor, command_id, digest, request_id, outcome_version, sequence):
+        conn.execute(
+            "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+            " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, ?, ?)",
+            (actor.principal_id, command_id, digest, request_id, outcome_version, sequence),
+        )
+
+    def _validate_command_id(self, command_id):
+        if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+            raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+
+    @staticmethod
+    def _validate_work_items(items):
+        if not isinstance(items, list) or not items:
+            raise InvalidPayload("work_items must be a non-empty list")
+        seen = {}
+        for item in items:
+            if not isinstance(item, dict):
+                raise InvalidPayload("work_items entries must be objects")
+            work_id = item.get("work_id")
+            title = item.get("title")
+            depends = item.get("depends_on", [])
+            if not (isinstance(work_id, str) and work_id.strip()) or len(work_id) > 200:
+                raise InvalidPayload("work_items.work_id must be a non-empty string")
+            if work_id in seen:
+                raise InvalidPayload(f"duplicate work_id {work_id!r}")
+            if not (isinstance(title, str) and title.strip()):
+                raise InvalidPayload(f"work_items[{work_id}].title is required")
+            if not isinstance(depends, list) or not all(isinstance(d, str) for d in depends):
+                raise InvalidPayload(f"work_items[{work_id}].depends_on must be a list of strings")
+            seen[work_id] = list(dict.fromkeys(depends))
+        for work_id, depends in seen.items():
+            for dep in depends:
+                if dep == work_id:
+                    raise InvalidPayload(f"work item {work_id!r} depends on itself (cycle)")
+                if dep not in seen:
+                    raise InvalidPayload(f"work item {work_id!r} depends on unknown {dep!r}")
+        # Cycle detection (Kahn topological elimination, iterative).
+        remaining = {work_id: set(deps) for work_id, deps in seen.items()}
+        progressed = True
+        while remaining and progressed:
+            progressed = False
+            for work_id in list(remaining):
+                if remaining[work_id] <= set(seen) - set(remaining):
+                    del remaining[work_id]
+                    progressed = True
+        if remaining:
+            raise InvalidPayload("work_items contain a dependency cycle")
+        return [
+            {"work_id": w, "title": seen_title, "depends_on": seen[w]}
+            for w, seen_title in (
+                (item["work_id"], item["title"]) for item in items
+            )
+        ]
+
+    def _plan_digests(self, payload):
+        digests = {}
+        for field in (
+            "requirements_digest", "criteria_digest", "target_digest",
+            "budget_digest", "plan_digest",
+        ):
+            value = payload.get(field)
+            if not self._is_digest(value):
+                raise InvalidPayload(f"payload.{field} must be 64 lowercase hex chars")
+            digests[field] = value
+        return digests
+
+    def create_plan(self, actor, command_id, payload, now, reason=None):
+        """Create the next immutable plan revision for a request."""
+        try:
+            self._validate_command_id(command_id)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            mode = payload.get("mode")
+            if mode not in ("advisory", "supervised"):
+                raise UnsupportedMode(f"unsupported plan mode {mode!r}")
+            for field in ("request_id", "product_id"):
+                if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            self._validate_reason(reason)
+            digests = self._plan_digests(payload)
+            work_items = self._validate_work_items(payload.get("work_items"))
+            authorize(actor, "create_plan", payload.get("product_id"), now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                revision = seen["outcome_version"]
+                outcome = {
+                    "plan_id": f"{payload['request_id']}-plan-r{revision}",
+                    "request_id": payload["request_id"],
+                    "revision": revision,
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            current_max = conn.execute(
+                "SELECT COALESCE(MAX(revision), 0) AS rev FROM plans WHERE request_id = ?",
+                (payload["request_id"],),
+            ).fetchone()["rev"]
+            if current_max > 0:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    StaleVersion(
+                        "plan already exists; use amend_plan for the next revision",
+                        current_version=current_max,
+                    ),
+                )
+            revision = current_max + 1
+            plan_id = f"{payload['request_id']}-plan-r{revision}"
+            conn.execute(
+                "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
+                " requirements_digest, criteria_digest, target_digest, budget_digest,"
+                " plan_digest, created_by, creator_grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    plan_id, payload["request_id"], payload["product_id"], revision,
+                    payload["mode"], digests["requirements_digest"],
+                    digests["criteria_digest"], digests["target_digest"],
+                    digests["budget_digest"], digests["plan_digest"],
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            for item in work_items:
+                conn.execute(
+                    "INSERT INTO work_items (work_id, plan_id, request_id, product_id,"
+                    " title, depends_on_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        item["work_id"], plan_id, payload["request_id"],
+                        payload["product_id"], item["title"],
+                        json.dumps(item["depends_on"]), now_s,
+                    ),
+                )
+            sequence = self._append_fact(
+                conn, request_id=payload["request_id"], kind="plan_created",
+                actor=actor, command_id=command_id, digest=digest,
+                before=current_max, after=revision, reason=reason,
+                now_s=now_s, entity_id=plan_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, payload["request_id"], revision, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "plan_id": plan_id,
+            "request_id": payload["request_id"],
+            "revision": revision,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def _plan_row(self, conn, plan_id):
+        return conn.execute(
+            "SELECT * FROM plans WHERE plan_id = ?", (plan_id,)
+        ).fetchone()
+
+    def _plan_rejected(self, conn, plan_id):
+        return conn.execute(
+            "SELECT 1 FROM grants WHERE plan_id = ? AND kind = 'rejection'", (plan_id,)
+        ).fetchone() is not None
+
+    def _current_revision(self, conn, request_id):
+        row = conn.execute(
+            "SELECT COALESCE(MAX(revision), 0) AS rev FROM plans WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()
+        return row["rev"]
+
+    def _find_grant(self, conn, plan_id, kind, subject_digest=None, work_id=None):
+        query = "SELECT * FROM grants WHERE plan_id = ? AND kind = ?"
+        params = [plan_id, kind]
+        if subject_digest is not None:
+            query += " AND subject_digest = ?"
+            params.append(subject_digest)
+        if work_id is not None:
+            query += " AND work_id = ?"
+            params.append(work_id)
+        return conn.execute(
+            query + " ORDER BY CAST(substr(grant_id, 7) AS INTEGER) LIMIT 1", params
+        ).fetchone()
+
+    @staticmethod
+    def _pass_entity(plan_id, work_id):
+        return json.dumps([plan_id, work_id], separators=(",", ":"))
+
+    def _work_passed(self, conn, plan_id, work_id):
+        return conn.execute(
+            "SELECT sequence FROM facts WHERE kind = 'work_passed' AND entity_id = ?"
+            " ORDER BY sequence LIMIT 1",
+            (self._pass_entity(plan_id, work_id),),
+        ).fetchone()
+
+    def _deps_unmet(self, conn, plan_id, work_id):
+        row = conn.execute(
+            "SELECT depends_on_json FROM work_items WHERE plan_id = ? AND work_id = ?",
+            (plan_id, work_id),
+        ).fetchone()
+        if row is None:
+            return [work_id]
+        return [
+            d for d in json.loads(row["depends_on_json"])
+            if not self._work_passed(conn, plan_id, d)
+        ]
+
+    def _insert_plan_revision(self, conn, actor, command_id, request_id, product_id,
+                              mode, digests, work_items, now_s, reason, fact_kind):
+        current_max = conn.execute(
+            "SELECT COALESCE(MAX(revision), 0) AS rev FROM plans WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()["rev"]
+        revision = current_max + 1
+        plan_id = f"{request_id}-plan-r{revision}"
+        conn.execute(
+            "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
+            " requirements_digest, criteria_digest, target_digest, budget_digest,"
+            " plan_digest, created_by, creator_grant_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                plan_id, request_id, product_id, revision, mode,
+                digests["requirements_digest"], digests["criteria_digest"],
+                digests["target_digest"], digests["budget_digest"],
+                digests["plan_digest"], actor.principal_id, actor.grant_id, now_s,
+            ),
+        )
+        for item in work_items:
+            conn.execute(
+                "INSERT INTO work_items (work_id, plan_id, request_id, product_id,"
+                " title, depends_on_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    item["work_id"], plan_id, request_id, product_id,
+                    item["title"], json.dumps(item["depends_on"]), now_s,
+                ),
+            )
+        sequence = self._append_fact(
+            conn, request_id=request_id, kind=fact_kind, actor=actor,
+            command_id=command_id, digest=payload_digest(
+                {"plan_id": plan_id, "work_items": work_items, **digests}, revision
+            ),
+            before=current_max, after=revision, reason=reason,
+            now_s=now_s, entity_id=plan_id,
+        )
+        return plan_id, revision, sequence
+
+    def _decide(self, actor, command_id, payload, now, operation, kind, reason=None):
+        """Shared flow for requirement/plan/run approvals and rejection."""
+        plan_id = payload.get("plan_id") if isinstance(payload, dict) else None
+        work_id = payload.get("work_id") if isinstance(payload, dict) else None
+        plan = self._plan_row(self._conn, plan_id) if isinstance(plan_id, str) else None
+        try:
+            self._validate_command_id(command_id)
+            if not isinstance(payload, dict) or not (
+                isinstance(plan_id, str) and plan_id.strip()
+            ):
+                raise InvalidPayload("payload.plan_id must be a non-empty string")
+            if kind == "run" and not (isinstance(work_id, str) and work_id.strip()):
+                raise InvalidPayload("payload.work_id is required for run approval")
+            if plan is None or plan["product_id"] not in actor.products:
+                raise NotFound(f"plan {plan_id} not found")
+            self._validate_reason(reason)
+            authorize(actor, operation, plan["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest({**payload, "kind": kind}, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                fact = conn.execute(
+                    "SELECT entity_id FROM facts WHERE sequence = ?",
+                    (seen["outcome_sequence"],),
+                ).fetchone()
+                grant = None
+                if fact is not None and fact["entity_id"]:
+                    grant = conn.execute(
+                        "SELECT * FROM grants WHERE grant_id = ?", (fact["entity_id"],)
+                    ).fetchone()
+                plan_now = self._plan_row(conn, plan_id)
+                outcome = {
+                    "grant_id": grant["grant_id"] if grant else None,
+                    "plan_id": plan_id,
+                    "kind": kind,
+                    "subject_digest": grant["subject_digest"] if grant else None,
+                    "plan_status": (
+                        self._plan_status(conn, plan_now) if plan_now else None
+                    ),
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            plan = self._plan_row(conn, plan_id)
+            current = self._current_revision(conn, plan["request_id"])
+            if plan["revision"] != current:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    StaleVersion(
+                        f"plan {plan_id} is superseded by revision {current}",
+                        current_version=current,
+                    ),
+                )
+            rejected = self._plan_rejected(conn, plan_id)
+            if rejected and kind != "rejection":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now, PlanRejected(f"plan {plan_id} was rejected")
+                )
+            if plan["mode"] == "advisory" and kind != "rejection":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdvisoryMode("advisory plans cannot be approved or executed"),
+                )
+            if kind in ("requirement", "plan", "run") and plan["created_by"] == actor.principal_id:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    SelfReview("the plan creator cannot approve their own plan"),
+                )
+            if kind == "requirement":
+                subject = plan["requirements_digest"]
+            elif kind == "plan":
+                subject = plan["plan_digest"]
+                if self._find_grant(conn, plan_id, "requirement", plan["requirements_digest"]) is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "requirement approval is missing",
+                            missing="requirement_approval",
+                        ),
+                    )
+            elif kind == "run":
+                subject = payload_digest(
+                    {
+                        "plan_digest": plan["plan_digest"],
+                        "criteria_digest": plan["criteria_digest"],
+                        "target_digest": plan["target_digest"],
+                        "budget_digest": plan["budget_digest"],
+                        "work_id": work_id,
+                    },
+                    0,
+                )
+                work = conn.execute(
+                    "SELECT work_id FROM work_items WHERE plan_id = ? AND work_id = ?",
+                    (plan_id, work_id),
+                ).fetchone()
+                if work is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now, NotFound(f"work item {work_id} not found")
+                    )
+                if self._find_grant(conn, plan_id, "requirement", plan["requirements_digest"]) is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "requirement approval is missing",
+                            missing="requirement_approval",
+                        ),
+                    )
+                if self._find_grant(conn, plan_id, "plan", plan["plan_digest"]) is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "plan approval is missing", missing="plan_approval"
+                        ),
+                    )
+                unmet = self._deps_unmet(conn, plan_id, work_id)
+                if unmet:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        DependenciesUnmet(
+                            f"work {work_id} is blocked by unmet dependencies {unmet}",
+                            unmet=unmet,
+                        ),
+                    )
+            else:  # rejection
+                subject = plan["plan_digest"]
+
+            existing_grant = self._find_grant(
+                conn, plan_id, kind, subject,
+                work_id=work_id if kind == "run" else None,
+            )
+            if existing_grant is not None:
+                outcome = {
+                    "grant_id": existing_grant["grant_id"],
+                    "plan_id": plan_id,
+                    "kind": kind,
+                    "subject_digest": subject,
+                    "sequence": None,
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            next_seq = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 AS nxt FROM facts"
+            ).fetchone()["nxt"]
+            grant_id = f"grant-{next_seq}"
+            conn.execute(
+                "INSERT INTO grants (grant_id, plan_id, request_id, product_id, kind,"
+                " subject_digest, work_id, approved_by, approver_kind, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    grant_id, plan_id, plan["request_id"], plan["product_id"], kind,
+                    subject, work_id if kind == "run" else None,
+                    actor.principal_id, actor.kind, now_s,
+                ),
+            )
+            fact_kind = {
+                "requirement": "requirement_approved",
+                "plan": "plan_approved",
+                "run": "run_approved",
+                "rejection": "plan_rejected",
+            }[kind]
+            sequence = self._append_fact(
+                conn, request_id=plan["request_id"], kind=fact_kind, actor=actor,
+                command_id=command_id, digest=digest,
+                before=plan["revision"], after=plan["revision"], reason=reason,
+                now_s=now_s, entity_id=grant_id,
+            )
+            if sequence != next_seq:
+                raise StoreError("internal grant sequence mismatch")
+            self._ledger_insert(
+                conn, actor, command_id, digest, plan["request_id"],
+                plan["revision"], sequence,
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "grant_id": grant_id,
+            "plan_id": plan_id,
+            "kind": kind,
+            "subject_digest": subject,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def approve_requirement(self, actor, command_id, payload, now, reason=None):
+        return self._decide(actor, command_id, payload, now, "approve_requirement", "requirement", reason)
+
+    def approve_plan(self, actor, command_id, payload, now, reason=None):
+        return self._decide(actor, command_id, payload, now, "approve_plan", "plan", reason)
+
+    def approve_run(self, actor, command_id, payload, now, reason=None):
+        return self._decide(actor, command_id, payload, now, "approve_run", "run", reason)
+
+    def reject_plan(self, actor, command_id, payload, now, reason=None):
+        return self._decide(actor, command_id, payload, now, "reject_plan", "rejection", reason)
+
+    def amend_plan(self, actor, command_id, payload, now, reason=None):
+        """Create the next plan revision; prior approvals stop authorizing."""
+        base_plan_id = payload.get("plan_id") if isinstance(payload, dict) else None
+        base = self._plan_row(self._conn, base_plan_id) if isinstance(base_plan_id, str) else None
+        try:
+            self._validate_command_id(command_id)
+            if base is None or base["product_id"] not in actor.products:
+                raise NotFound(f"plan {base_plan_id} not found")
+            if payload.get("mode") is not None and payload["mode"] != base["mode"]:
+                raise InvalidPayload("plan mode cannot change via amend")
+            self._validate_reason(reason)
+            digests = self._plan_digests(payload)
+            work_items = self._validate_work_items(payload.get("work_items"))
+            authorize(actor, "amend_plan", base["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                revision = seen["outcome_version"]
+                outcome = {
+                    "plan_id": f"{base['request_id']}-plan-r{revision}",
+                    "request_id": base["request_id"],
+                    "revision": revision,
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            current = self._current_revision(conn, base["request_id"])
+            if base["revision"] != current:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    StaleVersion(
+                        f"plan {base_plan_id} is superseded by revision {current}",
+                        current_version=current,
+                    ),
+                )
+            plan_id, revision, sequence = self._insert_plan_revision(
+                conn, actor, command_id, base["request_id"], base["product_id"],
+                base["mode"], digests, work_items, now_s, reason, "plan_amended",
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, base["request_id"], revision, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "plan_id": plan_id,
+            "request_id": base["request_id"],
+            "revision": revision,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    @staticmethod
+    def _run_subject(plan, work_id):
+        return payload_digest(
+            {
+                "plan_digest": plan["plan_digest"],
+                "criteria_digest": plan["criteria_digest"],
+                "target_digest": plan["target_digest"],
+                "budget_digest": plan["budget_digest"],
+                "work_id": work_id,
+            },
+            0,
+        )
+
+    def _plan_work(self, conn, plan_id, work_id):
+        return conn.execute(
+            "SELECT w.*, p.revision AS plan_revision, p.mode AS plan_mode,"
+            " p.created_by AS plan_creator, p.plan_digest AS plan_digest,"
+            " p.criteria_digest AS criteria_digest, p.target_digest AS target_digest,"
+            " p.budget_digest AS budget_digest, p.request_id AS plan_request_id"
+            " FROM work_items w JOIN plans p ON p.plan_id = w.plan_id"
+            " WHERE w.plan_id = ? AND w.work_id = ?",
+            (plan_id, work_id),
+        ).fetchone()
+
+    def record_work_pass(self, actor, command_id, payload, now, reason=None):
+        """Record a work-item pass within one plan revision.
+
+        Requires the plan's run grant for that work item; passes are
+        keyed by (plan_id, work_id) and never carry across revisions,
+        requests, or products.
+        """
+        plan_id = payload.get("plan_id") if isinstance(payload, dict) else None
+        work_id = payload.get("work_id") if isinstance(payload, dict) else None
+        work = (
+            self._plan_work(self._conn, plan_id, work_id)
+            if isinstance(plan_id, str) and isinstance(work_id, str)
+            else None
+        )
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if work is None or work["product_id"] not in actor.products:
+                raise NotFound(f"work item {work_id} not found")
+            authorize(actor, "record_work_pass", work["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "work_id": work_id,
+                    "plan_id": plan_id,
+                    "passed": True,
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            work = self._plan_work(conn, plan_id, work_id)
+            plan = self._plan_row(conn, plan_id)
+            current = self._current_revision(conn, plan["request_id"])
+            if plan["revision"] != current:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    StaleVersion(
+                        f"plan {plan_id} is superseded by revision {current}",
+                        current_version=current,
+                    ),
+                )
+            if self._plan_rejected(conn, plan_id):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now, PlanRejected(f"plan {plan_id} was rejected")
+                )
+            if work["plan_mode"] == "advisory":
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdvisoryMode("advisory plans cannot record work passes"),
+                )
+            if work["plan_creator"] == actor.principal_id:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    SelfReview("the plan creator cannot record their own work pass"),
+                )
+            run_grant = self._find_grant(
+                conn, plan_id, "run", self._run_subject(plan, work_id), work_id=work_id
+            )
+            if run_grant is None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    PrerequisiteMissing(
+                        "run approval is missing for this work item",
+                        missing="run_approval",
+                    ),
+                )
+            unmet = self._deps_unmet(conn, plan_id, work_id)
+            if unmet:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    DependenciesUnmet(
+                        f"work {work_id} dependencies unmet: {unmet}", unmet=unmet
+                    ),
+                )
+            existing = self._work_passed(conn, plan_id, work_id)
+            if existing is not None:
+                outcome = {
+                    "work_id": work_id,
+                    "plan_id": plan_id,
+                    "passed": True,
+                    "sequence": existing["sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            sequence = self._append_fact(
+                conn, request_id=work["request_id"], kind="work_passed", actor=actor,
+                command_id=command_id, digest=digest, before=0, after=1,
+                reason=reason, now_s=now_s, entity_id=self._pass_entity(plan_id, work_id),
+            )
+            self._ledger_insert(conn, actor, command_id, digest, work["request_id"], 1, sequence)
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "work_id": work_id,
+            "passed": True,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def _plan_status(self, conn, plan):
+        if self._plan_rejected(conn, plan["plan_id"]):
+            return "rejected"
+        current = self._current_revision(conn, plan["request_id"])
+        if plan["revision"] != current:
+            return "superseded"
+        if self._find_grant(conn, plan["plan_id"], "plan", plan["plan_digest"]) is not None:
+            return "approved"
+        return "proposed"
+
+    def get_plan(self, actor, plan_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"plan:{plan_id}", now, exc) from exc
+        conn = self._conn
+        plan = self._plan_row(conn, plan_id)
+        if plan is None or plan["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"plan:{plan_id}", now, NotFound(f"plan {plan_id} not found")
+            )
+        grants = conn.execute(
+            "SELECT * FROM grants WHERE plan_id = ? ORDER BY grant_id", (plan_id,)
+        ).fetchall()
+        items = []
+        for row in conn.execute(
+            "SELECT * FROM work_items WHERE plan_id = ? ORDER BY work_id", (plan_id,)
+        ).fetchall():
+            depends = json.loads(row["depends_on_json"])
+            if self._work_passed(conn, plan_id, row["work_id"]) is not None:
+                state = "passed"
+            elif all(
+                self._work_passed(conn, plan_id, dep) is not None for dep in depends
+            ):
+                state = "ready"
+            else:
+                state = "blocked"
+            items.append(
+                {
+                    "work_id": row["work_id"],
+                    "title": row["title"],
+                    "depends_on": depends,
+                    "state": state,
+                }
+            )
+        return {
+            "plan_id": plan["plan_id"],
+            "request_id": plan["request_id"],
+            "product_id": plan["product_id"],
+            "revision": plan["revision"],
+            "mode": plan["mode"],
+            "status": self._plan_status(conn, plan),
+            "requirements_digest": plan["requirements_digest"],
+            "criteria_digest": plan["criteria_digest"],
+            "target_digest": plan["target_digest"],
+            "budget_digest": plan["budget_digest"],
+            "plan_digest": plan["plan_digest"],
+            "created_by": plan["created_by"],
+            "created_at": plan["created_at"],
+            "grants": [dict(row) for row in grants],
+            "work_items": items,
+        }
+
+    def run_authorization(self, work_id, plan_id=None):
+        """Host-internal check: may this work item execute now? (P05 boundary.)
+
+        ``plan_id`` is required: work IDs are only unique within a
+        plan, so an unscoped check can never authorize.
+        """
+        conn = self._conn
+        if plan_id is None:
+            return {
+                "authorized": False,
+                "reason": "plan_id_required",
+                "work_id": work_id,
+                "plan_id": None,
+                "plan_revision": None,
+                "grant_id": None,
+            }
+        work = self._plan_work(conn, plan_id, work_id)
+        if work is None:
+            return {"authorized": False, "reason": "work_not_found", "work_id": work_id}
+        plan = self._plan_row(conn, work["plan_id"])
+        base = {
+            "work_id": work_id,
+            "plan_id": plan["plan_id"],
+            "plan_revision": plan["revision"],
+            "grant_id": None,
+        }
+        if plan["revision"] != self._current_revision(conn, plan["request_id"]):
+            return {**base, "authorized": False, "reason": "plan_superseded"}
+        if self._plan_rejected(conn, plan["plan_id"]):
+            return {**base, "authorized": False, "reason": "plan_rejected"}
+        if plan["mode"] == "advisory":
+            return {**base, "authorized": False, "reason": "advisory_mode"}
+        if self._find_grant(conn, plan["plan_id"], "requirement", plan["requirements_digest"]) is None:
+            return {**base, "authorized": False, "reason": "missing_requirement_approval"}
+        if self._find_grant(conn, plan["plan_id"], "plan", plan["plan_digest"]) is None:
+            return {**base, "authorized": False, "reason": "missing_plan_approval"}
+        unmet = self._deps_unmet(conn, plan["plan_id"], work_id)
+        if unmet:
+            return {**base, "authorized": False, "reason": "dependencies_unmet", "unmet": unmet}
+        subject = self._run_subject(plan, work_id)
+        run_grant = self._find_grant(conn, plan["plan_id"], "run", subject, work_id=work_id)
+        if run_grant is None:
+            return {**base, "authorized": False, "reason": "missing_run_approval"}
+        return {
+            **base,
+            "authorized": True,
+            "reason": "ok",
+            "grant_id": run_grant["grant_id"],
+            "subject_digest": subject,
+        }
 
     # -- operator inspection --------------------------------------------------
 

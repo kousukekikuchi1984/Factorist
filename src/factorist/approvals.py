@@ -1,0 +1,180 @@
+"""Versioned approvals and dependent work (P04).
+
+Semantic plan inputs are digested here — requirement (bound with its
+specification references), criteria, target, and budget — and the
+plan digest binds those components plus the mode. The store persists
+immutable plan revisions and separate grants (requirement, plan,
+run, rejection); editing any input creates a new revision via amend,
+which supersedes the old grants for execution while keeping them
+readable. Advisory plans may be proposed but never approved or
+executed; bounded delegation is refused in this slice.
+"""
+
+import hashlib
+import json
+
+from .store import InvalidPayload
+
+
+def _digest(document):
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _is_hex(value, lengths):
+    return (
+        isinstance(value, str)
+        and len(value) in lengths
+        and all(c in "0123456789abcdef" for c in value)
+    )
+
+
+def validate_semantic(semantic):
+    """Fail closed on missing/typoed semantic inputs instead of digesting empties."""
+    if not isinstance(semantic, dict):
+        raise InvalidPayload("plan semantic payload must be an object")
+    for field in ("requirements", "criteria"):
+        value = semantic.get(field)
+        if (
+            not isinstance(value, list)
+            or not value
+            or not all(isinstance(v, str) and v.strip() for v in value)
+        ):
+            raise InvalidPayload(f"semantic.{field} must be a non-empty list of strings")
+    target = semantic.get("target")
+    if not isinstance(target, dict):
+        raise InvalidPayload("semantic.target must be an object")
+    if not (isinstance(target.get("repo"), str) and target["repo"].strip()):
+        raise InvalidPayload("semantic.target.repo is required")
+    if not _is_hex(target.get("base_commit"), (40, 64)):
+        raise InvalidPayload("semantic.target.base_commit must be a full 40/64-hex commit")
+    budget = semantic.get("budget")
+    if not isinstance(budget, dict):
+        raise InvalidPayload("semantic.budget must be an object")
+    for field in ("cap", "currency"):
+        if not (isinstance(budget.get(field), str) and budget[field].strip()):
+            raise InvalidPayload(f"semantic.budget.{field} is required")
+    refs = semantic.get("specification_refs") or []
+    if not isinstance(refs, list):
+        raise InvalidPayload("semantic.specification_refs must be a list")
+    for ref in refs:
+        if not isinstance(ref, dict):
+            raise InvalidPayload("specification_refs entries must be objects")
+        if not (isinstance(ref.get("source_id"), str) and ref["source_id"].strip()):
+            raise InvalidPayload("specification_refs.source_id is required")
+        revision = ref.get("revision")
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+            raise InvalidPayload("specification_refs.revision must be a positive integer")
+        if not _is_hex(ref.get("digest"), (64,)):
+            raise InvalidPayload("specification_refs.digest must be 64 lowercase hex chars")
+    return semantic
+
+
+def compute_plan_digests(semantic):
+    validate_semantic(semantic)
+    requirements_digest = _digest(
+        {
+            "requirements": semantic.get("requirements") or [],
+            "specification_refs": semantic.get("specification_refs") or [],
+        }
+    )
+    criteria_digest = _digest({"criteria": semantic.get("criteria") or []})
+    target_digest = _digest({"target": semantic.get("target") or {}})
+    budget_digest = _digest({"budget": semantic.get("budget") or {}})
+    plan_digest = _digest(
+        {
+            "requirements_digest": requirements_digest,
+            "criteria_digest": criteria_digest,
+            "target_digest": target_digest,
+            "budget_digest": budget_digest,
+            "mode": semantic.get("mode"),
+        }
+    )
+    return {
+        "requirements_digest": requirements_digest,
+        "criteria_digest": criteria_digest,
+        "target_digest": target_digest,
+        "budget_digest": budget_digest,
+        "plan_digest": plan_digest,
+    }
+
+
+class ApprovalService:
+    def __init__(self, store):
+        self.store = store
+
+    def _check_spec_drift(self, semantic):
+        # Registered sources must be referenced at their current
+        # revision/digest (fail-closed); unregistered refs are opaque.
+        product_id = semantic.get("product_id")
+        for ref in semantic.get("specification_refs") or []:
+            history = self.store.list_source_history(ref["source_id"], product_id)
+            if not history:
+                continue
+            latest = max(history, key=lambda row: row["revision"])
+            if latest["revision"] != ref["revision"] or latest["digest"] != ref["digest"]:
+                raise InvalidPayload(
+                    f"specification reference drift for {ref['source_id']}: "
+                    f"registered revision {latest['revision']} digest "
+                    f"{latest['digest'][:12]} != referenced {ref['revision']} "
+                    f"{ref['digest'][:12]}"
+                )
+
+    def create_plan(self, actor, command_id, semantic, now, reason=None):
+        validate_semantic(semantic)
+        self._check_spec_drift(semantic)
+        payload = {
+            "request_id": semantic["request_id"],
+            "product_id": semantic["product_id"],
+            "mode": semantic.get("mode"),
+            **compute_plan_digests(semantic),
+            "work_items": semantic.get("work_items") or [],
+        }
+        return self.store.create_plan(actor, command_id, payload, now, reason=reason)
+
+    def amend_plan(self, actor, command_id, semantic, now, reason=None):
+        validate_semantic(semantic)
+        self._check_spec_drift(semantic)
+        payload = {
+            "plan_id": semantic["plan_id"],
+            "mode": semantic.get("mode"),
+            **compute_plan_digests(semantic),
+            "work_items": semantic.get("work_items") or [],
+        }
+        return self.store.amend_plan(actor, command_id, payload, now, reason=reason)
+
+    def approve_requirement(self, actor, command_id, plan_id, now, reason=None):
+        return self.store.approve_requirement(
+            actor, command_id, {"plan_id": plan_id}, now, reason=reason
+        )
+
+    def approve_plan(self, actor, command_id, plan_id, now, reason=None):
+        return self.store.approve_plan(
+            actor, command_id, {"plan_id": plan_id}, now, reason=reason
+        )
+
+    def reject_plan(self, actor, command_id, plan_id, now, reason=None):
+        return self.store.reject_plan(
+            actor, command_id, {"plan_id": plan_id}, now, reason=reason
+        )
+
+    def approve_run(self, actor, command_id, plan_id, work_id, now, reason=None):
+        return self.store.approve_run(
+            actor, command_id, {"plan_id": plan_id, "work_id": work_id}, now, reason=reason
+        )
+
+    def record_work_pass(self, actor, command_id, plan_id, work_id, now, reason=None):
+        return self.store.record_work_pass(
+            actor, command_id, {"plan_id": plan_id, "work_id": work_id}, now, reason=reason
+        )
+
+    def get_plan(self, actor, plan_id, now):
+        return self.store.get_plan(actor, plan_id, now)
+
+    def run_authorization(self, work_id, plan_id=None):
+        return self.store.run_authorization(work_id, plan_id=plan_id)
+
+    def check_run_authorization(self, actor, plan_id, work_id, now):
+        """Actor-scoped authorization check (plan read + product scope)."""
+        self.store.get_plan(actor, plan_id, now)
+        return self.store.run_authorization(work_id, plan_id=plan_id)
