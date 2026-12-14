@@ -25,6 +25,7 @@ verdict. Later steps (F06+) reuse this host for failure scenarios.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -150,6 +151,194 @@ def verify_artifact_subprocess(path, expected_text, timeout=10, delay=0):
     verdict = json.loads(result.stdout)
     verdict["artifact"] = Path(path).name
     return verdict
+
+
+RECEIPT_EXIT = {"completed": 0, "failed": 1, "unknown": 2}
+
+
+def receipt_outcome(raw_stdout, exit_code):
+    """Classify a Delegist receipt body; anything uncertain is unresolved."""
+    if raw_stdout is None or not str(raw_stdout).strip():
+        return {"status": "unknown", "receipt": None, "reason": "receipt missing"}
+    try:
+        receipt = json.loads(raw_stdout)
+    except (json.JSONDecodeError, ValueError):
+        return {"status": "unknown", "receipt": None, "reason": "receipt malformed"}
+    status = receipt.get("status") if isinstance(receipt, dict) else None
+    if status not in RECEIPT_EXIT:
+        return {"status": "unknown", "receipt": receipt, "reason": "receipt has no valid status"}
+    if exit_code is not None and RECEIPT_EXIT[status] != exit_code:
+        return {
+            "status": "unknown",
+            "receipt": receipt,
+            "reason": f"contradictory receipt: status {status} with exit {exit_code}",
+        }
+    return {"status": status, "receipt": receipt, "reason": None}
+
+
+def check_receipt_report_consistency(receipt, report):
+    """Return a contradiction reason, or None if receipt and report agree."""
+    if not receipt or not report:
+        return None
+    if receipt.get("status") != report.get("status"):
+        return (
+            f"contradictory records: receipt status {receipt.get('status')!r} "
+            f"!= report status {report.get('status')!r}"
+        )
+    return None
+
+
+def write_intent(case_root, admission, attempt_id=ATTEMPT_ID):
+    """Persist dispatch intent before any launch (F08)."""
+    intent = {
+        "attempt_id": attempt_id,
+        "work_id": WORK,
+        "state": "prepared",
+        "resource": admission["resource"],
+        "selector": admission["selector"],
+        "account": admission["account"],
+        "worker_snapshot": {
+            ARTIFACT_NAME: sha256_hex(b"stale\n"),
+            "criteria.txt": sha256_hex(EXPECTED_TEXT.encode()),
+        },
+    }
+    path = Path(case_root) / "intent.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(intent, indent=2) + "\n", encoding="utf-8")
+    return intent
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError, OSError):
+        return False
+    return True
+
+
+def terminate_pid(pid, timeout=5):
+    import signal
+    import time
+
+    if not pid or not _pid_alive(pid):
+        return True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return not _pid_alive(pid)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    return not _pid_alive(pid)
+
+
+def inspect_case(case_root):
+    case_root = Path(case_root)
+    worker = case_root / "worker"
+    files = {}
+    if worker.is_dir():
+        for path in sorted(worker.iterdir()):
+            if path.is_file():
+                files[path.name] = sha256_hex(path.read_bytes())
+    launches = 0
+    log = case_root / "launches.jsonl"
+    if log.exists() and log.read_text(encoding="utf-8").strip():
+        launches = len(log.read_text(encoding="utf-8").strip().splitlines())
+    home = case_root / "home"
+    reports = sorted(home.rglob("report.json")) if home.is_dir() else []
+    pids = {}
+    for label, name in (("mock", "mock.pid"), ("child", "external-child.pid")):
+        pidfile = case_root / name
+        if pidfile.exists():
+            try:
+                pid = int(pidfile.read_text(encoding="utf-8").strip())
+            except ValueError:
+                pid = None
+            pids[label] = {"pid": pid, "alive": _pid_alive(pid) if pid else False}
+    return {
+        "launches": launches,
+        "files": files,
+        "report_present": bool(reports),
+        "pids": pids,
+    }
+
+
+def reconcile(intent, outcome, inspection, fresh_authorization=False):
+    """Decide the only safe next step after an interruption.
+
+    Uncertain outcomes are unresolved with zero retries. A new attempt
+    is allowed only when execution never started (no launch observed,
+    worker snapshot intact, no Delegist report) and fresh authorization
+    for a new attempt was obtained.
+    """
+    reasons = []
+    if outcome.get("reason"):
+        reasons.append(outcome["reason"])
+    if outcome.get("status") == "unknown":
+        reasons.append("execution outcome is unknown")
+    residual = {
+        name: digest
+        for name, digest in inspection["files"].items()
+        if intent["worker_snapshot"].get(name) != digest
+    }
+    never_started = (
+        inspection["launches"] == 0
+        and not residual
+        and not inspection["report_present"]
+    )
+    if never_started:
+        # A missing receipt is expected when execution never started;
+        # the inspection above is the evidence for that conclusion.
+        reasons = []
+    if never_started:
+        state = "not_started"
+    elif reasons:
+        state = "unresolved"
+    elif outcome.get("status") == "completed":
+        state = "completed"
+    else:
+        state = "failed"
+    alive_pids = [label for label, info in inspection["pids"].items() if info["alive"]]
+    return {
+        "state": state,
+        "reasons": reasons,
+        "residual_files": residual,
+        "descendants_alive": alive_pids,
+        "never_started": never_started,
+        "may_retry": False,
+        "may_new_attempt": bool(never_started and fresh_authorization and not reasons),
+        "verification_resume_allowed": ARTIFACT_NAME in inspection["files"],
+    }
+
+
+def quarantine_residual(case_root, worker):
+    """Move residual worker changes to quarantine and stop descendants."""
+    case_root = Path(case_root)
+    worker = Path(worker)
+    quarantine = case_root / "quarantine"
+    quarantine.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for path in sorted(worker.iterdir()):
+        if path.is_file() and path.name == ARTIFACT_NAME:
+            shutil.move(str(path), str(quarantine / path.name))
+            moved.append(path.name)
+    terminated = []
+    for name in ("external-child.pid", "mock.pid"):
+        pidfile = case_root / name
+        if pidfile.exists():
+            try:
+                pid = int(pidfile.read_text(encoding="utf-8").strip())
+            except ValueError:
+                continue
+            if terminate_pid(pid):
+                terminated.append(name.removesuffix(".pid"))
+    return {"quarantined": moved, "descendants_terminated": terminated}
 
 
 def independent_verdict(path, expected_text):
@@ -364,6 +553,7 @@ OPTIONS = __OPTIONS__
 SUBSTITUTE_TO = __SUBSTITUTE_TO__
 ARTIFACT_MODE = __ARTIFACT_MODE__
 WRONG_TEXT = __WRONG_TEXT__
+CASE_ROOT = __CASE_ROOT__
 
 
 def send(obj):
@@ -393,6 +583,8 @@ def selector(current):
 if sys.argv[1:] == ["--version"]:
     print("2.13.0")
     raise SystemExit(0)
+
+Path(CASE_ROOT, "mock.pid").write_text(str(os.getpid()), encoding="utf-8")
 
 work = None
 current_model = CURRENT_MODEL
@@ -424,6 +616,23 @@ for line in sys.stdin:
             (work / "criteria.txt").write_text(WRONG_TEXT, encoding="utf-8")
         elif ARTIFACT_MODE == "missing":
             pass
+        elif ARTIFACT_MODE == "malformed":
+            (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
+            sys.stdout.write("this is not json\n")
+            sys.stdout.flush()
+            if SUBSTITUTE_TO is not None:
+                pass
+            raise SystemExit(0)
+        elif ARTIFACT_MODE == "failed-child":
+            (work / ARTIFACT_NAME).write_text(WRONG_TEXT, encoding="utf-8")
+            import subprocess as _sp
+            child = _sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+            Path(CASE_ROOT, "external-child.pid").write_text(str(child.pid), encoding="utf-8")
+            sys.exit(3)
+        elif ARTIFACT_MODE == "stall":
+            (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
+            import time as _time
+            _time.sleep(60)
         else:
             raise AssertionError(f"unknown artifact mode {ARTIFACT_MODE}")
         if SUBSTITUTE_TO is not None:
@@ -458,6 +667,7 @@ def write_mock_peer(path, launch_log, models=None, current_model=None, substitut
         .replace("__SUBSTITUTE_TO__", repr(substitute_to))
         .replace("__ARTIFACT_MODE__", repr(artifact_mode))
         .replace("__WRONG_TEXT__", repr(WRONG_TEXT))
+        .replace("__CASE_ROOT__", repr(str(Path(launch_log).parent)))
     )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -466,7 +676,7 @@ def write_mock_peer(path, launch_log, models=None, current_model=None, substitut
     return path
 
 
-def launch_once(delegist_binary, case_root, admission, models=None, current_model=None, substitute_to=None, artifact_mode="good"):
+def launch_once(delegist_binary, case_root, admission, models=None, current_model=None, substitute_to=None, artifact_mode="good", drop_receipt=False, kill_after_prompt=False):
     """Run Delegist exactly once against the mock peer in an isolated root."""
     case_root = Path(case_root)
     home = case_root / "home"
@@ -498,29 +708,45 @@ def launch_once(delegist_binary, case_root, admission, models=None, current_mode
     # host-held expected digest computed outside the worker.
     (worker / "criteria.txt").write_text(EXPECTED_TEXT, encoding="utf-8")
     prompt_path.write_text(f"Set {ARTIFACT_NAME} to the correct greeting.\n", encoding="utf-8")
-    result = subprocess.run(
-        [
-            str(delegist_binary),
-            "run",
-            "--agent",
-            admission["launcher_agent"],
-            "--task",
-            TASK_ALIAS,
-            "--cwd",
-            str(worker),
-            "--prompt-file",
-            str(prompt_path),
-            "--model",
-            admission["selector"],
-        ],
-        capture_output=True,
-        text=True,
-        env={"HOME": str(home), "PATH": str(bin_dir)},
-    )
-    try:
-        receipt = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise HostError(f"Delegist receipt is not JSON: {result.stdout!r} ({exc})")
+    argv = [
+        str(delegist_binary),
+        "run",
+        "--agent",
+        admission["launcher_agent"],
+        "--task",
+        TASK_ALIAS,
+        "--cwd",
+        str(worker),
+        "--prompt-file",
+        str(prompt_path),
+        "--model",
+        admission["selector"],
+    ]
+    env = {"HOME": str(home), "PATH": str(bin_dir)}
+    killed = False
+    if kill_after_prompt:
+        import time
+
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not (
+            launch_log.exists() and launch_log.read_text(encoding="utf-8").strip()
+        ):
+            time.sleep(0.05)
+        proc.kill()
+        stdout, stderr = proc.communicate(timeout=10)
+        killed = True
+        result = subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+    else:
+        result = subprocess.run(argv, capture_output=True, text=True, env=env)
+    receipt_missing = bool(drop_receipt or killed)
+    if receipt_missing:
+        receipt = {}
+    else:
+        try:
+            receipt = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise HostError(f"Delegist receipt is not JSON: {result.stdout!r} ({exc})")
     launches = 0
     if launch_log.exists():
         text = launch_log.read_text(encoding="utf-8").strip()
@@ -533,10 +759,24 @@ def launch_once(delegist_binary, case_root, admission, models=None, current_mode
             if candidate.parent.name == exec_id:
                 report = json.loads(candidate.read_text(encoding="utf-8"))
                 break
+    if receipt_missing:
+        # The report (if any) still exists on the host; callers must not
+        # treat it as the receipt. Fall back to the newest report so
+        # reconciliation can inspect it explicitly.
+        candidates = sorted(home.rglob("report.json")) if home.is_dir() else []
+        report = None
+        if candidates:
+            try:
+                report = json.loads(candidates[-1].read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, ValueError):
+                report = None
     return {
         "receipt": receipt,
+        "receipt_missing": receipt_missing,
+        "killed": killed,
         "exit_code": result.returncode,
         "stderr": result.stderr,
+        "stdout": result.stdout,
         "launches": launches,
         "report": report,
         "worker": worker,

@@ -77,3 +77,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run independent-acceptance scenarios
         run: python3 tests/run_integration_acceptance.py
+
+  integration-recovery:
+    name: Safe recovery (lost receipts, interruptions)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run safe-recovery scenarios
+        run: python3 tests/run_integration_recovery.py
