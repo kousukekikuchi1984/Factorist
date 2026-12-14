@@ -8,6 +8,7 @@ runtime code.
 from .acceptance import AcceptanceService
 from .admission import AdmissionService, AllocistAdapter
 from .approvals import ApprovalService
+from .operations import OperationsService
 from .oracle import VerificationService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
@@ -71,6 +72,7 @@ __all__ = [
     "GrantRevoked",
     "InvalidPayload",
     "NotFound",
+    "OperationsService",
     "ProposalRejected",
     "RequestExists",
     "RequestStore",

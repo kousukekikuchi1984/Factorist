@@ -26,6 +26,7 @@ from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService
 from .execution import DelegistAdapter, ExecutionService
 from .measurements import MeasurementService
+from .operations import OperationsService
 from .store import (
     RequestStore,
     StoreError,
@@ -189,7 +190,24 @@ def main(argv=None):
         pause_parser = sub.add_parser(name, help=f"{name.split('-')[0]} admission for a product")
         pause_parser.add_argument("--command-id", required=True)
         pause_parser.add_argument("--product", required=True)
+        pause_parser.add_argument("--expected-head-sequence", type=int, default=None)
         pause_parser.add_argument("--reason", default=None)
+    dashboard_parser = sub.add_parser("dashboard", help="operations dashboard over one window")
+    dashboard_parser.add_argument("--product", required=True)
+    dashboard_parser.add_argument("--window-start", required=True)
+    dashboard_parser.add_argument("--window-end", required=True)
+    dashboard_parser.add_argument("--staffed-hours", type=float, default=None)
+    dashboard_parser.add_argument("--outcome", default="all")
+    drill_parser = sub.add_parser("drill-down", help="trace an aggregate to its source rows")
+    drill_parser.add_argument("--metric", required=True)
+    drill_parser.add_argument("--product", required=True)
+    drill_parser.add_argument("--window-start", required=True)
+    drill_parser.add_argument("--window-end", required=True)
+    drill_parser.add_argument("--outcome", default="all")
+    trace_parser = sub.add_parser("trace-attempt", help="full evidence chain for one attempt")
+    trace_parser.add_argument("--attempt-id", required=True)
+    convo_parser = sub.add_parser("conversation-view", help="conversation view of one request")
+    convo_parser.add_argument("--request-id", required=True)
     show_admission = sub.add_parser("show-admission", help="show one admission")
     show_admission.add_argument("--admission-id", required=True)
     list_evals = sub.add_parser("list-evaluations", help="list evaluations for a request")
@@ -309,6 +327,14 @@ def main(argv=None):
         audit_command = f"acceptance-for:{args.attempt_id}"
     elif args.command == "list-observations":
         audit_command = f"observations:{args.request_id}"
+    elif args.command == "dashboard":
+        audit_command = f"dashboard:{args.product}"
+    elif args.command == "drill-down":
+        audit_command = f"drill:{args.metric}"
+    elif args.command == "trace-attempt":
+        audit_command = f"trace:{args.attempt_id}"
+    elif args.command == "conversation-view":
+        audit_command = f"conversation:{args.request_id}"
     elif args.command == "summarize":
         audit_command = f"summarize:{args.product}"
     elif args.command == "list-evaluations":
@@ -403,10 +429,12 @@ def main(argv=None):
             elif args.command == "list-evaluations":
                 outcome = {"evaluations": store.list_evaluations(actor, args.request_id, now)}
             elif args.command in ("pause-product", "resume-product"):
-                service = AdmissionService(store, None, {})
-                outcome = service.set_pause(
+                operations = OperationsService(store)
+                outcome = operations.pause(
                     actor, args.command_id, args.product,
-                    args.command == "pause-product", now, reason=args.reason,
+                    args.command == "pause-product", now,
+                    expected_head_sequence=args.expected_head_sequence,
+                    reason=args.reason,
                 )
             else:
                 if not args.allocist_bin or not args.catalog_file:
@@ -542,6 +570,22 @@ def main(argv=None):
                     actor, args.product, args.window_start, args.window_end, now,
                     staffed_hours=args.staffed_hours,
                 )
+        elif args.command in ("dashboard", "drill-down", "trace-attempt", "conversation-view"):
+            operations = OperationsService(store)
+            if args.command == "dashboard":
+                outcome = operations.dashboard(
+                    actor, args.product, args.window_start, args.window_end, now,
+                    staffed_hours=args.staffed_hours, outcome=args.outcome,
+                )
+            elif args.command == "drill-down":
+                outcome = operations.drill_down(
+                    actor, args.metric, args.product,
+                    args.window_start, args.window_end, now, outcome=args.outcome,
+                )
+            elif args.command == "trace-attempt":
+                outcome = operations.trace_attempt(actor, args.attempt_id, now)
+            else:
+                outcome = operations.conversation_view(actor, args.request_id, now)
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {
