@@ -12,6 +12,7 @@ DOCS = [
     "docs/trial-decision-record.md",
     "docs/real-agent-gap-assessment.md",
     "docs/evidence-rules.md",
+    "docs/operator-walkthrough.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -257,6 +258,41 @@ class DocsTest(unittest.TestCase):
             self.assertIn(f"**{marker} —", text, marker)
         self.assertIn("no account lookup", lowered)
         self.assertIn("unverified", lowered)
+
+    def test_operator_walkthrough_covers_scenarios_and_pending_attestation(self):
+        text = read("docs/operator-walkthrough.md")
+        lowered = text.lower()
+        for topic in [
+            "controller checkout",
+            "read-only",
+            "disposable worker",
+            "protected verifier",
+            "evidence location",
+            "credentials",
+            "normal shutdown",
+            "interruption",
+            "missing",
+            "residual",
+            "duplicate",
+            "held slot",
+            "restart",
+            "backup",
+            "handoff without chat",
+            "zero blind retries",
+            "budget stop",
+            "simulated revocation",
+            "containment",
+            "evidence expiry",
+            "cleanup",
+            "seven reconciliation",
+            "pending",
+            "not yet attested",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        for scenario in [f"s{i}" for i in range(1, 15)]:
+            self.assertIn(scenario, lowered, scenario)
+        # No real credential may be issued/revoked/tested here.
+        self.assertIn("no real credential is issued", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

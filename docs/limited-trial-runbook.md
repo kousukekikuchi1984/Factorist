@@ -236,7 +236,12 @@ authorization is recorded.
 
 Synthetic walkthroughs against the test host; identifiers are fake
 and no live system is involved. Each step names the observable that
-must hold before proceeding.
+must hold before proceeding. The operator-facing rehearsal script
+(layout separation, simulated-vs-real controls, scenario matrix
+S1–S14, the seven reconciliation records, and the pending
+attestation) is the [operator walkthrough](operator-walkthrough.md);
+automated rehearsal evidence there does not substitute for the
+designated operator performing and attesting it.
 
 ### Normal shutdown (synthetic)
 

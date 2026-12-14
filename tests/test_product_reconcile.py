@@ -88,6 +88,7 @@ class ReconcileTestCase(unittest.TestCase):
                                 "approve_run",
                                 "record_work_pass",
                                 "admit",
+                                "set_pause",
                                 "execute",
                                 "stop_attempt",
                                 "confirm_containment",
@@ -334,6 +335,116 @@ class HeldReconcileTest(ReconcileTestCase):
         self.assertEqual(reconciled["receipt_status"], "failed")
         follow_up = self.admit("W2", "cmd-admit-w2")
         self.assertTrue(follow_up["admitted"])
+
+    def test_held_slot_not_released_by_time_or_restart(self):
+        # P12-D walkthrough gap: advancing time must never release
+        # a held slot; only explicit reconciliation frees it.
+        admitted = self.admit("W1", "cmd-admit-w1")
+        self.fake.stdout_override = "garbage"
+        self.fake.exit_code = 2
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        attempt_id = outcome["attempt_id"]
+        self.assertEqual(self.launches(), 1)
+
+        later = "2026-03-01T00:00:00Z"
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admission.admit(
+                self.actor(),
+                "cmd-admit-w2-later",
+                {
+                    "request_id": "R1",
+                    "plan_id": self.plan_id,
+                    "work_id": "W2",
+                    "product_id": "factorist",
+                    "allocist_input": FIXTURE,
+                },
+                later,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "slot_conflict")
+
+        # Restart: the hold survives reopening the store.
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        self.admission = AdmissionService(reopened, FakeAllocist(), CATALOG)
+        self.service = ExecutionService(
+            reopened, self.fake, self.target, self.adapter_path,
+            Path(self.tmp.name) / "workspaces",
+        )
+        with self.assertRaises(AdmissionDenied):
+            self.admission.admit(
+                self.actor(),
+                "cmd-admit-w2-restart",
+                {
+                    "request_id": "R1",
+                    "plan_id": self.plan_id,
+                    "work_id": "W2",
+                    "product_id": "factorist",
+                    "allocist_input": FIXTURE,
+                },
+                later,
+            )
+        self.assertEqual(self.launches(), 1)
+
+        # Explicit reconciliation (not elapsed time) frees the slot.
+        self.stop_contain_inspect(
+            attempt_id,
+            {
+                "launches": 1,
+                "descendants": [],
+                "changed_paths": ["scripts/validate_manifest.py"],
+                "report_present": False,
+                "external_effects_checked": True,
+            },
+        )
+        reconciled = self.service.reconcile(
+            self.actor(), "cmd-reconcile-held", attempt_id, "accept_outcome", later
+        )
+        self.assertEqual(reconciled["state"], "reconciled")
+        follow_up = self.admission.admit(
+            self.actor(),
+            "cmd-admit-w2-after",
+            {
+                "request_id": "R1",
+                "plan_id": self.plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "allocist_input": FIXTURE,
+            },
+            later,
+        )
+        self.assertTrue(follow_up["admitted"])
+        # Zero blind retries throughout: still exactly one launch.
+        self.assertEqual(self.launches(), 1)
+
+    def launches(self):
+        log = Path(self.tmp.name) / "launches.log"
+        if not log.exists():
+            return 0
+        return len([line for line in log.read_text(encoding="utf-8").splitlines() if line])
+
+    def test_normal_shutdown_pause_blocks_admission_after_reconcile(self):
+        # P12-D walkthrough gap: normal shutdown sequence at the
+        # product level -- completed attempt reconciled, then the
+        # pause gate blocks new admissions with launches unchanged.
+        admitted = self.admit("W1", "cmd-admit-w1")
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+        reconciled = self.service.reconcile(
+            self.actor(), "cmd-reconcile-done", outcome["attempt_id"], "accept_outcome", NOW
+        )
+        self.assertEqual(reconciled["state"], "reconciled")
+        self.admission.set_pause(self.actor(), "cmd-pause-shutdown", "factorist", True, NOW)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit("W2", "cmd-admit-w2-shutdown")
+        self.assertEqual(ctx.exception.fields["reason"], "paused")
+        self.assertEqual(self.launches(), 1)
 
     def test_completed_attempt_reconciles_without_containment(self):
         admitted = self.admit("W1", "cmd-admit-w1")

@@ -487,6 +487,48 @@ class WorkerObservationTest(ExecutionTestCase):
         self.assertEqual(metrics["computed_total_tokens"]["value"], 200)
         self.assertEqual(metrics["charge"]["status"], "unsupported")
 
+    def test_reconciliation_record_keys_present_on_worker_observation(self):
+        # P12-D walkthrough gap: the synthetic billing/reconciliation
+        # record for an attempt is the worker observation's route
+        # block plus attempt linkage; charge stays unsupported
+        # because provider billing evidence is a separate source.
+        self.fake.report = {
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_after": "demo/m",
+                "effective": "demo/m",
+                "compliance": "compliant",
+            },
+            "exit_code": 0,
+            "worker_usage": {
+                "completeness": "reported",
+                "prompt_usage": {"counts": counts()},
+            },
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-reconkeys", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+        observations = self.store.list_observations(self.actor(), "R1", NOW)
+        worker_obs = [o for o in observations if o["role"] == "worker"]
+        self.assertEqual(len(worker_obs), 1)
+        obs = worker_obs[0]
+        # Attempt linkage (reconciles to admission/receipt/report).
+        self.assertEqual(obs["attempt_id"], outcome["attempt_id"])
+        self.assertEqual(obs["request_id"], "R1")
+        self.assertEqual(obs["work_id"], "W1")
+        # Route block (reconciles to provider-visible model/account).
+        route = obs["route"]
+        self.assertEqual(route["requested_model"], "demo/m")
+        self.assertEqual(route["selected_model"], "demo/m")
+        self.assertEqual(route["effective_model"], "demo/m")
+        self.assertEqual(route["provider"], "vendor")
+        self.assertEqual(route["account"], "acct")
+        self.assertEqual(route["usage_completeness"], "reported")
+        # Billing counter cannot come from the worker report.
+        self.assertEqual(obs["metrics"]["charge"]["status"], "unsupported")
+        self.assertEqual(obs["metrics"]["charge"]["unit"], "currency")
+
     def test_execution_without_usage_records_unavailable(self):
         self.fake.report = {
             "model_selection": {
