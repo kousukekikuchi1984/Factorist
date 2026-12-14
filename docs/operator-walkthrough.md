@@ -30,8 +30,9 @@ Allowed patch scope is enforced twice: the plan's
 `allowed_paths` (e.g. only `scripts/validate_manifest.py` for the
 proposed trial) bounds the worker, and unauthorized changes hold
 the attempt (`unauthorized_paths`). Original trees stay clean:
-the product verifies the target is clean before admission
-(`execution.py` target checks), and the P06 runner additionally
+the product verifies the target is clean inside `execute` —
+after admission, before the attempt is prepared/dispatched
+(`execution.py` target checks) — and the P06 runner additionally
 asserts the pinned copy's `git status` is empty after execution
 (`tests/run_product_p06.py`).
 
@@ -39,7 +40,7 @@ asserts the pinned copy's `git status` is empty after execution
 
 | Control | Real in rehearsal | Simulated / absent |
 | --- | --- | --- |
-| Delegist/Allocist/Contextist binaries | Real pinned CLIs in the P05–P11 runners | Unit-test scenarios (S6/S10/S12/S13) use `FakeAllocist`/`FakeDelegist` stand-ins |
+| Delegist/Allocist/Contextist binaries | Real pinned CLIs in the P05–P11 runners (not every runner uses all three) | Unit-test scenarios (S6/S10/S12/S13) use `FakeAllocist`/`FakeDelegist` or the in-memory `SlotLedger` stand-ins |
 | Copy-based worker isolation, snapshot/digest, quarantine on reconcile | Real | OS-enforced write boundary (same OS user throughout) |
 | Oracle subprocess separation (minimal env `PATH` only) | Real process split | Different OS user / filesystem permissions |
 | Pause gate, single-slot admission, duplicate rejection | Real | — |
