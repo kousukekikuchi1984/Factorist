@@ -44,7 +44,7 @@ never retroactively cited for other revisions.
 | 5 | Credentials issued short-lived; revocation confirmed | **NO-GO** | None issued (by design); revocation only simulated via grants (P12-D S11) | Credential custodian | Custodian, custody/rotation, revocation drill with real (trial-scoped) credentials | Custodian procedure recorded; live issuance only after GO |
 | 6 | Retention terms + evidence locations | **NO-GO** | Retention fields `<pending>` in template | Data owner | Period, deletion owner, outside-Git evidence locations | Data owner records terms before any evidence exists |
 | 7 | Stop conditions briefed; reconciliation agreed | **NO-GO** | Stop/reconciliation rules documented (evidence rules, walkthrough §5–§6) but not briefed or agreed in a signed record | Operator + trial owner | Briefing + agreement record with expiry | Operator briefing after gates 1–6 exist to brief from |
-| 8 | Offline CI green on exact commits; baseline matches | **PARTIAL** | `main` `6bc3407…` run 49417397183: 17/17 success; baseline pins equal manifest pins. **Not** sufficient: the exact proposed trial commits are not yet recorded in a signed decision, baseline evidence is a historical probe run, and this PR's head/merged-main CI are separate results recorded in its PR body | Trial owner | Signed record naming exact commits, then a fresh green re-run on those commits | After gate 1: name commits, re-run CI, confirm baseline |
+| 8 | Offline CI green on exact commits; baseline matches | **NO-GO** (partial evidence) | `main` `6bc3407…` run 49417397183: 17/17 success; baseline pins equal manifest pins. **Not** sufficient: the exact proposed trial commits are not yet recorded in a signed decision, baseline evidence is a historical probe run, this PR's head CI is recorded in its PR body, and its merged-main CI will be reported there after merge — each is a separate result for its own revision | Trial owner | Signed record naming exact commits, then a fresh green re-run on those commits | After gate 1: name commits, re-run CI, confirm baseline |
 | 9 | Walkthrough rehearsed by the trial operator | **NO-GO** | Automated S1–S14 evidence exists (P12-D @ `6bc3407`); attestation §7 is `<pending>` | Operator | The designated operator personally performing §3–§6 and attesting outside Git | Operator rehearsal with synthetic data |
 | 10 | Open questions accepted as risk (or scope reduced) | **NO-GO** | Runbook open questions remain open; feasibility/usability/economic benefit untested | Trial owner | Written acceptance, or a reduced scope excluding them | Owner decision recorded in the private record |
 
@@ -108,7 +108,9 @@ assessment intentionally does not fill it.
 
 ## Unresolved decisions (summary for the owner)
 
-1. Named role holders with terms/expiry (gate 1).
+1. Named role holders with terms/expiry — including the trial-side
+   independent reviewer, whose walkthrough is still outstanding
+   (the development review of preparation PRs does not count) (gate 1).
 2. Hard cap, alert threshold, currency, subscription allowance (2).
 3. Providers, regions, endpoints, exact models, account references,
    permitted data classes (3).

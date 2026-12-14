@@ -323,7 +323,8 @@ Any unchecked item is a **no-go**. The consolidated gate-by-gate
 status (all ten gates with evidence revisions, owner roles,
 missing proof, and next actions) is recorded in the
 [readiness assessment](readiness-assessment.md): **NO-GO** until
-the trial owner completes the private decision record. This runbook, the compatibility
+every gate in the private decision record is closed and evidenced
+(completing the form alone authorizes nothing). This runbook, the compatibility
 registry, and the offline runners stay documentation-and-test only:
 no live provider contact, charges, releases, or deploys are part of
 this step.

@@ -323,6 +323,21 @@ class DocsTest(unittest.TestCase):
             self.assertIn(f"| {gate} |", text, gate)
         self.assertNotIn("| GO |", text)
         self.assertNotIn("**GO**", text)
+        # The headline and conclusion decisions cannot be flipped
+        # to GO without failing here, and every gate status cell is
+        # one of the two NO-GO forms (gate 8 carries partial evidence).
+        self.assertIn("**Decision: NO-GO.**", text)
+        self.assertIn("**NO-GO for the live trial.**", text)
+        for line in text.splitlines():
+            for gate in range(1, 11):
+                if line.startswith(f"| {gate} |"):
+                    status = line.split("|")[3].strip()
+                    self.assertIn(
+                        status,
+                        ("**NO-GO**", "**NO-GO** (partial evidence)"),
+                        (gate, status),
+                    )
+        self.assertIn("independent reviewer", lowered)
         for topic in [
             "manual negative test",
             "unchecked gate blocks",
