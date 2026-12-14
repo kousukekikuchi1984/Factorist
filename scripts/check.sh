@@ -6,6 +6,8 @@
 #   1. The design document exists and is not empty.
 #   2. No whitespace errors in the diff (git diff --check).
 #   3. No trailing whitespace in tracked or untracked (non-ignored) files.
+#   4. The workspace manifest is valid and its tests pass
+#      (scripts/validate_manifest.py, tests/test_manifest.py).
 #
 # Usage:
 #   ./scripts/check.sh [base-commit]
@@ -69,6 +71,14 @@ if [ "$(cat "$tmp")" = "1" ]; then
 fi
 rm -f "$tmp"
 trap - EXIT INT TERM
+
+# 4. Workspace manifest validation and tests (standard library only).
+if ! python3 scripts/validate_manifest.py workspace/manifest.json; then
+  fail=1
+fi
+if ! python3 -m unittest discover -s tests; then
+  fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
   exit 1
