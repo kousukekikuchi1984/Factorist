@@ -255,10 +255,11 @@ CREATE TABLE IF NOT EXISTS sources (
     selector TEXT,
     effective_from TEXT,
     supersedes_revision INTEGER NOT NULL,
+    audience TEXT NOT NULL DEFAULT 'operators',
     registered_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    PRIMARY KEY (source_id, revision)
+    PRIMARY KEY (product_id, source_id, revision)
 );
 CREATE TRIGGER IF NOT EXISTS sources_no_update BEFORE UPDATE ON sources
 BEGIN SELECT RAISE(ABORT, 'sources are immutable per revision'); END;
@@ -275,6 +276,10 @@ CREATE TABLE IF NOT EXISTS context_links (
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS context_links_no_update BEFORE UPDATE ON context_links
+BEGIN SELECT RAISE(ABORT, 'context links are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS context_links_no_delete BEFORE DELETE ON context_links
+BEGIN SELECT RAISE(ABORT, 'context links are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -315,6 +320,10 @@ class RequestStore:
         self._migrate_pending_operations()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > 2:
+            raise SchemaIncompatible(
+                f"store schema version {version} is newer than supported version 2"
+            )
         if version < 2:
             self._conn.execute("PRAGMA user_version=2")
 
@@ -324,9 +333,13 @@ class RequestStore:
             row[1] for row in self._conn.execute("PRAGMA table_info(pending_operations)")
         }
         if columns and "delivered_at" not in columns:
-            self._conn.execute(
-                "ALTER TABLE pending_operations ADD COLUMN delivered_at TEXT"
-            )
+            try:
+                self._conn.execute(
+                    "ALTER TABLE pending_operations ADD COLUMN delivered_at TEXT"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _init_schema(self):
         # Two processes opening a brand-new database concurrently can
@@ -369,8 +382,8 @@ class RequestStore:
             "sources": {
                 "source_id", "revision", "product_id", "scope_type", "scope_id",
                 "locator", "digest", "authority_class", "custodian", "selector",
-                "effective_from", "supersedes_revision", "registered_by",
-                "grant_id", "created_at",
+                "effective_from", "supersedes_revision", "audience",
+                "registered_by", "grant_id", "created_at",
             },
             "context_links": {
                 "request_id", "product_id", "contextist_work_id",
@@ -654,14 +667,6 @@ class RequestStore:
 
     # -- authoritative context (P02) -----------------------------------------
 
-    def _find_command_fact(self, conn, actor_id, command_id, kinds):
-        placeholders = ", ".join("?" for _ in kinds)
-        return conn.execute(
-            f"SELECT * FROM facts WHERE actor_id = ? AND command_id = ?"
-            f" AND kind IN ({placeholders}) ORDER BY sequence LIMIT 1",
-            (actor_id, command_id, *kinds),
-        ).fetchone()
-
     def register_source(self, actor, command_id, payload, now, reason=None):
         """Register one immutable source revision (supersession explicit).
 
@@ -683,10 +688,11 @@ class RequestStore:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            seen = self._find_command_fact(
-                conn, actor.principal_id, command_id,
-                ("source_registered", "source_superseded"),
-            )
+            seen = conn.execute(
+                "SELECT payload_digest, request_id, outcome_version, outcome_sequence"
+                " FROM idempotencies WHERE principal_id = ? AND command_id = ?",
+                (actor.principal_id, command_id),
+            ).fetchone()
             if seen is not None:
                 if seen["payload_digest"] != digest:
                     conn.execute("ROLLBACK")
@@ -696,16 +702,31 @@ class RequestStore:
                     )
                 outcome = {
                     "source_id": seen["request_id"],
-                    "revision": seen["after_version"],
-                    "sequence": seen["sequence"],
-                    "head_sequence": seen["sequence"],
+                    "revision": seen["outcome_version"],
+                    "sequence": seen["outcome_sequence"],
+                    "head_sequence": seen["outcome_sequence"],
                     "replayed": True,
                 }
                 conn.execute("COMMIT")
                 return outcome
+            if payload["scope_type"] == "work":
+                scope_request = conn.execute(
+                    "SELECT product_id FROM requests WHERE request_id = ?",
+                    (payload["scope_id"],),
+                ).fetchone()
+                if (
+                    scope_request is None
+                    or scope_request["product_id"] != payload["product_id"]
+                ):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        NotFound(f"work scope {payload.get('scope_id')} not found"),
+                    )
             current_max = conn.execute(
-                "SELECT COALESCE(MAX(revision), 0) AS rev FROM sources WHERE source_id = ?",
-                (payload["source_id"],),
+                "SELECT COALESCE(MAX(revision), 0) AS rev FROM sources"
+                " WHERE product_id = ? AND source_id = ?",
+                (payload["product_id"], payload["source_id"]),
             ).fetchone()["rev"]
             if current_max != expected:
                 conn.execute("ROLLBACK")
@@ -720,14 +741,15 @@ class RequestStore:
             conn.execute(
                 "INSERT INTO sources (source_id, revision, product_id, scope_type, scope_id,"
                 " locator, digest, authority_class, custodian, selector, effective_from,"
-                " supersedes_revision, registered_by, grant_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " supersedes_revision, audience, registered_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     payload["source_id"], revision, payload["product_id"],
                     payload["scope_type"], payload.get("scope_id") or payload["product_id"],
                     payload["locator"], payload["digest"], payload["authority_class"],
                     payload["custodian"], payload.get("selector"),
                     payload.get("effective_from"), expected,
+                    payload.get("audience") or "operators",
                     actor.principal_id, actor.grant_id, now_s,
                 ),
             )
@@ -744,6 +766,11 @@ class RequestStore:
                 ),
             )
             sequence = cursor.lastrowid
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, ?, ?)",
+                (actor.principal_id, command_id, digest, payload["source_id"], revision, sequence),
+            )
             self._fault_hook("before_commit")
             conn.execute("COMMIT")
         except BaseException:
@@ -771,7 +798,7 @@ class RequestStore:
         allowed = {
             "source_id", "product_id", "scope_type", "scope_id", "locator",
             "digest", "authority_class", "custodian", "selector",
-            "effective_from", "supersedes_revision",
+            "effective_from", "supersedes_revision", "audience",
         }
         unknown = set(payload) - allowed
         if unknown:
@@ -782,12 +809,24 @@ class RequestStore:
                 raise InvalidPayload(f"payload.{field} must be a non-empty string")
             if len(value) > 200:
                 raise InvalidPayload(f"payload.{field} exceeds 200 characters")
-        if payload.get("scope_type") not in (
-            "organization", "product", "system", "project", "work",
-        ):
+        if payload.get("scope_type") not in ("product", "work"):
             raise InvalidPayload(
-                "payload.scope_type must be one of organization/product/system/project/work"
+                "payload.scope_type must be product or work in this slice"
             )
+        if payload["scope_type"] == "work" and not (
+            isinstance(payload.get("scope_id"), str) and payload["scope_id"].strip()
+        ):
+            raise InvalidPayload("payload.scope_id is required for work-scoped sources")
+        audience = payload.get("audience")
+        if audience is not None and (
+            not isinstance(audience, str) or not audience.strip() or len(audience) > 200
+        ):
+            raise InvalidPayload("payload.audience must be a non-empty string of at most 200 chars")
+        if payload.get("effective_from") is not None:
+            try:
+                parse_time(payload["effective_from"])
+            except ValueError as exc:
+                raise InvalidPayload("payload.effective_from is not a valid timestamp") from exc
         if payload.get("authority_class") not in (
             "mandatory", "specification", "decision", "observation",
         ):
@@ -827,9 +866,11 @@ class RequestStore:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            seen = self._find_command_fact(
-                conn, actor.principal_id, command_id, ("context_initialized",)
-            )
+            seen = conn.execute(
+                "SELECT payload_digest, outcome_sequence FROM idempotencies"
+                " WHERE principal_id = ? AND command_id = ?",
+                (actor.principal_id, command_id),
+            ).fetchone()
             if seen is not None:
                 if seen["payload_digest"] != digest:
                     conn.execute("ROLLBACK")
@@ -846,7 +887,7 @@ class RequestStore:
                     "contextist_work_id": link["contextist_work_id"],
                     "head_revision": link["head_revision"],
                     "head_generation": link["head_generation"],
-                    "sequence": seen["sequence"],
+                    "sequence": seen["outcome_sequence"],
                     "replayed": True,
                 }
                 conn.execute("COMMIT")
@@ -888,6 +929,14 @@ class RequestStore:
             )
             sequence = cursor.lastrowid
             conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    actor.principal_id, command_id, digest, payload["request_id"],
+                    payload["head_revision"], sequence,
+                ),
+            )
+            conn.execute(
                 "UPDATE pending_operations SET status = 'delivered', delivered_at = ?"
                 " WHERE request_id = ? AND operation_type = 'register_work_context'"
                 " AND status = 'pending'",
@@ -918,11 +967,14 @@ class RequestStore:
         ).fetchone()
         return dict(row) if row is not None else None
 
-    def list_current_sources(self, product_id, request_id):
+    def list_current_sources(self, product_id, request_id, now=None):
+        # Source identity is per (product, source): another product's
+        # chain can neither supersede nor hide this product's sources.
         rows = self._conn.execute(
             "SELECT * FROM sources WHERE product_id = ?"
             " AND revision = (SELECT MAX(revision) FROM sources s2"
-            "                 WHERE s2.source_id = sources.source_id)"
+            "                 WHERE s2.product_id = sources.product_id"
+            "                 AND s2.source_id = sources.source_id)"
             " ORDER BY source_id",
             (product_id,),
         ).fetchall()
@@ -930,17 +982,28 @@ class RequestStore:
         for row in rows:
             entry = dict(row)
             if entry["scope_type"] == "work":
-                if entry["scope_id"] == request_id:
-                    applicable.append(entry)
-            elif entry["scope_id"] == product_id:
-                applicable.append(entry)
+                if entry["scope_id"] != request_id:
+                    continue
+            elif entry["scope_id"] != product_id:
+                continue
+            if now is not None and entry.get("effective_from"):
+                if parse_time(entry["effective_from"]) > parse_time(now):
+                    continue
+            applicable.append(entry)
         return applicable
 
-    def list_source_history(self, source_id):
-        rows = self._conn.execute(
-            "SELECT * FROM sources WHERE source_id = ? ORDER BY revision",
-            (source_id,),
-        ).fetchall()
+    def list_source_history(self, source_id, product_id=None):
+        if product_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM sources WHERE source_id = ? ORDER BY product_id, revision",
+                (source_id,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM sources WHERE product_id = ? AND source_id = ?"
+                " ORDER BY revision",
+                (product_id, source_id),
+            ).fetchall()
         return [dict(row) for row in rows]
 
     def get_context_link(self, request_id):

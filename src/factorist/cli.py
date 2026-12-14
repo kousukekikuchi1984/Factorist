@@ -69,6 +69,7 @@ def main(argv=None):
     register.add_argument("--authority", required=True)
     register.add_argument("--custodian", required=True)
     register.add_argument("--selector", default=None)
+    register.add_argument("--effective-from", default=None)
     register.add_argument("--supersedes-revision", type=int, default=0)
     register.add_argument("--reason", default=None)
 
@@ -84,6 +85,10 @@ def main(argv=None):
 
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
+    # Also accept adapter flags after the subcommand (either position).
+    for subparser in (init_ctx, retrieve):
+        for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
+            subparser.add_argument(name, default=argparse.SUPPRESS)
 
     args = parser.parse_args(argv)
     now = _now()
@@ -144,25 +149,31 @@ def main(argv=None):
                     "authority_class": args.authority,
                     "custodian": args.custodian,
                     "selector": args.selector,
+                    "effective_from": args.effective_from,
                     "supersedes_revision": args.supersedes_revision,
                 },
                 now,
                 reason=args.reason,
             )
         else:
-            if not (
+            configured = bool(
                 args.contextist_bin
                 and args.contextist_db
                 and args.contextist_policy
                 and args.sources_root
-            ):
+            )
+            if args.command == "initialize-context" and not configured:
                 return _emit(
                     {"ok": False, "code": "adapter_not_configured",
                      "detail": "contextist bin/db/policy and sources root are required"},
                     2,
                 )
-            adapter = ContextistAdapter(args.contextist_bin, args.contextist_db, args.contextist_policy)
-            service = ContextService(store, adapter, args.sources_root)
+            adapter = (
+                ContextistAdapter(args.contextist_bin, args.contextist_db, args.contextist_policy)
+                if configured
+                else None
+            )
+            service = ContextService(store, adapter, args.sources_root or ".")
             if args.command == "initialize-context":
                 outcome = service.initialize_work_context(
                     actor,

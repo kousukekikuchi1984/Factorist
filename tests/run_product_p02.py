@@ -23,7 +23,6 @@ import hashlib
 import json
 import os
 import shutil
-import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -120,8 +119,7 @@ def main(argv):
             ),
             encoding="utf-8",
         )
-        policy_path.chmod(0o600)
-        assert stat.S_IMODE(policy_path.stat().st_mode) == 0o600
+        os.chmod(policy_path, 0o600)
 
         store = RequestStore(tmp / "requests.sqlite")
         adapter = ContextistAdapter(binary, tmp / "contextist.sqlite", policy_path)
@@ -220,8 +218,10 @@ def main(argv):
             raise AssertionError("foreign principal retrieved context")
         except NotFound as exc:
             rendered = json.dumps({"detail": exc.detail, "fields": exc.fields})
-            assert "full" not in rendered and digest_bytes(rule_v2) not in rendered
+            assert digest_bytes(rule_v2) not in rendered
             assert "manifest-rule" not in rendered
+            assert "rule-v2.txt" not in rendered
+            assert "Clarification" not in rendered
         print("PASS foreign-principal: uniform not-found, no content/digest/excerpt")
 
         store.close()

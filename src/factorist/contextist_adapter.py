@@ -40,7 +40,11 @@ class ContextistAdapter:
             )
         except FileNotFoundError as exc:
             raise ContextistAdapterError(
-                "adapter_binary_missing", f"Contextist binary not found: {self.binary}"
+                "adapter_binary_missing", "Contextist binary not found"
+            ) from exc
+        except PermissionError as exc:
+            raise ContextistAdapterError(
+                "adapter_binary_unexecutable", "Contextist binary is not executable"
             ) from exc
         except subprocess.TimeoutExpired as exc:
             raise ContextistAdapterError("adapter_timeout", "Contextist call timed out") from exc
@@ -51,27 +55,46 @@ class ContextistAdapter:
                 "adapter_protocol_error",
                 f"Contextist reply is not JSON (exit {result.returncode})",
             ) from exc
-        if result.stderr:
+        if not isinstance(reply, dict):
             raise ContextistAdapterError(
-                "adapter_protocol_error", f"Contextist wrote to stderr: {result.stderr.strip()}"
+                "adapter_protocol_error", "Contextist reply is not a JSON object"
             )
-        if reply.get("ok") is not True or result.returncode != 0:
-            error = reply.get("error") or {}
+        # A structured component error wins over stderr noise.
+        error = reply.get("error")
+        if isinstance(error, dict) and error.get("code"):
             raise ContextistAdapterError(
-                error.get("code", "adapter_rejected"),
+                error["code"],
                 error.get("message", f"Contextist rejected {operation.get('op')}"),
             )
-        return reply["result"]
+        if reply.get("ok") is not True or result.returncode != 0:
+            detail = (result.stderr or "").strip() or f"Contextist rejected {operation.get('op')}"
+            raise ContextistAdapterError("adapter_rejected", detail)
+        result_body = reply.get("result")
+        if not isinstance(result_body, dict):
+            raise ContextistAdapterError(
+                "adapter_protocol_error", "Contextist reply is missing its result object"
+            )
+        return result_body
+
+    def _head(self, result_body):
+        head = result_body.get("head")
+        if not isinstance(head, dict) or "revision" not in head or "generation" not in head:
+            raise ContextistAdapterError(
+                "adapter_protocol_error", "Contextist reply is missing its head object"
+            )
+        return head
 
     def initialize(self, work_id, title, command_id):
-        return self.call(
-            {
-                "op": "initialize",
-                "work": work_id,
-                "title": title,
-                "command_id": command_id,
-            }
-        )["head"]
+        return self._head(
+            self.call(
+                {
+                    "op": "initialize",
+                    "work": work_id,
+                    "title": title,
+                    "command_id": command_id,
+                }
+            )
+        )
 
     def read(self, work_id, supplemental_limit=100):
         return self.call(
@@ -84,12 +107,14 @@ class ContextistAdapter:
         )
 
     def commit(self, work_id, expected, command_id, change):
-        return self.call(
-            {
-                "op": "commit",
-                "work": work_id,
-                "expected": expected,
-                "command_id": command_id,
-                "change": change,
-            }
-        )["head"]
+        return self._head(
+            self.call(
+                {
+                    "op": "commit",
+                    "work": work_id,
+                    "expected": expected,
+                    "command_id": command_id,
+                    "change": change,
+                }
+            )
+        )

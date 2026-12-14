@@ -9,12 +9,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from factorist.context import ContextService  # noqa: E402
+from factorist.contextist_adapter import ContextistAdapterError  # noqa: E402
 from factorist.store import (  # noqa: E402
     ChangedPayload,
     Forbidden,
     InvalidPayload,
     NotFound,
     RequestStore,
+    SchemaIncompatible,
     StaleVersion,
     load_mapping,
     resolve_principal,
@@ -34,6 +36,7 @@ class FakeAdapter:
     def __init__(self):
         self.initialize_calls = []
         self.read_calls = []
+        self.fail_read = None
 
     def initialize(self, work_id, title, command_id):
         self.initialize_calls.append((work_id, title, command_id))
@@ -41,6 +44,8 @@ class FakeAdapter:
 
     def read(self, work_id, supplemental_limit=100):
         self.read_calls.append(work_id)
+        if self.fail_read is not None:
+            raise self.fail_read
         return {
             "head": {"revision": 1, "generation": 1},
             "mandatory": {
@@ -195,8 +200,9 @@ class RetrieveReadyTest(ContextTestCase):
         second = self.initialize()
         self.assertTrue(second["replayed"])
         self.assertEqual(second["head_revision"], first["head_revision"])
-        # Adapter saw the deterministic command twice (Contextist-side
-        # idempotency would dedupe); locally nothing was recorded twice.
+        # Link-first short-circuit: the adapter was initialized once;
+        # the replay is served from the local ledger with no new fact.
+        self.assertEqual(len(self.adapter.initialize_calls), 1)
         kinds = [f["kind"] for f in self.store.list_facts("R1")]
         self.assertEqual(kinds.count("context_initialized"), 1)
 
@@ -279,10 +285,85 @@ class BlockerTest(ContextTestCase):
         (self.sources_root / "rule-v1.txt").unlink()
         result = self.service.retrieve_context(self.actor(), "R1", NOW)
         self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["blockers"], ["manifest-rule"])
         self.assertIn(
             {"source_id": "manifest-rule", "revision": 1, "reason": "missing"},
             result["omissions"],
         )
+
+    def test_missing_optional_source_does_not_block(self):
+        self.create_request()
+        self.service.register_source(
+            self.actor(),
+            "cmd-reg-notes-1",
+            {
+                "source_id": "validator-notes",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "file:notes.txt",
+                "digest": digest(NOTES),
+                "authority_class": "specification",
+                "custodian": "workspace-maintainers",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        (self.sources_root / "notes.txt").unlink()
+        result = self.service.retrieve_context(self.actor(), "R1", NOW)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["citations"], [])
+        self.assertIn(
+            {"source_id": "validator-notes", "revision": 1, "reason": "missing"},
+            result["omissions"],
+        )
+
+    def test_contextist_unavailable_blocks_with_reason_code(self):
+        self.create_request()
+        self.initialize()
+        self.adapter.fail_read = ContextistAdapterError("busy", "store busy")
+        result = self.service.retrieve_context(self.actor(), "R1", NOW)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("contextist:factorist-R1", result["blockers"])
+        self.assertIn(
+            {
+                "source_id": "contextist:factorist-R1",
+                "revision": 1,
+                "reason": "unavailable:busy",
+            },
+            result["omissions"],
+        )
+
+    def test_symlink_escape_is_rejected(self):
+        self.create_request()
+        outside = Path(self.tmp.name) / "outside.txt"
+        outside.write_text("secret outside root\n", encoding="utf-8")
+        (self.sources_root / "link.txt").symlink_to(outside)
+        self.service.register_source(
+            self.actor(),
+            "cmd-reg-link",
+            {
+                "source_id": "linked-rule",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "file:link.txt",
+                "digest": digest("secret outside root\n"),
+                "authority_class": "mandatory",
+                "custodian": "workspace-maintainers",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        result = self.service.retrieve_context(self.actor(), "R1", NOW)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn(
+            {
+                "source_id": "linked-rule",
+                "revision": 1,
+                "reason": "locator_outside_root",
+            },
+            result["omissions"],
+        )
+        self.assertNotIn("secret outside", json.dumps(result))
 
     def test_bad_digest_registration_rejected(self):
         self.create_request()
@@ -336,6 +417,171 @@ class ForeignPrincipalTest(ContextTestCase):
         self.assertEqual(self.adapter.initialize_calls, [])
 
 
+class ProductSeparationTest(ContextTestCase):
+    def test_source_chains_are_per_product(self):
+        self.create_request()
+        self.register_rule_v1()
+        bob = {
+            "external_id": "os:bob",
+            "principal_id": "bob",
+            "kind": "human",
+            "grant_id": "grant-bob",
+            "operations": ALL_OPS,
+            "products": ["other"],
+            "expires_at": "2030-01-01T00:00:00Z",
+            "revoked": False,
+        }
+        self.write_mapping(
+            [entry("os:alice", "alice", ["factorist"], ALL_OPS), bob]
+        )
+        self.service.register_source(
+            self.actor("os:bob"),
+            "cmd-bob-reg-1",
+            {
+                "source_id": "manifest-rule",
+                "product_id": "other",
+                "scope_type": "product",
+                "locator": "file:rule-v2.txt",
+                "digest": digest(RULE_V2),
+                "authority_class": "mandatory",
+                "custodian": "other-team",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        self.service.register_source(
+            self.actor("os:bob"),
+            "cmd-bob-reg-2",
+            {
+                "source_id": "manifest-rule",
+                "product_id": "other",
+                "scope_type": "product",
+                "locator": "file:rule-v1.txt",
+                "digest": digest(RULE_V1),
+                "authority_class": "mandatory",
+                "custodian": "other-team",
+                "supersedes_revision": 1,
+            },
+            NOW,
+        )
+        # Bob's chain neither hides nor supersedes Alice's mandatory rule.
+        result = self.service.retrieve_context(self.actor(), "R1", NOW)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual([c["revision"] for c in result["citations"]], [1])
+        self.assertEqual(result["citations"][0]["digest"], digest(RULE_V1))
+
+    def test_cross_kind_command_reuse_rejected(self):
+        self.create_request()
+        with self.assertRaises(ChangedPayload):
+            self.service.register_source(
+                self.actor(),
+                "cmd-create-r1",
+                {
+                    "source_id": "manifest-rule",
+                    "product_id": "factorist",
+                    "scope_type": "product",
+                    "locator": "file:rule-v1.txt",
+                    "digest": digest(RULE_V1),
+                    "authority_class": "mandatory",
+                    "custodian": "workspace-maintainers",
+                    "supersedes_revision": 0,
+                },
+                NOW,
+            )
+
+    def test_work_scope_rules(self):
+        self.create_request()
+        self.store.create_request(
+            self.actor(),
+            "cmd-create-r2",
+            {"request_id": "R2", "product_id": "factorist", "title": "Other"},
+            NOW,
+        )
+        with self.assertRaises(InvalidPayload):
+            self.service.register_source(
+                self.actor(),
+                "cmd-work-noscope",
+                {
+                    "source_id": "work-note",
+                    "product_id": "factorist",
+                    "scope_type": "work",
+                    "locator": "file:notes.txt",
+                    "digest": digest(NOTES),
+                    "authority_class": "observation",
+                    "custodian": "x",
+                    "supersedes_revision": 0,
+                },
+                NOW,
+            )
+        with self.assertRaises(InvalidPayload):
+            self.service.register_source(
+                self.actor(),
+                "cmd-org-scope",
+                {
+                    "source_id": "org-rule",
+                    "product_id": "factorist",
+                    "scope_type": "organization",
+                    "scope_id": "organization",
+                    "locator": "file:notes.txt",
+                    "digest": digest(NOTES),
+                    "authority_class": "mandatory",
+                    "custodian": "x",
+                    "supersedes_revision": 0,
+                },
+                NOW,
+            )
+        self.service.register_source(
+            self.actor(),
+            "cmd-work-r2",
+            {
+                "source_id": "r2-note",
+                "product_id": "factorist",
+                "scope_type": "work",
+                "scope_id": "R2",
+                "locator": "file:notes.txt",
+                "digest": digest(NOTES),
+                "authority_class": "observation",
+                "custodian": "x",
+                "supersedes_revision": 0,
+            },
+            NOW,
+        )
+        r1 = self.service.retrieve_context(self.actor(), "R1", NOW)
+        r2 = self.service.retrieve_context(self.actor(), "R2", NOW)
+        self.assertNotIn("r2-note", [c["source_id"] for c in r1["citations"]])
+        self.assertIn("r2-note", [c["source_id"] for c in r2["citations"]])
+
+
+class MigrationTest(ContextTestCase):
+    def test_v1_store_migrates_and_future_version_refused(self):
+        self.store.create_request(
+            self.actor(),
+            "cmd-create-r1",
+            {
+                "request_id": "R1",
+                "product_id": "factorist",
+                "title": "Shorten manifest display",
+            },
+            NOW,
+        )
+        self.store.close()
+        raw = __import__("sqlite3").connect(self.db)
+        raw.execute("ALTER TABLE pending_operations DROP COLUMN delivered_at")
+        raw.execute("PRAGMA user_version=1")
+        raw.commit()
+        raw.close()
+        reopened = RequestStore(self.db)
+        self.assertEqual(len(reopened.list_pending_operations()), 1)
+        reopened.close()
+        raw = __import__("sqlite3").connect(self.db)
+        self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 2)
+        raw.execute("PRAGMA user_version=99")
+        raw.commit()
+        raw.close()
+        with self.assertRaises(SchemaIncompatible):
+            RequestStore(self.db)
+
+
 class CliRegisterSourceTest(ContextTestCase):
     def run_cli(self, *args):
         import os
@@ -382,9 +628,10 @@ class CliRegisterSourceTest(ContextTestCase):
             "retrieve-context",
             "--request-id", "R1",
         )
-        # No Contextist adapter configured on this CLI invocation.
+        # No such request in this store: uniform not-found (no adapter
+        # configuration is required to learn that).
         self.assertEqual(retrieve.returncode, 2)
-        self.assertEqual(json.loads(retrieve.stdout)["code"], "adapter_not_configured")
+        self.assertEqual(json.loads(retrieve.stdout)["code"], "not_found")
 
 
 if __name__ == "__main__":
