@@ -10,6 +10,7 @@ from .approvals import ApprovalService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService, ScriptedParticipant
+from .execution import DelegistAdapter, ExecutionService
 from .store import (
     AdmissionDenied,
     AdvisoryMode,
@@ -28,6 +29,7 @@ from .store import (
     RequestStore,
     ResolvedPrincipal,
     SchemaIncompatible,
+    SelectorMismatch,
     SelfReview,
     StaleVersion,
     StoreError,
@@ -50,6 +52,8 @@ __all__ = [
     "ContextistAdapter",
     "ContextistAdapterError",
     "ConversationService",
+    "DelegistAdapter",
+    "ExecutionService",
     "DependenciesUnmet",
     "DuplicateRequest",
     "PlanRejected",
@@ -66,6 +70,7 @@ __all__ = [
     "RequestStore",
     "ResolvedPrincipal",
     "SchemaIncompatible",
+    "SelectorMismatch",
     "StaleVersion",
     "StoreError",
     "UnknownPrincipal",

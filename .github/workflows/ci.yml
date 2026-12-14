@@ -152,3 +152,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run P05 admission scenarios against the real Allocist CLI
         run: python3 tests/run_product_p05.py
+
+  product-p06:
+    name: Product P06 isolated attempt (real Delegist, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P06 attempt scenarios against the real Delegist CLI
+        run: python3 tests/run_product_p06.py
