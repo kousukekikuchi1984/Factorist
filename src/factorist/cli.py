@@ -25,6 +25,7 @@ from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService
 from .execution import DelegistAdapter, ExecutionService
+from .measurements import MeasurementService
 from .store import (
     RequestStore,
     StoreError,
@@ -253,6 +254,17 @@ def main(argv=None):
     sync_parser.add_argument("--acceptance-id", required=True)
     show_acceptance = sub.add_parser("show-acceptance", help="show acceptance for an attempt")
     show_acceptance.add_argument("--attempt-id", required=True)
+    record_obs = sub.add_parser("record-observation", help="record one measurement observation")
+    record_obs.add_argument("--command-id", required=True)
+    record_obs.add_argument("--payload-file", required=True)
+    record_obs.add_argument("--reason", default=None)
+    list_obs = sub.add_parser("list-observations", help="list observations for a request")
+    list_obs.add_argument("--request-id", required=True)
+    summarize_parser = sub.add_parser("summarize", help="summarize measurements for a product window")
+    summarize_parser.add_argument("--product", required=True)
+    summarize_parser.add_argument("--window-start", required=True)
+    summarize_parser.add_argument("--window-end", required=True)
+    summarize_parser.add_argument("--staffed-hours", type=float, default=None)
     for subparser in (verify_parser, accept_parser, sync_parser):
         for flag in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--target-root", "--workspaces-root"):
             subparser.add_argument(flag, default=argparse.SUPPRESS)
@@ -295,6 +307,10 @@ def main(argv=None):
         audit_command = f"sync:{args.acceptance_id}"
     elif args.command == "show-acceptance":
         audit_command = f"acceptance-for:{args.attempt_id}"
+    elif args.command == "list-observations":
+        audit_command = f"observations:{args.request_id}"
+    elif args.command == "summarize":
+        audit_command = f"summarize:{args.product}"
     elif args.command == "list-evaluations":
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
@@ -512,6 +528,20 @@ def main(argv=None):
                     outcome = service.sync_acceptance(actor, args.acceptance_id, now)
                     if outcome.get("synced") is False:
                         outcome = {**outcome, "ok": False}
+        elif args.command in ("record-observation", "list-observations", "summarize"):
+            measurements = MeasurementService(store)
+            if args.command == "record-observation":
+                outcome = measurements.record_observation(
+                    actor, args.command_id, _load_payload_file(args.payload_file), now,
+                    reason=args.reason,
+                )
+            elif args.command == "list-observations":
+                outcome = {"observations": store.list_observations(actor, args.request_id, now)}
+            else:
+                outcome = measurements.summarize(
+                    actor, args.product, args.window_start, args.window_end, now,
+                    staffed_hours=args.staffed_hours,
+                )
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

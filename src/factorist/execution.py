@@ -615,6 +615,30 @@ class ExecutionService:
             now,
             reason=reason,
         )
+        # Auxiliary measurement recording; never alters the outcome.
+        try:
+            from .measurements import MeasurementService
+
+            usage = report.get("worker_usage") if isinstance(report, dict) else None
+            model_selection = (report or {}).get("model_selection") or {}
+            MeasurementService(self.store).record_worker_observation(
+                actor,
+                f"measure-{attempt_id}",
+                classified,
+                usage,
+                admission["launcher_agent"],
+                {
+                    "requested_model": selector,
+                    "selected_model": model_selection.get("selected_after"),
+                    "effective_model": model_selection.get("effective")
+                    or (usage or {}).get("model_hint"),
+                    "provider": (usage or {}).get("provider"),
+                    "account": admission["account"],
+                },
+                now,
+            )
+        except Exception:
+            pass
         return {**classified, "launches": 1, "unauthorized_paths": unauthorized}
 
     def get_attempt(self, actor, attempt_id, now):

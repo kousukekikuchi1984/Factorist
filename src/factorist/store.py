@@ -564,6 +564,31 @@ CREATE TRIGGER IF NOT EXISTS acceptances_no_update BEFORE UPDATE ON acceptances
 BEGIN SELECT RAISE(ABORT, 'acceptances are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS acceptances_no_delete BEFORE DELETE ON acceptances
 BEGIN SELECT RAISE(ABORT, 'acceptances are immutable'); END;
+CREATE TABLE IF NOT EXISTS observations (
+    observation_id TEXT PRIMARY KEY,
+    attempt_id TEXT,
+    request_id TEXT NOT NULL,
+    plan_id TEXT,
+    work_id TEXT,
+    product_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    route_json TEXT NOT NULL,
+    started_at TEXT,
+    ended_at TEXT,
+    elapsed_ms INTEGER,
+    queue_ms INTEGER,
+    terminal_reason TEXT,
+    evidence_source TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS observations_no_update BEFORE UPDATE ON observations
+BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS observations_no_delete BEFORE DELETE ON observations
+BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -601,9 +626,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 10:
+        if existing_version > 11:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 10"
+                f"store schema version {existing_version} is newer than supported version 11"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -613,8 +638,8 @@ class RequestStore:
         self._migrate_attempts_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 10:
-            self._conn.execute("PRAGMA user_version=10")
+        if version < 11:
+            self._conn.execute("PRAGMA user_version=11")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -808,6 +833,13 @@ class RequestStore:
                 "plan_id", "work_id", "product_id", "tree_digest",
                 "criteria_digest", "accepted_by", "approver_kind", "grant_id",
                 "created_at",
+            },
+            "observations": {
+                "observation_id", "attempt_id", "request_id", "plan_id",
+                "work_id", "product_id", "role", "actor_id", "route_json",
+                "started_at", "ended_at", "elapsed_ms", "queue_ms",
+                "terminal_reason", "evidence_source", "metrics_json",
+                "recorded_by", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -4023,6 +4055,137 @@ class RequestStore:
                     pass
             raise
         return {"acceptance_id": acceptance_id, "synced": True}
+
+    # -- operational measurements (P09) -----------------------------------------
+
+    def record_observation(self, actor, command_id, payload, now, reason=None):
+        """Record one normalized call/attempt measurement observation."""
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            for field in ("request_id", "product_id", "role", "evidence_source"):
+                if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if payload.get("role") not in ("reasoning", "worker", "verification", "acceptance"):
+                raise InvalidPayload("payload.role must be reasoning/worker/verification/acceptance")
+            if not isinstance(payload.get("metrics"), dict) or not payload["metrics"]:
+                raise InvalidPayload("payload.metrics must be a non-empty object")
+            if not isinstance(payload.get("route") or {}, dict):
+                raise InvalidPayload("payload.route must be an object")
+            authorize(actor, "record_observation", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "observation_id": f"observation-{seen['outcome_sequence']}",
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            sequence = self._next_fact_seq(conn)
+            observation_id = f"observation-{sequence}"
+            conn.execute(
+                "INSERT INTO observations (observation_id, attempt_id, request_id,"
+                " plan_id, work_id, product_id, role, actor_id, route_json, started_at,"
+                " ended_at, elapsed_ms, queue_ms, terminal_reason, evidence_source,"
+                " metrics_json, recorded_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    observation_id, payload.get("attempt_id"), payload["request_id"],
+                    payload.get("plan_id"), payload.get("work_id"), payload["product_id"],
+                    payload["role"], payload.get("actor_id") or actor.principal_id,
+                    json.dumps(payload.get("route") or {}, sort_keys=True),
+                    payload.get("started_at"), payload.get("ended_at"),
+                    payload.get("elapsed_ms"), payload.get("queue_ms"),
+                    payload.get("terminal_reason"), payload["evidence_source"],
+                    json.dumps(payload["metrics"], sort_keys=True),
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            self._append_fact(
+                conn, request_id=payload["request_id"], kind="observation_recorded",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=observation_id,
+            )
+            self._ledger_insert(
+                conn, actor, command_id, digest, payload["request_id"], 0, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "observation_id": observation_id,
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def list_observations(self, actor, request_id, now):
+        self.get_request(actor, request_id, now)
+        rows = self._conn.execute(
+            "SELECT * FROM observations WHERE request_id = ?"
+            " ORDER BY CAST(substr(observation_id, 13) AS INTEGER)",
+            (request_id,),
+        ).fetchall()
+        results = []
+        for row in rows:
+            entry = dict(row)
+            entry["route"] = json.loads(row["route_json"])
+            entry["metrics"] = json.loads(row["metrics_json"])
+            del entry["route_json"], entry["metrics_json"]
+            results.append(entry)
+        return results
+
+    def list_product_rows(self, table, product_id, since=None, until=None):
+        """Host-internal product-window rows for measurement aggregation."""
+        allowed = {"attempts", "verifications", "acceptances", "evaluations", "observations"}
+        if table not in allowed:
+            raise InvalidPayload(f"unsupported measurement table {table!r}")
+        query = f"SELECT * FROM {table} WHERE product_id = ?"
+        params = [product_id]
+        if since is not None:
+            query += " AND created_at >= ?"
+            params.append(since)
+        if until is not None:
+            query += " AND created_at <= ?"
+            params.append(until)
+        rows = self._conn.execute(query + " ORDER BY created_at", params).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_fact_rows(self, kinds, product_id, since=None, until=None):
+        """Host-internal fact rows for a product (via their request)."""
+        placeholders = ", ".join("?" for _ in kinds)
+        query = (
+            "SELECT f.* FROM facts f JOIN requests r ON r.request_id = f.request_id"
+            f" WHERE r.product_id = ? AND f.kind IN ({placeholders})"
+        )
+        params = [product_id, *kinds]
+        if since is not None:
+            query += " AND f.created_at >= ?"
+            params.append(since)
+        if until is not None:
+            query += " AND f.created_at <= ?"
+            params.append(until)
+        rows = self._conn.execute(query + " ORDER BY f.sequence", params).fetchall()
+        return [dict(row) for row in rows]
 
     # -- operator inspection --------------------------------------------------
 

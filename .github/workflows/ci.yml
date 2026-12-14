@@ -188,3 +188,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run P08 verification/acceptance scenarios against the real CLIs
         run: python3 tests/run_product_p08.py
+
+  product-p09:
+    name: Product P09 operational measurements (real CLIs, mock ACP)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P09 measurement scenarios against the real CLIs
+        run: python3 tests/run_product_p09.py
