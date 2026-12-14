@@ -26,6 +26,17 @@ Each component is independently developed, usable, and replaceable.
 
 Factorist provides a shared environment in which these components can be understood, developed, and verified as parts of a larger system.
 
+## Development workspace
+
+Start with [AGENTS.md](AGENTS.md), the common entry point for developers and agents. The [task index](docs/task-index.md) maps each step (F01–F12) to its issue and entry points, and the design rationale is in [docs/architecture.ja.md](docs/architecture.ja.md).
+
+The pinned component revisions live in [workspace/README.md](workspace/README.md) (`workspace/manifest.json`, currently an unverified candidate combination). Fetch them into an isolated task workspace with:
+
+```sh
+python3 scripts/fetch_workspace.py /path/to/empty-task-workspace
+./scripts/check.sh
+```
+
 ## Architecture
 
 Factorist separates the responsibilities of an AI-driven software factory into distinct domains.
