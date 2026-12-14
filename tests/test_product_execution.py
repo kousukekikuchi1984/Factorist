@@ -313,6 +313,29 @@ class ExecutionTestCase(unittest.TestCase):
         self.assertEqual(outcome["identity_evidence"], "present")
         self.assertEqual(outcome["patch_paths"], ["scripts/validate_manifest.py"])
         self.assertEqual(outcome["hold_reasons"], [])
+        # Digests are independently recomputed, not merely present.
+        from factorist.execution import _tree_digest, tree_snapshot
+
+        self.assertEqual(
+            outcome["tree_digest_before"], _tree_digest(tree_snapshot(self.target))
+        )
+        self.assertNotEqual(
+            outcome["tree_digest_before"], outcome["tree_digest_after"]
+        )
+        expected_patch_digest = hashlib.sha256(
+            json.dumps(
+                [
+                    {
+                        "path": "scripts/validate_manifest.py",
+                        "before": hashlib.sha256(b"# original validator\n").hexdigest(),
+                        "after": hashlib.sha256(b"# patched\n").hexdigest(),
+                    }
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        self.assertEqual(outcome["patch_digest"], expected_patch_digest)
         self.assertEqual(self.launches(), 1)
         # Original pinned target untouched (worker is an isolated copy).
         status = self._git("status", "--porcelain")

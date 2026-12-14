@@ -68,6 +68,8 @@ def tree_snapshot(root):
             continue
         if ".git" in dirnames:
             dirnames.remove(".git")
+            if rel_dir != Path("."):
+                snapshot[(rel_dir / ".git").as_posix()] = "gitdir"
         for name in list(dirnames):
             path = Path(dirpath) / name
             if path.is_symlink():
@@ -83,7 +85,9 @@ def tree_snapshot(root):
             else:
                 snapshot[relative] = f"other:{oct(path.lstat().st_mode)}"
     git_dir = root / ".git"
-    if git_dir.is_dir():
+    if git_dir.is_symlink():
+        snapshot[".git"] = f"symlink:{os.readlink(git_dir)}"
+    elif git_dir.is_dir():
         digest = hashlib.sha256()
         watched = [git_dir / "HEAD", git_dir / "config"]
         hooks = git_dir / "hooks"
@@ -397,7 +401,7 @@ class ExecutionService:
                         "report_digest": None,
                         "identity_evidence": "missing",
                         "tree_digest_after": _tree_digest(after),
-                        "patch_digest": _tree_digest(after),
+                        "patch_digest": hashlib.sha256(b"[]").hexdigest(),
                         "patch_paths": [],
                         "hold_reasons": ["paused_before_launch"],
                     },
@@ -529,9 +533,9 @@ class ExecutionService:
             and status is not None
             and report_status != status
         ) or (
-            receipt_exit_valid
-            and status in RECEIPT_EXIT
-            and ((status == "completed") != (receipt_exit == 0))
+            receipt_exit_valid and status == "completed" and receipt_exit != 0
+        ) or (
+            adapter_exit is not None and status == "completed" and adapter_exit != 0
         ):
             execution = "unknown"
 

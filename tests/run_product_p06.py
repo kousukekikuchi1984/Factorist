@@ -30,7 +30,7 @@ from factorist.admission import AdmissionService, AllocistAdapter  # noqa: E402
 from factorist.approvals import ApprovalService  # noqa: E402
 from factorist.execution import DelegistAdapter, ExecutionService  # noqa: E402
 from factorist.store import RequestStore, SelectorMismatch, load_mapping, resolve_principal  # noqa: E402
-from integration_host import write_mock_peer  # noqa: E402
+from integration_host import EXPECTED_TEXT, write_mock_peer  # noqa: E402
 from run_integration_clis import BINARIES, build_env, run  # noqa: E402
 
 NOW = "2026-01-01T00:00:00Z"
@@ -238,6 +238,23 @@ def main(argv):
         outcome = service.execute(olga, "cmd-exec-happy", payload, NOW)
         assert outcome["state"] == "completed", outcome
         assert outcome["patch_paths"] == ["greeting.txt"], outcome
+        expected_patch_digest = hashlib.sha256(
+            json.dumps(
+                [
+                    {
+                        "path": "greeting.txt",
+                        "before": None,
+                        "after": hashlib.sha256(
+                            EXPECTED_TEXT.encode()
+                        ).hexdigest(),
+                    }
+                ],
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        assert outcome["patch_digest"] == expected_patch_digest, outcome
+        assert outcome["tree_digest_before"] != outcome["tree_digest_after"], outcome
         assert outcome["dispatcher_exit"] == 0, outcome
         assert outcome["adapter_exit"] == 0, outcome
         assert outcome["identity_evidence"] == "present", outcome
