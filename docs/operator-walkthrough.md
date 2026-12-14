@@ -7,7 +7,7 @@ here **only** with disposable local state, mock ACP, and synthetic
 identifiers (`os:*` principals, `demo/m` selector, fake grants).
 
 **Operator attestation status: PENDING.** Automated runners and
-unit tests (`PENDING` below) are evidence that the *procedure*
+unit tests exist, pass, and are evidence that the *procedure*
 works; they are not the designated operator's rehearsal. The
 runbook gate item "Shutdown/recovery walkthrough rehearsed with
 synthetic data by the operator who will run the trial" stays
@@ -30,13 +30,16 @@ Allowed patch scope is enforced twice: the plan's
 `allowed_paths` (e.g. only `scripts/validate_manifest.py` for the
 proposed trial) bounds the worker, and unauthorized changes hold
 the attempt (`unauthorized_paths`). Original trees stay clean:
-runners assert the target `git status` is empty after execution.
+the product verifies the target is clean before admission
+(`execution.py` target checks), and the P06 runner additionally
+asserts the pinned copy's `git status` is empty after execution
+(`tests/run_product_p06.py`).
 
 ## 2. Which controls are real and which are simulated
 
 | Control | Real in rehearsal | Simulated / absent |
 | --- | --- | --- |
-| Delegist/Allocist/Contextist binaries | Real pinned CLIs | — |
+| Delegist/Allocist/Contextist binaries | Real pinned CLIs in the P05–P11 runners | Unit-test scenarios (S6/S10/S12/S13) use `FakeAllocist`/`FakeDelegist` stand-ins |
 | Copy-based worker isolation, snapshot/digest, quarantine on reconcile | Real | OS-enforced write boundary (same OS user throughout) |
 | Oracle subprocess separation (minimal env `PATH` only) | Real process split | Different OS user / filesystem permissions |
 | Pause gate, single-slot admission, duplicate rejection | Real | — |
@@ -49,13 +52,18 @@ runners assert the target `git status` is empty after execution.
 | Network egress denial | — | Not denied; subprocesses inherit host network |
 | Backup/restore | Real store/Contextist copies | Operator-run restore in a live environment |
 
-## 3. Preflight checks (offline, before any scenario)
+## 3. Preflight checks (no live provider, before any scenario)
+
+"Offline" here means no provider contact or charges; the runners
+still fetch the pinned component sources and build the real CLIs,
+so the fetch step needs network access to GitHub.
 
 ```sh
 python3 scripts/fetch_workspace.py /path/to/empty-ws   # pinned sources
 git -C /path/to/empty-ws/sources/Delegist rev-parse HEAD  # = manifest pin (sha256 repo)
 ./scripts/check.sh                                      # baseline + unit suite
 python3 tests/run_product_p05.py                        # routing/admission (real Allocist)
+python3 tests/run_product_p06.py                        # isolated attempt; pinned copy stays clean
 python3 tests/run_product_p07.py                        # stop & reconcile (real CLIs)
 python3 tests/run_product_p08.py                        # verification & acceptance
 python3 tests/run_product_p11.py                        # full rehearsal + gate report
@@ -74,16 +82,16 @@ invariant in every scenario.
 
 | # | Scenario | Evidence (runner / test) | Expected observable |
 | --- | --- | --- | --- |
-| S1 | Normal shutdown | P11 restart; `test_normal_shutdown_pause_blocks_admission_after_reconcile` | Completed attempt reconciled; pause blocks new admission; launches unchanged; after restart dashboard/trace identical |
+| S1 | Normal shutdown | P11 restart; `test_normal_shutdown_pause_blocks_admission_after_reconcile` | Completed attempt reconciled; pause blocks new admission; launches unchanged; after restart, dashboard dimensions/head sequence and the trace's acceptance id are identical |
 | S2 | Interruption around dispatch (stall/kill) | P11 interrupted-attempt; F08 recovery (`tests/run_integration_recovery.py`) | Held `unknown_outcome` across restart; launches=1; retries=0; no relaunch on restart |
 | S3 | Missing/lost receipt | P07 killed-attempt; `test_product_reconcile` unknown-receipt flow | Held; stop → confirm containment → inspect → reconcile preserves original outcome; slot freed only then |
 | S4 | Residual changes | P07 quarantine; `test_quarantine_moves_residuals` | Residual moved to `quarantine/`; worker tree clean of it; original preserved for inspection |
 | S5 | Duplicate submission | `test_replay_does_not_relaunch`; F10 contention | Replay returns original attempt; launches stay 1; new command for same work rejected as duplicate |
 | S6 | Held slot + elapsed time | `test_held_slot_not_released_by_time_or_restart`; `test_elapsed_time_does_not_release_interrupted_slot` | Later-time and post-restart admissions still `slot_conflict`; only reconciliation frees the slot |
-| S7 | Restart | P11 restart scenario | Dashboard and trace identical after reopen; held attempt still held |
-| S8 | Backup restoration | P11 backup/restore | Dimensions, Contextist head/observations, digests identical after restore |
+| S7 | Restart | P11 restart scenario; P11 interrupted-attempt scenario | Completed attempt's dashboard dimensions/head sequence and trace acceptance id identical after reopen; a held attempt likewise stays held across restart (interrupted scenario) |
+| S8 | Backup restoration | P11 backup/restore | Attempt digest identical; Contextist head equal and the acceptance observation present after restore (not a full-observation equality proof) |
 | S9 | Handoff without chat | P11 replacement; F09 (`tests/run_integration_handoff.py`) | New principal answers from records only; launches stay 1; no chat transferred |
-| S10 | Budget stop | `test_budget_mismatch_denied_before_routing` | Mismatched budget denied before any Allocist call (calls=0); live cap/alert enforcement itself is operator procedure (evidence rules) |
+| S10 | Budget mismatch stop | `test_budget_mismatch_denied_before_routing` | Mismatched budget denied before any Allocist call (calls=0); live cap/alert enforcement itself is operator procedure (evidence rules) |
 | S11 | Simulated revocation | `test_revoked_grant_zero_admissions_and_no_allocist_call`; P11 stale-policy | Revoked/expired grant admits nothing, Allocist calls=0, launches unchanged. **Simulation only** — no real credential touched |
 | S12 | Containment | `test_alive_descendant_blocks_reconcile` | Live descendant blocks reconciliation; slot stays held |
 | S13 | Evidence expiry | `test_stale_facts_denied`, `test_expired_grant_zero_admissions` | Stale facts / expired grant admit nothing |
@@ -97,8 +105,8 @@ stays on hold and stops further dispatch.
 | # | Record | Synthetic source in rehearsal | Product key/digest |
 | --- | --- | --- | --- |
 | 1 | Allocist input + decision | Fixture `allocist-selected.input.json` + fake/real Allocist output | `snapshot_digest`, `decision_digest`, `catalog_revision` on the evaluation/admission |
-| 2 | Admission + reservation | `AdmissionService.admit` | `admission_id`, intent, slot state `reserved` |
-| 3 | Outside-host launch evidence | Mock peer launch log (outside the ledger) | Counted independently; must equal 1 per attempt (`test_reconciliation_record_keys_present_on_worker_observation` asserts the linkage keys) |
+| 2 | Admission + reservation | `AdmissionService.admit` | `admission_id` and intent; the slot is claimed by that `admission_id` |
+| 3 | Outside-host launch evidence | Mock peer launch log (outside the ledger) | Counted independently: exactly one launch for an attempt that crossed dispatch, zero for a verified never-started attempt (`test_reconciliation_record_keys_present_on_worker_observation` asserts the linkage keys) |
 | 4 | Delegist receipt + report | FakeDelegist receipt/report (real Delegist in P05–P11 runners) | `receipt_digest`, `report_ref`/`report_digest`, exit mapping |
 | 5 | Independent verdict | Oracle subprocesses on the frozen worker tree | Verdict record separate from execution status (P08) |
 | 6 | Contextist record | Real Contextist binary, disposable DB | Evidence reference + observation + checkpoint at recorded revision (P08/P11 sync) |
@@ -106,8 +114,11 @@ stays on hold and stops further dispatch.
 
 ## 6. Shutdown sequence (operator checklist, synthetic)
 
-1. Freeze: set the pause gate (`set_pause`); confirm new
-   admissions are denied `paused` and launches are unchanged (S1).
+1. Freeze: set the pause gate (operator path
+   `OperationsService.pause`, which requires the `set_pause`
+   grant; the unit test drives the same store gate via
+   `AdmissionService.set_pause`); confirm new admissions are
+   denied `paused` and launches are unchanged (S1).
 2. Drain or hold: in-flight attempts reach a recorded terminal
    state or stay explicitly held (S2/S6); never relaunch blindly.
 3. Reconcile: match the seven records (§5); unmatched items keep

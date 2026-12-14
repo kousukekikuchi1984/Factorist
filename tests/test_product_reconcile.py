@@ -308,6 +308,13 @@ class HeldReconcileTest(ReconcileTestCase):
             self.service.reconcile(
                 self.actor(), "cmd-reconcile-alive", attempt_id, "accept_outcome", NOW
             )
+        # The slot stays held while containment is unconfirmed:
+        # the attempt is still held and W2 cannot be admitted.
+        attempt = self.service.get_attempt(self.actor(), attempt_id, NOW)
+        self.assertEqual(attempt["state"], "held")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit("W2", "cmd-admit-w2-alive")
+        self.assertEqual(ctx.exception.fields["reason"], "slot_conflict")
 
     def test_failed_attempt_can_be_reconciled_and_frees_slot(self):
         admitted = self.admit("W1", "cmd-admit-w1")
@@ -375,7 +382,7 @@ class HeldReconcileTest(ReconcileTestCase):
             reopened, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces",
         )
-        with self.assertRaises(AdmissionDenied):
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.admission.admit(
                 self.actor(),
                 "cmd-admit-w2-restart",
@@ -388,6 +395,7 @@ class HeldReconcileTest(ReconcileTestCase):
                 },
                 later,
             )
+        self.assertEqual(ctx.exception.fields["reason"], "slot_conflict")
         self.assertEqual(self.launches(), 1)
 
         # Explicit reconciliation (not elapsed time) frees the slot.

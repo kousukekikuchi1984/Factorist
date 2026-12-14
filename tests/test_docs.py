@@ -279,7 +279,7 @@ class DocsTest(unittest.TestCase):
             "backup",
             "handoff without chat",
             "zero blind retries",
-            "budget stop",
+            "budget mismatch stop",
             "simulated revocation",
             "containment",
             "evidence expiry",
@@ -293,6 +293,13 @@ class DocsTest(unittest.TestCase):
             self.assertIn(scenario, lowered, scenario)
         # No real credential may be issued/revoked/tested here.
         self.assertIn("no real credential is issued", lowered)
+        # The in-repo attestation table itself must stay pending:
+        # every §7 field value is the placeholder, never a signature.
+        attestation = text.split("## 7. Operator attestation")[1].split("## 8.")[0]
+        for field in ["Operator (role label", "Date performed", "Scenarios performed", "Exceptions"]:
+            row = next(line for line in attestation.splitlines() if field in line)
+            self.assertIn("`<pending>`", row, field)
+        self.assertIn("not yet attested", attestation.lower())
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
