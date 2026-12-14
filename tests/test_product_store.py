@@ -1,8 +1,10 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -29,6 +31,19 @@ PAYLOAD = {
     "product_id": "factorist",
     "title": "Shorten manifest display",
 }
+
+
+def bob_entry():
+    return {
+        "external_id": "os:bob",
+        "principal_id": "bob",
+        "kind": "agent",
+        "grant_id": "grant-bob-1",
+        "operations": ["create_request", "read_request"],
+        "products": ["factorist", "other-product"],
+        "expires_at": "2030-01-01T00:00:00Z",
+        "revoked": False,
+    }
 
 
 def mapping_entries(**overrides):
@@ -105,6 +120,54 @@ class CreateAndRestartTest(StoreTestCase):
         self.assertEqual(len(store.list_facts()), 1)
         self.assertEqual(len(store.list_pending_operations()), 1)
 
+    def test_replay_returns_original_outcome_head(self):
+        store = self.open_store()
+        first = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        store.create_request(
+            self.actor(),
+            "cmd-2",
+            dict(PAYLOAD, request_id="R2", title="Second"),
+            NOW,
+        )
+        replayed = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        self.assertTrue(replayed["replayed"])
+        self.assertEqual(replayed["sequence"], first["sequence"])
+        # Original outcome, not a live head read.
+        self.assertEqual(replayed["head_sequence"], first["sequence"])
+        read = store.get_request(self.actor(), "R1", NOW)
+        self.assertEqual(read["head_sequence"], first["sequence"] + 1)
+
+    def test_replay_with_different_correlation_returns_original(self):
+        store = self.open_store()
+        first = store.create_request(
+            self.actor(), "cmd-1", dict(PAYLOAD), NOW, correlation_id="corr-1"
+        )
+        replayed = store.create_request(
+            self.actor(), "cmd-1", dict(PAYLOAD), NOW, correlation_id="corr-2"
+        )
+        self.assertTrue(replayed["replayed"])
+        self.assertEqual(replayed["sequence"], first["sequence"])
+        self.assertEqual(store.list_facts()[0]["correlation_id"], "corr-1")
+
+    def test_cross_principal_same_command_id_is_isolated(self):
+        self.write_mapping(mapping_entries() + [bob_entry()])
+        store = self.open_store()
+        alice_outcome = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        bob_payload = dict(PAYLOAD, request_id="R9", title="Bob request")
+        bob_outcome = store.create_request(
+            self.actor("os:bob"), "cmd-1", bob_payload, NOW
+        )
+        self.assertFalse(bob_outcome["replayed"])
+        self.assertNotEqual(bob_outcome["sequence"], alice_outcome["sequence"])
+        self.assertEqual(len(store.list_facts()), 2)
+        # Each replay returns that principal's own original outcome.
+        alice_replay = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        self.assertEqual(alice_replay["sequence"], alice_outcome["sequence"])
+        bob_replay = store.create_request(
+            self.actor("os:bob"), "cmd-1", bob_payload, NOW
+        )
+        self.assertEqual(bob_replay["sequence"], bob_outcome["sequence"])
+
     def test_replay_after_restart_still_one_mutation(self):
         store = self.open_store()
         first = store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
@@ -135,6 +198,7 @@ class RejectionTest(StoreTestCase):
         with self.assertRaises(InvalidPayload):
             store.create_request(self.actor(), "cmd-1", forged, NOW)
         self.assertEqual(store.list_facts(), [])
+        self.assertEqual(store.list_audit()[-1]["code"], "invalid_payload")
 
     def test_unknown_external_principal_rejected(self):
         with self.assertRaises(UnknownPrincipal):
@@ -152,6 +216,66 @@ class RejectionTest(StoreTestCase):
         store = self.open_store()
         with self.assertRaises(GrantExpired):
             store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        self.assertEqual(store.list_facts(), [])
+        self.assertEqual(store.list_audit()[-1]["code"], "grant_expired")
+
+    def test_expected_version_is_part_of_digest(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        with self.assertRaises(ChangedPayload):
+            store.create_request(
+                self.actor(), "cmd-1", dict(PAYLOAD), NOW, expected_version=1
+            )
+
+    def test_read_out_of_scope_product_looks_not_found(self):
+        self.write_mapping(mapping_entries() + [bob_entry()])
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        # Bob's grant covers factorist too here; use an alice-only product
+        # collision instead: bob creates in other-product, alice (scoped to
+        # factorist only) must not learn it exists.
+        store.create_request(
+            self.actor("os:bob"),
+            "cmd-b1",
+            {"request_id": "RB", "product_id": "other-product", "title": "Bob only"},
+            NOW,
+        )
+        with self.assertRaises(NotFound):
+            store.get_request(self.actor(), "RB", NOW)
+
+    def test_create_collision_across_products_hides_version(self):
+        self.write_mapping(mapping_entries() + [bob_entry()])
+        store = self.open_store()
+        store.create_request(
+            self.actor("os:bob"),
+            "cmd-b1",
+            {"request_id": "RB", "product_id": "other-product", "title": "Bob only"},
+            NOW,
+        )
+        with self.assertRaises(Forbidden) as ctx:
+            store.create_request(
+                self.actor(),
+                "cmd-1",
+                {"request_id": "RB", "product_id": "factorist", "title": "Collision"},
+                NOW,
+            )
+        self.assertNotIn("current_version", ctx.exception.fields)
+
+    def test_facts_are_immutable_via_sql(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        with self.assertRaises(sqlite3.Error):
+            store._conn.execute("UPDATE facts SET actor_id = 'mallory'")
+        with self.assertRaises(sqlite3.Error):
+            store._conn.execute("DELETE FROM facts")
+
+    def test_mapping_validation_rejects_duplicates_and_bad_expiry(self):
+        self.write_mapping(mapping_entries() + mapping_entries())
+        with self.assertRaises(InvalidPayload):
+            load_mapping(self.mapping_path)
+        self.write_mapping(mapping_entries(expires_at="not-a-time"))
+        with self.assertRaises(InvalidPayload):
+            load_mapping(self.mapping_path)
 
     def test_replay_rechecks_authorization_after_revocation(self):
         store = self.open_store()
@@ -212,6 +336,8 @@ class CrashAtomicityTest(StoreTestCase):
                 store = RequestStore(db, fault_hook=self._crashing_hook(point))
                 with self.assertRaises(RuntimeError):
                     store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+                # The transaction was rolled back, not left dangling.
+                self.assertFalse(store._conn.in_transaction)
                 store.close()
 
                 reopened = RequestStore(db)
@@ -224,6 +350,40 @@ class CrashAtomicityTest(StoreTestCase):
                 self.assertFalse(outcome["replayed"])
                 self.assertEqual(len(reopened.list_facts()), 1)
                 reopened.close()
+
+
+class ConcurrencyTest(StoreTestCase):
+    def test_concurrent_duplicate_commands_mutate_once(self):
+        barrier = threading.Barrier(2)
+        outcomes = []
+        errors = []
+
+        def worker():
+            store = RequestStore(self.db)
+            try:
+                barrier.wait(timeout=10)
+                outcomes.append(
+                    store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+                )
+            except BaseException as exc:  # noqa: BLE001 - asserted below
+                errors.append(exc)
+            finally:
+                store.close()
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(
+            sorted(o["replayed"] for o in outcomes), [False, True]
+        )
+        store = self.open_store()
+        self.assertEqual(len(store.list_facts()), 1)
+        self.assertEqual(len(store.list_pending_operations()), 1)
 
 
 class CliTest(StoreTestCase):
@@ -280,6 +440,11 @@ class CliTest(StoreTestCase):
         )
         self.assertEqual(forged.returncode, 2)
         self.assertEqual(json.loads(forged.stdout)["code"], "unknown_principal")
+        # The forged-identity attempt is durably audited.
+        store = self.open_store()
+        self.assertIn(
+            "unknown_principal", [row["code"] for row in store.list_audit()]
+        )
 
 
 if __name__ == "__main__":

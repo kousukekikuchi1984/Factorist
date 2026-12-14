@@ -11,14 +11,14 @@ stdout), 1 usage/IO errors. Results are single-line JSON documents.
 import argparse
 import getpass
 import json
+import sqlite3
 import sys
 from datetime import datetime, timezone
-from pathlib import Path
 
 from .store import (
-    InvalidPayload,
     RequestStore,
     StoreError,
+    UnknownPrincipal,
     load_mapping,
     resolve_principal,
 )
@@ -51,6 +51,7 @@ def main(argv=None):
     create.add_argument("--title", required=True)
     create.add_argument("--expected-version", type=int, default=0)
     create.add_argument("--correlation-id", default=None)
+    create.add_argument("--reason", default=None)
 
     read = sub.add_parser("read", help="read a request by ID at its recorded sequence")
     read.add_argument("--request-id", required=True)
@@ -59,14 +60,26 @@ def main(argv=None):
     now = _now()
     try:
         mapping = load_mapping(args.mapping)
-        actor = resolve_principal(mapping, args.external_id)
     except (OSError, ValueError, KeyError) as exc:
         return _emit({"ok": False, "code": "invalid_mapping", "detail": str(exc)}, 2)
     except StoreError as exc:
         return _emit({"ok": False, "code": exc.code, "detail": exc.detail, **exc.fields}, 2)
 
-    store = RequestStore(args.db)
+    audit_command = (
+        args.command_id if args.command == "create-request" else f"read:{args.request_id}"
+    )
     try:
+        store = RequestStore(args.db)
+    except sqlite3.Error as exc:
+        return _emit({"ok": False, "code": "store_error", "detail": str(exc)}, 1)
+    try:
+        try:
+            actor = resolve_principal(mapping, args.external_id)
+        except UnknownPrincipal:
+            store.audit_external_denial(
+                args.external_id, audit_command, UnknownPrincipal.code, now
+            )
+            raise
         if args.command == "create-request":
             outcome = store.create_request(
                 actor,
@@ -79,11 +92,14 @@ def main(argv=None):
                 now,
                 expected_version=args.expected_version,
                 correlation_id=args.correlation_id,
+                reason=args.reason,
             )
         else:
             outcome = store.get_request(actor, args.request_id, now)
     except StoreError as exc:
         return _emit({"ok": False, "code": exc.code, "detail": exc.detail, **exc.fields}, 2)
+    except sqlite3.Error as exc:
+        return _emit({"ok": False, "code": "store_error", "detail": str(exc)}, 1)
     finally:
         store.close()
     return _emit({"ok": True, **outcome}, 0)

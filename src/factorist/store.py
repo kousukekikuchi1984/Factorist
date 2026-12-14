@@ -21,7 +21,10 @@ Identity rules:
   public identifiers and grant scopes.
 
 Denials are appended to a protected audit table without payload
-contents (digests and codes only).
+contents (identifiers and codes only). Correlation IDs and reasons
+are tracing metadata: they are recorded on facts but are not part
+of the payload digest, so an authorized replay may carry a new
+correlation ID and still returns the original outcome.
 """
 
 import hashlib
@@ -102,14 +105,46 @@ class ResolvedPrincipal:
     products: frozenset
     expires_at: str | None
     revoked: bool
+    # Carried for later steps (P04+); recorded now so the mapping
+    # schema does not need a breaking change when enforcement lands.
+    data_classes: frozenset = frozenset()
+    paths: tuple = ()
+    spend_limit: str | None = None
+    delegator: str | None = None
 
 
 def load_mapping(path):
-    """Load the operator-controlled principal mapping (no secrets)."""
+    """Load and validate the operator principal mapping (no secrets).
+
+    Rejects duplicate external IDs (identities are never recycled),
+    missing required fields, wrongly typed scopes, and unparseable
+    expiry timestamps (naive timestamps are read as UTC).
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     entries = data.get("principals")
     if not isinstance(entries, list):
         raise InvalidPayload("mapping must contain a principals list")
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise InvalidPayload("mapping entries must be objects")
+        for field in ("external_id", "principal_id", "grant_id"):
+            if not (isinstance(entry.get(field), str) and entry[field].strip()):
+                raise InvalidPayload(f"mapping entry requires non-empty {field}")
+        if entry["external_id"] in seen:
+            raise InvalidPayload(f"duplicate external_id {entry['external_id']!r}")
+        seen.add(entry["external_id"])
+        for field in ("operations", "products", "data_classes", "paths"):
+            value = entry.get(field, [])
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise InvalidPayload(f"mapping {field} must be a list of strings")
+        if entry.get("expires_at") is not None:
+            try:
+                parse_time(entry["expires_at"])
+            except ValueError as exc:
+                raise InvalidPayload(
+                    f"mapping expires_at is not a valid timestamp: {entry['expires_at']!r}"
+                ) from exc
     return entries
 
 
@@ -130,6 +165,10 @@ def resolve_principal(mapping, external_id):
                 products=frozenset(entry.get("products", [])),
                 expires_at=entry.get("expires_at"),
                 revoked=bool(entry.get("revoked", False)),
+                data_classes=frozenset(entry.get("data_classes", [])),
+                paths=tuple(entry.get("paths", [])),
+                spend_limit=entry.get("spend_limit"),
+                delegator=entry.get("delegator"),
             )
     raise UnknownPrincipal(f"no principal mapped for external identity {external_id!r}")
 
@@ -174,14 +213,20 @@ CREATE TABLE IF NOT EXISTS facts (
     request_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     actor_id TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
     correlation_id TEXT NOT NULL,
     payload_digest TEXT NOT NULL,
     before_version INTEGER NOT NULL,
     after_version INTEGER NOT NULL,
+    reason TEXT,
     created_at TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS facts_no_update BEFORE UPDATE ON facts
+BEGIN SELECT RAISE(ABORT, 'facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS facts_no_delete BEFORE DELETE ON facts
+BEGIN SELECT RAISE(ABORT, 'facts are immutable'); END;
 CREATE TABLE IF NOT EXISTS pending_operations (
     operation_id TEXT PRIMARY KEY,
     operation_type TEXT NOT NULL,
@@ -208,6 +253,10 @@ CREATE TABLE IF NOT EXISTS audit (
     command_id TEXT NOT NULL,
     code TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
+BEGIN SELECT RAISE(ABORT, 'audit is immutable'); END;
 """
 
 PAYLOAD_FIELDS = {"request_id", "product_id", "title"}
@@ -225,7 +274,11 @@ class RequestStore:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.execute("PRAGMA foreign_keys=ON")
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.executescript(SCHEMA)
+        version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            self._conn.execute("PRAGMA user_version=1")
 
     def close(self):
         self._conn.close()
@@ -245,6 +298,10 @@ class RequestStore:
             " VALUES (?, ?, ?, ?, ?)",
             (format_time(now), external_id, principal_id or "unresolved", command_id, code),
         )
+
+    def audit_external_denial(self, external_id, command_id, code, now):
+        """Record a denial whose principal could not be resolved (CLI path)."""
+        self._audit_denial(external_id, None, command_id, code, format_time(now))
 
     def _deny(self, actor, command_id, now, error):
         self._audit_denial(
@@ -266,14 +323,19 @@ class RequestStore:
         now,
         expected_version=0,
         correlation_id=None,
+        reason=None,
     ):
         """Create a request in one transaction (current row + fact + pending op).
 
         Identical authorized replays return the original outcome with
-        ``replayed: True`` and write nothing. Returns a dict with
-        request_id, version, sequence, head_sequence, replayed.
+        ``replayed: True`` and write nothing; the replayed outcome's
+        ``head_sequence`` is the stored outcome sequence, not a live
+        read. Returns a dict with request_id, version, sequence,
+        head_sequence, replayed.
         """
         correlation_id = correlation_id or command_id
+        if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+            raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
         try:
             self._validate_create_payload(payload)
             authorize(actor, "create_request", payload["product_id"], now)
@@ -304,17 +366,26 @@ class RequestStore:
                     "request_id": seen["request_id"],
                     "version": seen["outcome_version"],
                     "sequence": seen["outcome_sequence"],
-                    "head_sequence": self._head_sequence(),
+                    "head_sequence": seen["outcome_sequence"],
                     "replayed": True,
                 }
                 conn.execute("COMMIT")
                 return outcome
 
             existing = conn.execute(
-                "SELECT version FROM requests WHERE request_id = ?",
+                "SELECT product_id, version FROM requests WHERE request_id = ?",
                 (payload["request_id"],),
             ).fetchone()
             current_version = existing["version"] if existing else 0
+            if existing is not None and existing["product_id"] not in actor.products:
+                # Do not leak existence/version across product scopes.
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor,
+                    command_id,
+                    now,
+                    Forbidden("request_id conflicts with an existing request"),
+                )
             if existing is not None:
                 conn.execute("ROLLBACK")
                 if expected_version != current_version:
@@ -356,16 +427,19 @@ class RequestStore:
             )
             self._fault_hook("after_request_insert")
             cursor = conn.execute(
-                "INSERT INTO facts (request_id, kind, actor_id, grant_id, command_id,"
-                " correlation_id, payload_digest, before_version, after_version, created_at)"
-                " VALUES (?, 'request_created', ?, ?, ?, ?, ?, 0, 1, ?)",
+                "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+                " command_id, correlation_id, payload_digest, before_version, after_version,"
+                " reason, created_at)"
+                " VALUES (?, 'request_created', ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)",
                 (
                     payload["request_id"],
                     actor.principal_id,
+                    actor.kind,
                     actor.grant_id,
                     command_id,
                     correlation_id,
                     digest,
+                    reason,
                     now_s,
                 ),
             )
@@ -384,19 +458,15 @@ class RequestStore:
             )
             self._fault_hook("before_commit")
             conn.execute("COMMIT")
-        except StoreError:
-            raise
-        except Exception:
-            try:
+        except BaseException:
+            if conn.in_transaction:
                 conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
             raise
         return {
             "request_id": payload["request_id"],
             "version": 1,
             "sequence": sequence,
-            "head_sequence": self._head_sequence(),
+            "head_sequence": sequence,
             "replayed": False,
         }
 
@@ -416,6 +486,8 @@ class RequestStore:
             value = payload.get(field)
             if not (isinstance(value, str) and value.strip()):
                 raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if len(value) > 200:
+                raise InvalidPayload(f"payload.{field} exceeds 200 characters")
 
     def get_request(self, actor, request_id, now):
         """Read a request by ID at its recorded sequence (grant-checked)."""
@@ -426,16 +498,11 @@ class RequestStore:
         row = self._conn.execute(
             "SELECT * FROM requests WHERE request_id = ?", (request_id,)
         ).fetchone()
-        if row is None:
+        if row is None or row["product_id"] not in actor.products:
+            # Uniform denial: out-of-scope existence is indistinguishable
+            # from absence.
             raise self._deny(
                 actor, f"read:{request_id}", now, NotFound(f"request {request_id} not found")
-            )
-        if row["product_id"] not in actor.products:
-            raise self._deny(
-                actor,
-                f"read:{request_id}",
-                now,
-                Forbidden(f"grant {actor.grant_id} is not scoped to product {row['product_id']!r}"),
             )
         last = self._conn.execute(
             "SELECT COALESCE(MAX(sequence), 0) AS seq FROM facts WHERE request_id = ?",
