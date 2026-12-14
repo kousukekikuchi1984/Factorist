@@ -20,6 +20,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .approvals import _digest as _approvals_digest
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -51,14 +52,50 @@ def _digest_file(path):
 
 
 def tree_snapshot(root):
-    """Map relative path -> sha256 for every file outside .git."""
+    """Map relative path -> content identity for every tree entry.
+
+    Regular files digest to sha256; symlinks record their target;
+    other types record their mode. ``.git`` is summarized as one
+    entry over HEAD/config/hooks so repository tampering is visible
+    without hashing the whole object store.
+    """
     root = Path(root)
     snapshot = {}
-    for path in sorted(root.rglob("*")):
-        if ".git" in path.relative_to(root).parts:
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        rel_dir = Path(dirpath).relative_to(root)
+        if ".git" in rel_dir.parts:
+            dirnames[:] = []
             continue
-        if path.is_file() and not path.is_symlink():
-            snapshot[path.relative_to(root).as_posix()] = _digest_file(path)
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        for name in list(dirnames):
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                snapshot[path.relative_to(root).as_posix()] = f"symlink:{os.readlink(path)}"
+                dirnames.remove(name)
+        for name in filenames:
+            path = Path(dirpath) / name
+            relative = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                snapshot[relative] = f"symlink:{os.readlink(path)}"
+            elif path.is_file():
+                snapshot[relative] = _digest_file(path)
+            else:
+                snapshot[relative] = f"other:{oct(path.lstat().st_mode)}"
+    git_dir = root / ".git"
+    if git_dir.is_dir():
+        digest = hashlib.sha256()
+        watched = [git_dir / "HEAD", git_dir / "config"]
+        hooks = git_dir / "hooks"
+        if hooks.is_dir():
+            watched.extend(sorted(p for p in hooks.rglob("*") if p.is_file()))
+        for path in watched:
+            if path.is_file() and not path.is_symlink():
+                digest.update(path.relative_to(root).as_posix().encode())
+                digest.update(path.read_bytes())
+        snapshot[".git"] = digest.hexdigest()
+    elif git_dir.is_file():
+        snapshot[".git"] = _digest_file(git_dir)
     return snapshot
 
 
@@ -79,7 +116,10 @@ def _git(root, args):
 
 def _path_allowed(path, allowed):
     for entry in allowed:
-        if path == entry or path.startswith(entry.rstrip("/") + "/"):
+        if entry.endswith("/"):
+            if path.startswith(entry):
+                return True
+        elif path == entry:
             return True
     return False
 
@@ -88,11 +128,13 @@ class ExecutionService:
     def __init__(self, store, delegist_adapter, target_root, adapter_executable_path, workspaces_root):
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
+        # Roots are resolved absolute: HOME/PATH handed to the adapter
+        # must not depend on the worker's cwd.
         self.store = store
         self.adapter = delegist_adapter
-        self.target_root = Path(target_root)
-        self.adapter_executable_path = Path(adapter_executable_path)
-        self.workspaces_root = Path(workspaces_root)
+        self.target_root = Path(target_root).resolve()
+        self.adapter_executable_path = Path(adapter_executable_path).resolve()
+        self.workspaces_root = Path(workspaces_root).resolve()
 
     def execute(self, actor, command_id, payload, now, reason=None):
         if not isinstance(payload, dict):
@@ -139,6 +181,21 @@ class ExecutionService:
             raise self.store._deny(
                 actor, command_id, now, NotFound("admission not found")
             )
+        plan = self.store.get_plan(actor, payload["plan_id"], now)
+        target = payload.get("target")
+        if not isinstance(target, dict):
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.target {repo, base_commit} is required"),
+            )
+        if _approvals_digest({"target": target}) != plan["target_digest"]:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "target does not match the approved plan target",
+                    reason="target_mismatch",
+                ),
+            )
         selector = payload.get("selector") or admission["selector"]
         if selector != admission["selector"]:
             raise self.store._deny(
@@ -174,15 +231,22 @@ class ExecutionService:
                 actor, command_id, now,
                 DuplicateRequest("an attempt already exists for this work item"),
             )
-        expected_base = payload.get("expected_base_commit")
+        expected_base = target.get("base_commit")
         if not (
             isinstance(expected_base, str)
             and HEX.match(expected_base)
             and len(expected_base) in (40, 64)
+            and isinstance(target.get("repo"), str)
+            and target["repo"].strip()
         ):
             raise self.store._deny(
                 actor, command_id, now,
-                InvalidPayload("payload.expected_base_commit must be a full commit ID"),
+                InvalidPayload("payload.target.base_commit must be a full commit ID"),
+            )
+        if payload.get("expected_base_commit") not in (None, expected_base):
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.expected_base_commit disagrees with payload.target"),
             )
         code, head, _err = _git(self.target_root, ["rev-parse", "HEAD"])
         if code != 0:
@@ -204,7 +268,9 @@ class ExecutionService:
                 actor, command_id, now,
                 AdmissionDenied("trial target is not clean", reason="target_not_clean"),
             )
-        allowed_paths = payload.get("allowed_paths") or []
+        allowed_paths = payload.get("allowed_paths")
+        if allowed_paths is None:
+            allowed_paths = []
         if not isinstance(allowed_paths, list) or not all(
             isinstance(p, str) and p.strip() for p in allowed_paths
         ):
@@ -230,7 +296,35 @@ class ExecutionService:
                     reason="adapter_not_configured",
                 ),
             )
-        attempt_key = re.sub(r"[^A-Za-z0-9._-]", "-", f"{payload['plan_id']}-{payload['work_id']}")
+        # Validate everything fallible before creating the workspace, so
+        # a pre-launch failure never bricks the work item.
+        prompt_text = payload.get("prompt")
+        if prompt_text is not None and not isinstance(prompt_text, str):
+            raise self.store._deny(
+                actor, command_id, now,
+                InvalidPayload("payload.prompt must be a string"),
+            )
+        if not self.adapter_executable_path.is_file():
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "adapter executable is not configured or missing",
+                    reason="adapter_not_configured",
+                ),
+            )
+        adapter_name = admission["adapter_executable"]
+        if Path(adapter_name).name != adapter_name or adapter_name in ("", ".", ".."):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "adapter executable name is unsafe", reason="adapter_not_configured"
+                ),
+            )
+        attempt_key = re.sub(
+            r"[^A-Za-z0-9._-]", "-", f"{payload['plan_id']}-{payload['work_id']}"
+        ) + "-" + hashlib.sha256(
+            f"{payload['plan_id']}|{payload['work_id']}".encode()
+        ).hexdigest()[:8]
         attempt_root = self.workspaces_root / attempt_key
         if attempt_root.exists():
             raise self.store._deny(
@@ -240,40 +334,79 @@ class ExecutionService:
         worker = attempt_root / "worker"
         home = attempt_root / "home"
         bin_dir = attempt_root / "bin"
-        self.workspaces_root.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(self.target_root, worker)
-        home.mkdir(parents=True)
-        bin_dir.mkdir(parents=True)
-        adapter_copy = bin_dir / admission["adapter_executable"]
-        shutil.copy2(self.adapter_executable_path, adapter_copy)
-        adapter_copy.chmod(0o755)
-        prompt_path = attempt_root / "prompt.txt"
-        prompt_text = payload.get("prompt") or (
-            "Implement the approved change in this isolated copy. "
-            f"Only modify: {', '.join(allowed_paths) or '(nothing)'}.\n"
-            "Preserve full commit IDs in storage.\n"
-        )
-        prompt_path.write_text(prompt_text, encoding="utf-8")
-
-        before = tree_snapshot(worker)
-        prepared = self.store.create_attempt_prepared(
-            actor,
-            command_id,
-            {
-                "admission_id": admission["admission_id"],
-                "intent_id": intent["intent_id"],
-                "request_id": admission["request_id"],
-                "plan_id": payload["plan_id"],
-                "work_id": payload["work_id"],
-                "product_id": payload["product_id"],
-                "selector": selector,
-                "tree_digest_before": _tree_digest(before),
-            },
-            now,
-            reason=reason,
-            command_digest=caller_digest,
-        )
+        prepared = None
+        try:
+            self.workspaces_root.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(self.target_root, worker)
+            home.mkdir(parents=True)
+            bin_dir.mkdir(parents=True)
+            adapter_copy = bin_dir / adapter_name
+            shutil.copy2(self.adapter_executable_path, adapter_copy)
+            adapter_copy.chmod(0o755)
+            prompt_path = attempt_root / "prompt.txt"
+            prompt_path.write_text(
+                prompt_text
+                or (
+                    "Implement the approved change in this isolated copy. "
+                    f"Only modify: {', '.join(allowed_paths) or '(nothing)'}.\n"
+                    "Preserve full commit IDs in storage.\n"
+                ),
+                encoding="utf-8",
+            )
+            before = tree_snapshot(worker)
+            prepared = self.store.create_attempt_prepared(
+                actor,
+                command_id,
+                {
+                    "admission_id": admission["admission_id"],
+                    "intent_id": intent["intent_id"],
+                    "request_id": admission["request_id"],
+                    "plan_id": payload["plan_id"],
+                    "work_id": payload["work_id"],
+                    "product_id": payload["product_id"],
+                    "selector": selector,
+                    "tree_digest_before": _tree_digest(before),
+                },
+                now,
+                reason=reason,
+                command_digest=caller_digest,
+            )
+        except BaseException:
+            if prepared is None:
+                shutil.rmtree(attempt_root, ignore_errors=True)
+            raise
+        if prepared.get("replayed"):
+            current = self.store.attempt_by_sequence(prepared["sequence"])
+            return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
+        # Stop-flag recheck immediately before crossing the boundary.
+        if self.store.is_paused(payload["product_id"]):
+            after = tree_snapshot(worker)
+            return {
+                **self.store.classify_attempt(
+                    actor,
+                    attempt_id,
+                    {
+                        "product_id": payload["product_id"],
+                        "state": "held",
+                        "receipt_status": "unknown",
+                        "dispatcher_exit": None,
+                        "adapter_exit": None,
+                        "receipt_digest": None,
+                        "report_ref": None,
+                        "report_digest": None,
+                        "identity_evidence": "missing",
+                        "tree_digest_after": _tree_digest(after),
+                        "patch_digest": _tree_digest(after),
+                        "patch_paths": [],
+                        "hold_reasons": ["paused_before_launch"],
+                    },
+                    now,
+                    reason=reason,
+                ),
+                "launches": 0,
+                "unauthorized_paths": [],
+            }
 
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
@@ -327,11 +460,22 @@ class ExecutionService:
                 adapter_exit = receipt_exit
         substitution = False
         raw_ref = receipt.get("report") if receipt else None
+        report = None
         if isinstance(raw_ref, str) and raw_ref and not Path(raw_ref).is_absolute():
-            candidate = (home / raw_ref).resolve()
-            if not (candidate.is_relative_to(home.resolve()) and candidate.is_file()):
-                # Delegist stores reports under its platform data dir
-                # inside HOME; match by the ref's trailing path parts.
+            # Prefer the platform data directory Delegist actually
+            # writes to; fall back to a HOME-relative suffix search.
+            ordered_candidates = [
+                home / raw_ref,
+                home / ".local" / "share" / "delegist" / raw_ref,
+                home / ".config" / "delegist" / raw_ref,
+            ]
+            candidate = None
+            for option in ordered_candidates:
+                resolved = option.resolve()
+                if resolved.is_relative_to(home.resolve()) and resolved.is_file():
+                    candidate = resolved
+                    break
+            if candidate is None:
                 suffix = Path(raw_ref)
                 matches = sorted(
                     p
@@ -340,11 +484,11 @@ class ExecutionService:
                     and p.resolve().is_relative_to(home.resolve())
                     and str(p).endswith(str(suffix))
                 )
-                candidate = matches[0].resolve() if matches else candidate
-            if candidate.is_relative_to(home.resolve()) and candidate.is_file():
+                candidate = matches[0].resolve() if matches else None
+            if candidate is not None and candidate.stat().st_size <= 1024 * 1024:
                 data = candidate.read_bytes()
                 if len(data) <= 1024 * 1024:
-                    report_ref = raw_ref
+                    report_ref = candidate.relative_to(home.resolve()).as_posix()
                     report_digest = hashlib.sha256(data).hexdigest()
                     try:
                         report = json.loads(data.decode("utf-8"))
@@ -353,9 +497,13 @@ class ExecutionService:
                     if isinstance(report, dict):
                         identity = "present"
                         if adapter_exit is None:
-                            exit_code_value = report.get("exit_code")
-                            if isinstance(exit_code_value, int) and not isinstance(exit_code_value, bool):
-                                adapter_exit = exit_code_value
+                            for field in ("adapter_exit", "acpx_exit", "exit_code"):
+                                exit_code_value = report.get(field)
+                                if isinstance(exit_code_value, int) and not isinstance(
+                                    exit_code_value, bool
+                                ):
+                                    adapter_exit = exit_code_value
+                                    break
                         model_selection = report.get("model_selection") or {}
                         if isinstance(model_selection, dict):
                             if model_selection.get("requested") not in (None, selector):
@@ -369,6 +517,23 @@ class ExecutionService:
                         usage = report.get("worker_usage") or {}
                         if isinstance(usage, dict) and usage.get("requested_model") not in (None, selector):
                             substitution = True
+
+        # Contradictory receipt/report evidence is unknown, never completed.
+        report_status = report.get("status") if isinstance(report, dict) else None
+        receipt_exit = receipt.get("exit_code") if receipt else None
+        receipt_exit_valid = isinstance(receipt_exit, int) and not isinstance(
+            receipt_exit, bool
+        )
+        if (
+            isinstance(report_status, str)
+            and status is not None
+            and report_status != status
+        ) or (
+            receipt_exit_valid
+            and status in RECEIPT_EXIT
+            and ((status == "completed") != (receipt_exit == 0))
+        ):
+            execution = "unknown"
 
         after = tree_snapshot(worker)
         changed = sorted(

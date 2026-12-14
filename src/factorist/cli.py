@@ -375,7 +375,7 @@ def main(argv=None):
                 actor, args.command_id, _load_payload_file(args.payload_file), now,
                 reason=args.reason,
             )
-            if outcome.get("state") == "held":
+            if outcome.get("state") in ("held", "failed"):
                 outcome = {**outcome, "ok": False}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)

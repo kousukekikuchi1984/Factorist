@@ -62,9 +62,15 @@ class FakeDelegist:
     """Simulates Delegist + mock ACP: edits cwd files per scenario."""
 
     def __init__(self, binary, log_path, modifies=None, receipt=None,
-                 report=None, exit_code=0, stdout_override=None):
+                 report=None, exit_code=0, stdout_override=None,
+                 report_layout="direct", decoy_report=False, symlink=None,
+                 git_hook=False):
         self.binary = str(binary)
         self.log_path = Path(log_path)
+        self.report_layout = report_layout
+        self.decoy_report = decoy_report
+        self.symlink = symlink
+        self.git_hook = git_hook
         self.modifies = modifies or {"scripts/validate_manifest.py": "# patched\n"}
         self.receipt = receipt if receipt is not None else {
             "status": "completed",
@@ -96,10 +102,38 @@ class FakeDelegist:
                 target.unlink(missing_ok=True)
             else:
                 target.write_text(content, encoding="utf-8")
+        if self.symlink is not None:
+            relative, target = self.symlink
+            link_path = cwd / relative
+            link_path.parent.mkdir(parents=True, exist_ok=True)
+            link_path.symlink_to(target)
+        if self.git_hook:
+            hook_path = cwd / ".git" / "hooks" / "pre-commit"
+            hook_path.parent.mkdir(parents=True, exist_ok=True)
+            hook_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         if self.report is not None and self.receipt.get("report"):
-            report_path = home / self.receipt["report"]
+            if self.report_layout == "platform":
+                report_path = home / ".local" / "share" / "delegist" / self.receipt["report"]
+            else:
+                report_path = home / self.receipt["report"]
             report_path.parent.mkdir(parents=True, exist_ok=True)
             report_path.write_text(json.dumps(self.report), encoding="utf-8")
+            if self.decoy_report:
+                decoy = home / ".config" / "delegist" / self.receipt["report"]
+                decoy.parent.mkdir(parents=True, exist_ok=True)
+                decoy.write_text(
+                    json.dumps(
+                        {
+                            "model_selection": {
+                                "requested": "demo/m",
+                                "selected_after": "demo/m",
+                                "compliance": "compliant",
+                            },
+                            "exit_code": 0,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
         stdout = self.stdout_override
         if stdout is None:
             stdout = json.dumps(self.receipt)
@@ -256,6 +290,7 @@ class ExecutionTestCase(unittest.TestCase):
             "product_id": "factorist",
             "selector": "demo/m",
             "expected_base_commit": self.base_commit,
+            "target": {"repo": "factorist", "base_commit": self.base_commit},
             "allowed_paths": ["scripts/validate_manifest.py"],
         }
         payload.update(overrides)
@@ -374,10 +409,132 @@ class ExecutionTestCase(unittest.TestCase):
             self.service.execute(
                 self.actor(),
                 "cmd-exec-base",
-                self.execute_payload(expected_base_commit="0" * 64),
+                self.execute_payload(
+                    expected_base_commit="0" * 40,
+                    target={"repo": "factorist", "base_commit": "0" * 40},
+                ),
                 NOW,
             )
-        self.assertEqual(ctx.exception.fields["reason"], "base_commit_mismatch")
+        self.assertEqual(ctx.exception.fields["reason"], "target_mismatch")
+        self.assertEqual(self.launches(), 0)
+
+    def test_symlink_and_git_hook_changes_held(self):
+        outside = Path(self.tmp.name) / "outside.txt"
+        outside.write_text("outside\n", encoding="utf-8")
+        self.fake.symlink = ("link-out", str(outside))
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-link", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("link-out", outcome["patch_paths"])
+
+    def test_git_hook_tamper_held(self):
+        self.fake.git_hook = True
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-hook", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn(".git", outcome["patch_paths"])
+
+    def test_allowed_file_prefix_trick_held(self):
+        self.fake.modifies = {
+            "scripts/validate_manifest.py": None,
+            "scripts/validate_manifest.py/evil.py": "evil\n",
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-prefix", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn(
+            "scripts/validate_manifest.py/evil.py", outcome["unauthorized_paths"]
+        )
+
+    def test_contradictory_report_status_held_unknown(self):
+        self.fake.report = {
+            "status": "failed",
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_after": "demo/m",
+                "compliance": "compliant",
+            },
+            "exit_code": 0,
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-contra", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("unknown_outcome", outcome["hold_reasons"])
+
+    def test_platform_report_layout_preferred_over_decoy(self):
+        self.fake.report_layout = "platform"
+        self.fake.decoy_report = True
+        self.fake.report = {
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_after": "demo/other",
+                "compliance": "compliant",
+            },
+            "exit_code": 0,
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-platform", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("model_substitution", outcome["hold_reasons"])
+        self.assertTrue(
+            outcome["report_ref"].startswith(".local/share/delegist/"),
+            outcome["report_ref"],
+        )
+
+    def test_target_mismatch_denied_before_launch(self):
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.execute(
+                self.actor(),
+                "cmd-exec-target",
+                self.execute_payload(
+                    target={"repo": "factorist", "base_commit": "0" * 40}
+                ),
+                NOW,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "target_mismatch")
+        self.assertEqual(self.launches(), 0)
+
+    def test_bad_prompt_does_not_brick_work_item(self):
+        from factorist.store import InvalidPayload
+
+        with self.assertRaises(InvalidPayload):
+            self.service.execute(
+                self.actor(),
+                "cmd-exec-badprompt",
+                self.execute_payload(prompt=123),
+                NOW,
+            )
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-badprompt", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+
+    def test_pause_rechecked_after_prepared(self):
+        store = self.store
+
+        def hook(point):
+            if point == "before_commit":
+                store._conn.execute(
+                    "INSERT INTO pauses (product_id, paused, updated_by, updated_at)"
+                    " VALUES ('factorist', 1, 'hook', '2026-01-01T00:00:00Z')"
+                    " ON CONFLICT(product_id) DO UPDATE SET paused = 1"
+                )
+
+        original = store._fault_hook
+        store._fault_hook = hook
+        try:
+            outcome = self.service.execute(
+                self.actor(), "cmd-exec-pausecheck", self.execute_payload(), NOW
+            )
+        finally:
+            store._fault_hook = original
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("paused_before_launch", outcome["hold_reasons"])
         self.assertEqual(self.launches(), 0)
 
     def test_second_execute_new_command_rejected_duplicate(self):

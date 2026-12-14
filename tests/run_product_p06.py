@@ -223,6 +223,7 @@ def main(argv):
                 "product_id": "factorist",
                 "selector": "demo/m",
                 "expected_base_commit": base_commit,
+                "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["greeting.txt"],
                 "prompt": "Write the greeting file.\n",
             }
