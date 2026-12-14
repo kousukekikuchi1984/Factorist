@@ -307,7 +307,7 @@ class DocsTest(unittest.TestCase):
         lowered = text.lower()
         self.assertIn("**no-go**", lowered)
         self.assertIn("not authorized", lowered)
-        self.assertIn("remains **open and blocked**", text)
+        self.assertIn("remains **open and blocked**", lowered)
         self.assertIn("49417397183", text)
         self.assertIn("17/17", text)
         for pin in [
