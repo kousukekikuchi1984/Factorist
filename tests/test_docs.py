@@ -10,6 +10,7 @@ DOCS = [
     "workspace/README.md",
     "docs/limited-trial-runbook.md",
     "docs/trial-decision-record.md",
+    "docs/real-agent-gap-assessment.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -158,6 +159,48 @@ class DocsTest(unittest.TestCase):
         self.assertIn("no-go", incomplete)
         self.assertIn("not an authorization", record)
         self.assertIn("synthetic example", record)
+
+    def test_gap_assessment_covers_seams_handoffs_and_limits(self):
+        text = read("docs/real-agent-gap-assessment.md")
+        lowered = text.lower()
+        # Handoff map must carry every boundary column and every stage.
+        for column in [
+            "identity boundary",
+            "process boundary",
+            "filesystem boundary",
+            "network boundary",
+            "enforced by",
+        ]:
+            self.assertIn(column, lowered, column)
+        for stage in [
+            "authorized evidence",
+            "proposal",
+            "admission",
+            "execution",
+            "verification",
+            "replacement actor",
+        ]:
+            self.assertIn(stage, lowered, stage)
+        # Each seam names its owner, a reproducer, and route status.
+        for seam in [
+            "reasoning participant seam",
+            "coding agent seam",
+            "identity seam",
+            "filesystem seam",
+            "network seam",
+        ]:
+            self.assertIn(seam, lowered, seam)
+        self.assertIn("owner:", lowered)
+        self.assertIn("reproducer:", lowered)
+        self.assertIn("unresolved route", lowered)
+        self.assertIn("no route", lowered)
+        # Offline doubles and remaining human checks are distinguished.
+        self.assertIn("scriptedparticipant", lowered)
+        self.assertIn("mock acp", lowered)
+        self.assertIn("usability", lowered)
+        self.assertIn("untested", lowered)
+        self.assertIn("what a mock cannot prove", lowered)
+        self.assertIn("offline validation procedure", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

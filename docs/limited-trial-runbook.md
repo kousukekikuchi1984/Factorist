@@ -45,6 +45,10 @@ commit `28823e8`; the recommended baseline configuration in
 for a trial; do not inherit earlier passes when any component,
 fixture, or verifier change is involved.
 
+A seam-by-seam assessment of replacing the rehearsal doubles with
+real participants (without connecting to any provider) lives in
+[real-agent gap assessment](real-agent-gap-assessment.md).
+
 ## Open questions (not proven by simulated results)
 
 These are explicitly **not** established by the offline evidence and
