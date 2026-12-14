@@ -142,6 +142,60 @@ class NormalizeTest(unittest.TestCase):
             metrics["computed_total_tokens"]["status"], "unavailable"
         )
 
+    def test_invalid_counter_is_unavailable_not_zero(self):
+        # P12-C: unknown/invalid must never collapse to measured 0.
+        metrics, _ = normalize_worker_usage(
+            {
+                "completeness": "reported",
+                "prompt_usage": {
+                    "counts": {
+                        "input_tokens": -1,
+                        "cached_input_tokens": True,
+                        "cached_output_tokens": None,
+                        "output_tokens": 1.5,
+                        "reasoning_tokens": 3,
+                        "total_tokens": 10,
+                    }
+                },
+            },
+            "codex",
+            NOW,
+        )
+        for name in ("input_tokens", "cache_read_tokens", "output_tokens"):
+            self.assertEqual(metrics[name]["status"], "unavailable", name)
+            self.assertEqual(metrics[name]["reason"], "invalid_counter", name)
+            self.assertIsNone(metrics[name]["value"], name)
+        self.assertEqual(
+            metrics["computed_total_tokens"]["status"], "unavailable"
+        )
+
+    def test_charge_and_entitlement_unsupported_from_worker_report(self):
+        metrics, _ = normalize_worker_usage(
+            {
+                "completeness": "reported",
+                "prompt_usage": {"counts": counts()},
+            },
+            "codex",
+            NOW,
+        )
+        for name in ("charge", "entitlement_consumed", "context_occupancy_tokens"):
+            self.assertEqual(metrics[name]["status"], "unsupported", name)
+            self.assertIsNone(metrics[name]["value"], name)
+        # A provider-billed measured zero charge is a different,
+        # recordable observation -- and validates as measured.
+        validate_metrics(
+            {
+                "charge": {
+                    "value": 0,
+                    "status": "measured",
+                    "unit": "currency",
+                    "scope": "provider:billing",
+                    "source": "provider-billing",
+                    "observed_at": NOW,
+                }
+            }
+        )
+
     def test_opencode_measured_reasoning_included_in_computed_total(self):
         metrics, _ = normalize_worker_usage(
             {

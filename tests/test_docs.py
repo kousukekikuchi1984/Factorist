@@ -11,6 +11,7 @@ DOCS = [
     "docs/limited-trial-runbook.md",
     "docs/trial-decision-record.md",
     "docs/real-agent-gap-assessment.md",
+    "docs/evidence-rules.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -226,6 +227,36 @@ class DocsTest(unittest.TestCase):
         self.assertIn("untested", lowered)
         self.assertIn("what a mock cannot prove", lowered)
         self.assertIn("offline validation procedure", lowered)
+
+    def test_evidence_rules_cover_matrix_reconciliation_and_divergences(self):
+        text = read("docs/evidence-rules.md")
+        lowered = text.lower()
+        for topic in [
+            "requested",
+            "selected",
+            "effective",
+            "approved account",
+            "observed account",
+            "selection_unenforceable",
+            "stale_facts",
+            "stale_snapshot",
+            "account_mismatch",
+            "model_substitution",
+            "missing_identity_evidence",
+            "observation-only",
+            "unknown ≠ zero",
+            "cached vs uncached",
+            "unsupported",
+            "reconciliation",
+            "stop rules",
+            "expected vs observed",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        # Every named divergence D1-D6 is documented as a blocker.
+        for marker in ["D1", "D2", "D3", "D4", "D5", "D6"]:
+            self.assertIn(f"**{marker} —", text, marker)
+        self.assertIn("no account lookup", lowered)
+        self.assertIn("unverified", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

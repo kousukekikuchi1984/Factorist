@@ -299,6 +299,77 @@ class BindingDenialTest(AdmissionTestCase):
         outcome = self.service.admit(self.actor(), "cmd-unenf", payload, NOW)
         self.assertEqual(outcome["reason"], "selection_unenforceable")
 
+    def test_observation_only_discovery_denied(self):
+        # exact_selection true but discovery does not support
+        # selection: observation-only routes are excluded (P12-C).
+        payload = self.admit_payload()
+        payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
+            "value"
+        ]["selection_supported"] = False
+        outcome = self.service.admit(self.actor(), "cmd-obs-only", payload, NOW)
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "selection_unenforceable")
+
+    def test_missing_exact_selection_denied(self):
+        payload = self.admit_payload()
+        del payload["allocist_input"]["resources"]["A"]["capabilities"][
+            "exact_selection"
+        ]
+        outcome = self.service.admit(self.actor(), "cmd-noexact", payload, NOW)
+        self.assertEqual(outcome["reason"], "selection_unenforceable")
+
+    def test_expired_discovery_facts_denied(self):
+        # Boundary: expires_at == evaluated_at is already stale.
+        payload = self.admit_payload()
+        payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
+            "expires_at"
+        ] = 100
+        outcome = self.service.admit(self.actor(), "cmd-expdisc", payload, NOW)
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "stale_facts")
+
+    def test_stale_snapshot_denied_when_configured(self):
+        service = AdmissionService(
+            self.store, self.fake, CATALOG, max_snapshot_age_seconds=10
+        )
+        outcome = service.admit(self.actor(), "cmd-stalesnap", self.admit_payload(), NOW)
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "stale_snapshot")
+
+    def test_binding_account_unchecked_without_required_account_characterization(self):
+        # DIVERGENCE D1/D2 (docs/evidence-rules.md): without an
+        # operator-supplied required_account, admission records
+        # whatever provider/account/model/profile the binding
+        # claims, even when they differ from the resource document.
+        # This characterizes current behavior; readiness rules
+        # require exclusion, so this is a documented blocker.
+        self.fake.response = (
+            0,
+            selected_decision(
+                provider="other-vendor",
+                account="other-acct",
+                model="other-model",
+                profile="other-profile",
+            ),
+            "",
+        )
+        outcome = self.admit()
+        self.assertTrue(outcome["admitted"])
+        admission = self.store.get_admission(
+            self.actor(), outcome["admission_id"], NOW
+        )
+        self.assertEqual(admission["account"], "other-acct")
+        self.assertEqual(admission["provider"], "other-vendor")
+
+    def test_missing_binding_provider_invalid(self):
+        decision = selected_decision()
+        del decision["outcome"]["binding"]["provider"]
+        self.fake.response = (0, decision, "")
+        outcome = self.admit()
+        self.assertEqual(outcome["outcome"], "invalid")
+        self.assertEqual(outcome["reason"], "malformed_decision")
+        self.assertFalse(outcome["admitted"])
+
 
 class PauseAndGrantTest(AdmissionTestCase):
     def test_pause_blocks_then_resume_admits(self):

@@ -398,6 +398,52 @@ class ExecutionTestCase(unittest.TestCase):
         self.assertEqual(outcome["state"], "held")
         self.assertIn("model_substitution", outcome["hold_reasons"])
 
+    def test_effective_model_mismatch_held(self):
+        self.fake.report = {
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_after": "demo/m",
+                "effective": "demo/other",
+                "first_effective_mismatch": True,
+                "compliance": "compliant",
+            },
+            "exit_code": 0,
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-effmismatch", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("model_substitution", outcome["hold_reasons"])
+
+    def test_usage_requested_model_mismatch_held(self):
+        self.fake.report = {
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_after": "demo/m",
+                "compliance": "compliant",
+            },
+            "worker_usage": {"requested_model": "demo/other"},
+            "exit_code": 0,
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-usagemismatch", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("model_substitution", outcome["hold_reasons"])
+
+    def test_report_without_model_selection_characterization(self):
+        # DIVERGENCE D4 (docs/evidence-rules.md): a present report
+        # with no model_selection at all currently completes,
+        # because absent fields compare equal to None. Readiness
+        # rules require identity fields to be present and matching;
+        # this characterizes current behavior as a blocker.
+        self.fake.report = {"exit_code": 0}
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-nomodelsel", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["identity_evidence"], "present")
+        self.assertEqual(outcome["state"], "completed")
+
     def test_unknown_receipt_held(self):
         self.fake.stdout_override = "not json at all"
         self.fake.exit_code = 2
