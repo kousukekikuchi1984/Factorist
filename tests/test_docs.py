@@ -13,6 +13,7 @@ DOCS = [
     "docs/real-agent-gap-assessment.md",
     "docs/evidence-rules.md",
     "docs/operator-walkthrough.md",
+    "docs/readiness-assessment.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -300,6 +301,39 @@ class DocsTest(unittest.TestCase):
             row = next(line for line in attestation.splitlines() if field in line)
             self.assertIn("`<pending>`", row, field)
         self.assertIn("not yet attested", attestation.lower())
+
+    def test_readiness_assessment_records_no_go_for_all_ten_gates(self):
+        text = read("docs/readiness-assessment.md")
+        lowered = text.lower()
+        self.assertIn("**no-go**", lowered)
+        self.assertIn("not authorized", lowered)
+        self.assertIn("remains **open and blocked**", text)
+        self.assertIn("49417397183", text)
+        self.assertIn("17/17", text)
+        for pin in [
+            "fafc9aabac3a890d990171e2d7a3becee2d7a40d447a06fe9a59742a31633e1a",
+            "891abe31e53b21dc17904e3a9c2707d5ab9d2d12",
+            "9f16babe48b06df74608a25d75dcba05d53d1bf5",
+            "57adbdc6992ee321625d9e90100f99367bf7f61c",
+            "6bc3407b8308499a9404fa3e326d29580c1afd17",
+        ]:
+            self.assertIn(pin, text, pin)
+        # All ten gates are mapped, and none is marked go/checked.
+        for gate in range(1, 11):
+            self.assertIn(f"| {gate} |", text, gate)
+        self.assertNotIn("| GO |", text)
+        self.assertNotIn("**GO**", text)
+        for topic in [
+            "manual negative test",
+            "unchecked gate blocks",
+            "pending",
+            "trial-decision-record.md",
+            "never cited as proof for a changed revision",
+            "untested",
+            "simulated controls",
+            "decisions reserved for humans",
+        ]:
+            self.assertIn(topic, lowered, topic)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
