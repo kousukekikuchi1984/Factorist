@@ -361,6 +361,42 @@ class HeldReconcileTest(ReconcileTestCase):
         self.assertTrue(draft["inspection"]["report_present"])
         self.assertFalse(draft["worker_missing"])
 
+    def test_unauthorized_reconcile_moves_nothing(self):
+        from factorist.store import Forbidden
+
+        admitted = self.admit("W1", "cmd-admit-w1")
+        self.fake.modifies = {"README.md": "tampered\n"}
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-1", self.execute_payload(admitted["admission_id"]), NOW
+        )
+        attempt_id = outcome["attempt_id"]
+        self.stop_contain_inspect(
+            attempt_id,
+            {
+                "launches": 1,
+                "descendants": [],
+                "changed_paths": ["README.md"],
+                "report_present": True,
+                "external_effects_checked": True,
+            },
+        )
+        with self.assertRaises(Forbidden):
+            self.service.reconcile(
+                self.actor("os:mallory"),
+                "cmd-reconcile-foreign",
+                attempt_id,
+                "quarantined",
+                NOW,
+            )
+        worker = (
+            self.service._attempt_root(self.plan_id, "W1", admitted["admission_id"])
+            / "worker"
+        )
+        self.assertTrue((worker / "README.md").exists())
+        self.assertFalse(
+            (self.service._attempt_root(self.plan_id, "W1", admitted["admission_id"]) / "quarantine").exists()
+        )
+
     def test_foreign_stop_rejected(self):
         admitted = self.admit("W1", "cmd-admit-w1")
         outcome = self.service.execute(

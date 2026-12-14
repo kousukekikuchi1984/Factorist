@@ -692,6 +692,11 @@ class ExecutionService:
                 changed = sorted(
                     p for p in set(before) | set(after) if before.get(p) != after.get(p)
                 )
+        if not worker_missing:
+            target_git = tree_snapshot(self.target_root).get(".git")
+            worker_git = tree_snapshot(worker).get(".git")
+            if target_git != worker_git and ".git" not in changed:
+                changed = sorted(changed + [".git"])
         home = attempt_root / "home"
         report_present = attempt.get("report_ref") is not None or (
             home.is_dir() and any(home.rglob("report.json"))
@@ -727,6 +732,11 @@ class ExecutionService:
         from .store import PrerequisiteMissing
 
         attempt = self.store.get_attempt(actor, attempt_id, now)
+        # Authorize before any filesystem side effect.
+        try:
+            authorize(actor, "reconcile_attempt", attempt["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
         readiness = self.store.reconcile_readiness(attempt_id, disposition=disposition)
         if not readiness.get("can_reconcile"):
             missing = (readiness.get("missing") or ["prerequisite"])[0]
@@ -760,6 +770,15 @@ class ExecutionService:
                     already = []
             attested = (attempt.get("inspection") or {}).get("changed_paths") or []
             move_set = sorted(set(attempt.get("patch_paths") or []) | set(attested))
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+
+            def persist_manifest():
+                manifest_path.write_text(
+                    json.dumps(sorted(set(already) | set(quarantined)), sort_keys=True)
+                    + "\n",
+                    encoding="utf-8",
+                )
+
             for relative in move_set:
                 if relative == ".git":
                     hooks = worker / ".git" / "hooks"
@@ -769,6 +788,7 @@ class ExecutionService:
                         shutil.move(str(hooks), str(destination))
                         if ".git" not in quarantined:
                             quarantined.append(".git")
+                            persist_manifest()
                     continue
                 source = worker / relative
                 destination = quarantine_dir / relative
@@ -777,11 +797,9 @@ class ExecutionService:
                     shutil.move(str(source), str(destination))
                     if relative not in quarantined:
                         quarantined.append(relative)
+                        persist_manifest()
             merged = sorted(set(already) | set(quarantined))
-            manifest_path.parent.mkdir(parents=True, exist_ok=True)
-            manifest_path.write_text(
-                json.dumps(merged, sort_keys=True) + "\n", encoding="utf-8"
-            )
+            persist_manifest()
             quarantined = merged
         outcome = self.store.reconcile_attempt(
             actor,
