@@ -13,10 +13,12 @@ import getpass
 import json
 import sqlite3
 import sys
+import uuid
 from datetime import datetime, timezone
 
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
+from .conversation import ConversationService
 from .store import (
     RequestStore,
     StoreError,
@@ -83,10 +85,31 @@ def main(argv=None):
     retrieve = sub.add_parser("retrieve-context", help="retrieve revision-bound authoritative context")
     retrieve.add_argument("--request-id", required=True)
 
+    post = sub.add_parser("post-message", help="append one conversation message")
+    post.add_argument("--command-id", required=True)
+    post.add_argument("--request-id", required=True)
+    post.add_argument("--product", required=True)
+    post.add_argument("--body", required=True)
+    post.add_argument("--proposal-id", default=None)
+
+    analyze = sub.add_parser("analyze", help="run a reasoning participant over scoped evidence")
+    analyze.add_argument("--command-id", required=True)
+    analyze.add_argument("--request-id", required=True)
+    analyze.add_argument("--question", required=True)
+    analyze.add_argument("--participant", default="scripted")
+
+    show = sub.add_parser("show-proposal", help="show one stored proposal with its evidence snapshot")
+    show.add_argument("--proposal-id", required=True)
+
+    converse = sub.add_parser("converse", help="terminal conversation loop (ask ..., exit)")
+    converse.add_argument("--request-id", required=True)
+    converse.add_argument("--product", required=True)
+    converse.add_argument("--participant", default="scripted")
+
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
     # Also accept adapter flags after the subcommand (either position).
-    for subparser in (init_ctx, retrieve):
+    for subparser in (init_ctx, retrieve, analyze, converse):
         for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
             subparser.add_argument(name, default=argparse.SUPPRESS)
 
@@ -101,8 +124,12 @@ def main(argv=None):
 
     if hasattr(args, "command_id"):
         audit_command = args.command_id
+    elif args.command == "show-proposal":
+        audit_command = f"proposal:{args.proposal_id}"
     elif args.command == "retrieve-context":
         audit_command = f"retrieve:{args.request_id}"
+    elif args.command == "converse":
+        audit_command = f"converse:{args.request_id}"
     else:
         audit_command = f"read:{args.request_id}"
     try:
@@ -155,24 +182,41 @@ def main(argv=None):
                 now,
                 reason=args.reason,
             )
+        elif args.command == "post-message":
+            conversation = ConversationService(store, None)
+            message_payload = {
+                "request_id": args.request_id,
+                "product_id": args.product,
+                "body": args.body,
+            }
+            if args.proposal_id:
+                message_payload["proposal_id"] = args.proposal_id
+            outcome = conversation.post_message(actor, args.command_id, message_payload, now)
+        elif args.command == "show-proposal":
+            outcome = store.get_proposal(actor, args.proposal_id, now)
         else:
-            adapter_flags = [
+            adapter_trio = [
                 args.contextist_bin,
                 args.contextist_db,
                 args.contextist_policy,
-                args.sources_root,
             ]
-            if any(adapter_flags) and not all(adapter_flags):
+            if any(adapter_trio) and not all(adapter_trio):
                 return _emit(
                     {"ok": False, "code": "adapter_not_configured",
-                     "detail": "contextist bin/db/policy and sources root must be set together"},
+                     "detail": "contextist bin/db/policy must be set together"},
                     2,
                 )
-            configured = all(adapter_flags)
+            configured = all(adapter_trio) and bool(args.sources_root)
             if args.command == "initialize-context" and not configured:
                 return _emit(
                     {"ok": False, "code": "adapter_not_configured",
                      "detail": "contextist bin/db/policy and sources root are required"},
+                    2,
+                )
+            if args.command in ("analyze", "converse") and not args.sources_root:
+                return _emit(
+                    {"ok": False, "code": "adapter_not_configured",
+                     "detail": "sources root is required for analyze/converse"},
                     2,
                 )
             adapter = (
@@ -193,8 +237,85 @@ def main(argv=None):
                     },
                     now,
                 )
-            else:
+            elif args.command == "retrieve-context":
                 outcome = service.retrieve_context(actor, args.request_id, now)
+            elif args.command == "analyze":
+                conversation = ConversationService(store, service)
+                outcome = conversation.analyze(
+                    actor,
+                    args.command_id,
+                    {
+                        "request_id": args.request_id,
+                        "question": args.question,
+                        "participant": args.participant,
+                    },
+                    now,
+                )
+                outcome = {**outcome, "proposal": store.get_proposal(actor, outcome["proposal_id"], now)["proposal"]}
+            else:  # converse
+                conversation = ConversationService(store, service)
+                session = uuid.uuid4().hex[:8]
+                turns = 0
+                failed_turns = 0
+                for raw_line in sys.stdin:
+                    text = raw_line.strip()
+                    if text == "exit":
+                        break
+                    if not text:
+                        continue
+                    turns += 1
+                    turn_id = f"conv-{session}-{args.request_id}-{turns}"
+                    turn_now = _now()
+                    try:
+                        if text.startswith("ask "):
+                            recorded = conversation.analyze(
+                                actor,
+                                turn_id,
+                                {
+                                    "request_id": args.request_id,
+                                    "question": text[4:],
+                                    "participant": args.participant,
+                                },
+                                turn_now,
+                            )
+                            proposal = store.get_proposal(actor, recorded["proposal_id"], turn_now)
+                            print(
+                                json.dumps(
+                                    {
+                                        "ok": True,
+                                        "proposal_id": proposal["proposal_id"],
+                                        "proposal": proposal["proposal"],
+                                    },
+                                    sort_keys=True,
+                                )
+                            )
+                        else:
+                            posted = conversation.post_message(
+                                actor,
+                                turn_id,
+                                {
+                                    "request_id": args.request_id,
+                                    "product_id": args.product,
+                                    "body": text,
+                                },
+                                turn_now,
+                            )
+                            print(json.dumps({"ok": True, **posted}, sort_keys=True))
+                    except (StoreError, ContextistAdapterError) as exc:
+                        failed_turns += 1
+                        code = getattr(exc, "code", "error")
+                        print(
+                            json.dumps(
+                                {"ok": False, "code": code, "detail": getattr(exc, "detail", str(exc))},
+                                sort_keys=True,
+                            )
+                        )
+                outcome = {
+                    "request_id": args.request_id,
+                    "turns": turns,
+                    "failed_turns": failed_turns,
+                    "ok": failed_turns == 0,
+                }
     except ContextistAdapterError as exc:
         return _emit({"ok": False, "code": exc.code, "detail": exc.detail}, 2)
     except StoreError as exc:
@@ -203,7 +324,7 @@ def main(argv=None):
         return _emit({"ok": False, "code": "store_error", "detail": str(exc)}, 1)
     finally:
         store.close()
-    return _emit({"ok": True, **outcome}, 0)
+    return _emit({"ok": True, **outcome}, 0 if outcome.get("ok", True) else 2)
 
 
 if __name__ == "__main__":

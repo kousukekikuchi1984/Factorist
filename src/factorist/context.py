@@ -111,7 +111,7 @@ class ContextService:
             return "missing", path, None
         return "ok", path, path.read_bytes()
 
-    def retrieve_context(self, actor, request_id, now):
+    def retrieve_context(self, actor, request_id, now, include_full_text=False):
         try:
             authorize(actor, "retrieve_context", None, now)
         except StoreError as exc:
@@ -169,22 +169,23 @@ class ContextService:
                     blockers.append(source["source_id"])
                 continue
             text = data.decode("utf-8", errors="replace")
-            citations.append(
-                {
-                    "source_id": source["source_id"],
-                    "revision": source["revision"],
-                    "scope_type": source["scope_type"],
-                    "scope_id": source["scope_id"],
-                    "authority_class": source["authority_class"],
-                    "locator": source["locator"],
-                    "digest": source["digest"],
-                    "custodian": source["custodian"],
-                    "selector": source.get("selector"),
-                    "audience": source.get("audience"),
-                    "digest_verified": True,
-                    "excerpt": text[:EXCERPT_LIMIT],
-                }
-            )
+            citation = {
+                "source_id": source["source_id"],
+                "revision": source["revision"],
+                "scope_type": source["scope_type"],
+                "scope_id": source["scope_id"],
+                "authority_class": source["authority_class"],
+                "locator": source["locator"],
+                "digest": source["digest"],
+                "custodian": source["custodian"],
+                "selector": source.get("selector"),
+                "audience": source.get("audience"),
+                "digest_verified": True,
+                "excerpt": text[:EXCERPT_LIMIT],
+            }
+            if include_full_text:
+                citation["text"] = text
+            citations.append(citation)
         citations.sort(
             key=lambda c: (
                 AUTHORITY_RANK[c["authority_class"]],
