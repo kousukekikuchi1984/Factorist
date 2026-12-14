@@ -316,6 +316,11 @@ class RequestStore:
         self._conn = sqlite3.connect(self.path, isolation_level=None, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
+        existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+        if existing_version > 2:
+            raise SchemaIncompatible(
+                f"store schema version {existing_version} is newer than supported version 2"
+            )
         self._init_schema()
         self._migrate_pending_operations()
         self._check_schema_columns()
@@ -967,7 +972,7 @@ class RequestStore:
         ).fetchone()
         return dict(row) if row is not None else None
 
-    def list_current_sources(self, product_id, request_id, now=None):
+    def list_current_sources(self, product_id, request_id):
         # Source identity is per (product, source): another product's
         # chain can neither supersede nor hide this product's sources.
         rows = self._conn.execute(
@@ -986,9 +991,6 @@ class RequestStore:
                     continue
             elif entry["scope_id"] != product_id:
                 continue
-            if now is not None and entry.get("effective_from"):
-                if parse_time(entry["effective_from"]) > parse_time(now):
-                    continue
             applicable.append(entry)
         return applicable
 

@@ -156,12 +156,19 @@ def main(argv=None):
                 reason=args.reason,
             )
         else:
-            configured = bool(
-                args.contextist_bin
-                and args.contextist_db
-                and args.contextist_policy
-                and args.sources_root
-            )
+            adapter_flags = [
+                args.contextist_bin,
+                args.contextist_db,
+                args.contextist_policy,
+                args.sources_root,
+            ]
+            if any(adapter_flags) and not all(adapter_flags):
+                return _emit(
+                    {"ok": False, "code": "adapter_not_configured",
+                     "detail": "contextist bin/db/policy and sources root must be set together"},
+                    2,
+                )
+            configured = all(adapter_flags)
             if args.command == "initialize-context" and not configured:
                 return _emit(
                     {"ok": False, "code": "adapter_not_configured",

@@ -17,7 +17,7 @@ import hashlib
 from pathlib import Path
 
 from .contextist_adapter import ContextistAdapterError
-from .store import Forbidden, NotFound, StoreError, authorize
+from .store import Forbidden, NotFound, StoreError, authorize, parse_time
 
 AUTHORITY_RANK = {"mandatory": 0, "specification": 1, "decision": 2, "observation": 3}
 SCOPE_RANK = {"work": 0, "project": 1, "system": 2, "product": 3, "organization": 4}
@@ -126,7 +126,7 @@ class ContextService:
         citations = []
         omissions = []
         blockers = []
-        for source in self.store.list_current_sources(product_id, request_id, now=now):
+        for source in self.store.list_current_sources(product_id, request_id):
             for older in self.store.list_source_history(
                 source["source_id"], product_id=product_id
             ):
@@ -138,6 +138,19 @@ class ContextService:
                             "reason": "superseded",
                         }
                     )
+            if source.get("effective_from") and parse_time(
+                source["effective_from"]
+            ) > parse_time(now):
+                omissions.append(
+                    {
+                        "source_id": source["source_id"],
+                        "revision": source["revision"],
+                        "reason": "not_yet_effective",
+                    }
+                )
+                if source["authority_class"] == "mandatory":
+                    blockers.append(source["source_id"])
+                continue
             status, _path, data = self._read_source_file(source["locator"])
             reason = None
             if status != "ok":

@@ -46,6 +46,14 @@ class ContextistAdapter:
             raise ContextistAdapterError(
                 "adapter_binary_unexecutable", "Contextist binary is not executable"
             ) from exc
+        except UnicodeDecodeError as exc:
+            raise ContextistAdapterError(
+                "adapter_protocol_error", "Contextist reply is not valid UTF-8 text"
+            ) from exc
+        except OSError as exc:
+            raise ContextistAdapterError(
+                "adapter_io_error", f"failed to run Contextist binary: {exc}"
+            ) from exc
         except subprocess.TimeoutExpired as exc:
             raise ContextistAdapterError("adapter_timeout", "Contextist call timed out") from exc
         try:

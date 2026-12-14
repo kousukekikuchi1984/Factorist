@@ -317,6 +317,37 @@ class BlockerTest(ContextTestCase):
             result["omissions"],
         )
 
+    def test_future_effective_mandatory_revision_blocks_visibly(self):
+        self.create_request()
+        self.register_rule_v1()
+        self.service.register_source(
+            self.actor(),
+            "cmd-reg-rule-2",
+            {
+                "source_id": "manifest-rule",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "file:rule-v2.txt",
+                "digest": digest(RULE_V2),
+                "authority_class": "mandatory",
+                "custodian": "workspace-maintainers",
+                "effective_from": "2027-01-01T00:00:00Z",
+                "supersedes_revision": 1,
+            },
+            NOW,
+        )
+        result = self.service.retrieve_context(self.actor(), "R1", NOW)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["blockers"], ["manifest-rule"])
+        self.assertIn(
+            {"source_id": "manifest-rule", "revision": 2, "reason": "not_yet_effective"},
+            result["omissions"],
+        )
+        self.assertIn(
+            {"source_id": "manifest-rule", "revision": 1, "reason": "superseded"},
+            result["omissions"],
+        )
+
     def test_contextist_unavailable_blocks_with_reason_code(self):
         self.create_request()
         self.initialize()
