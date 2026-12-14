@@ -190,7 +190,7 @@ class ExecutionTestCase(unittest.TestCase):
                             "os:olga",
                             "olga",
                             BASE_OPS
-                            + ["approve_run", "record_work_pass", "admit", "execute", "set_pause"],
+                            + ["approve_run", "record_work_pass", "admit", "execute", "set_pause", "record_observation"],
                         ),
                     ]
                 }
