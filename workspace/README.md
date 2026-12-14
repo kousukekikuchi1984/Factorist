@@ -45,3 +45,23 @@ python3 -m unittest discover -s tests
 The tests reject incorrect SHA-1/SHA-256 lengths, non-hex or uppercase
 object IDs, duplicates, missing required fields, and mutable branch
 references.
+
+## Fetching a task workspace
+
+`scripts/fetch_workspace.py` fetches the requested components (all by
+default) from their allowlisted source URLs into an isolated task
+workspace:
+
+```sh
+python3 scripts/fetch_workspace.py /path/to/empty-task-workspace
+python3 scripts/fetch_workspace.py /path/to/ws --component Allocist
+# layout: <dest>/sources/<Component>/ checked out detached at the pinned commit
+```
+
+The destination must not exist or must be empty; an existing checkout or
+untracked files there are never modified. Each fetched component is
+verified (HEAD equals the pinned commit, object format — including
+Delegist's SHA-256 — matches, working tree clean) before the next one
+is fetched. Fetching runs in its own CI job
+(`tests/run_integration_fetch.py`), which also verifies that
+uncommitted changes made in one workspace never appear in a fresh one.
