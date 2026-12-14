@@ -130,3 +130,14 @@ jobs:
           name: compatibility-results
           path: compatibility-results.json
           if-no-files-found: error
+
+  product-p02:
+    name: Product P02 authoritative context (real Contextist)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run P02 context scenarios against the real Contextist CLI
+        run: python3 tests/run_product_p02.py

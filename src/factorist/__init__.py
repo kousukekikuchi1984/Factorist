@@ -5,6 +5,8 @@ hosts under ``tests/``. Test hosts are never imported as privileged
 runtime code.
 """
 
+from .context import ContextService
+from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .store import (
     ChangedPayload,
     Forbidden,
@@ -27,6 +29,9 @@ __version__ = "0.1.0"
 
 __all__ = [
     "ChangedPayload",
+    "ContextService",
+    "ContextistAdapter",
+    "ContextistAdapterError",
     "Forbidden",
     "GrantExpired",
     "GrantRevoked",
