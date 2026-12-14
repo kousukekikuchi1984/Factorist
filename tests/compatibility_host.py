@@ -98,11 +98,22 @@ def validate_allocist_decision(document, exit_code, expectations):
                 )
             )
         elif kind == "Selected":
-            binding_findings = missing_field_findings(
-                outcome.get("binding", {}),
-                exp["selected_binding_required"],
-                "Allocist",
-            )
+            binding = outcome.get("binding", {})
+            if not isinstance(binding, dict):
+                findings.append(
+                    _finding(
+                        "Allocist",
+                        "wrong_type",
+                        f"outcome.binding must be an object, got {type(binding).__name__}",
+                    )
+                )
+                binding_findings = []
+            else:
+                binding_findings = missing_field_findings(
+                    binding,
+                    exp["selected_binding_required"],
+                    "Allocist",
+                )
             for finding in binding_findings:
                 finding["detail"] = f"outcome.binding.{finding['detail']}"
             findings.extend(binding_findings)

@@ -105,7 +105,7 @@ def environment_record():
     }
 
 
-def adhoc_rows(manifest, overrides, expected="compatible"):
+def adhoc_rows(manifest, overrides, expected="compatible", existing_ids=()):
     """Build ad-hoc configurations from --override Component=commit."""
     if not overrides:
         return []
@@ -124,9 +124,12 @@ def adhoc_rows(manifest, overrides, expected="compatible"):
         by_name[name] = commit
         overridden.add(name)
     categories = ["single-component"] if len(overridden) == 1 else ["coordinated"]
+    suffix = 1
+    while f"adhoc-{suffix}" in existing_ids:
+        suffix += 1
     return [
         {
-            "id": "adhoc-1",
+            "id": f"adhoc-{suffix}",
             "categories": categories,
             "expected": expected,
             "tested": True,
@@ -329,6 +332,7 @@ class RowBuilder:
         """Verify fetched-tree HEADs and tag peels against the registry."""
         findings = []
         heads = {}
+        peels = {}
         for name, entry in row["components"].items():
             source = workspace / "sources" / name
             code, head = git_text(source, ["rev-parse", "HEAD"])
@@ -342,7 +346,15 @@ class RowBuilder:
                     }
                 )
             code, status = git_text(source, ["status", "--porcelain"])
-            if code == 0 and status:
+            if code != 0:
+                findings.append(
+                    {
+                        "component": name,
+                        "code": "probe_error",
+                        "detail": f"git status failed (exit {code})",
+                    }
+                )
+            elif status:
                 findings.append(
                     {
                         "component": name,
@@ -353,6 +365,7 @@ class RowBuilder:
             tag_object = entry.get("tag_object")
             if tag_object:
                 code, peeled = git_text(source, ["rev-parse", f"{tag_object}^{{}}"])
+                peels[name] = peeled if code == 0 else "unknown"
                 if code != 0 or peeled != entry["commit"]:
                     findings.append(
                         {
@@ -362,7 +375,7 @@ class RowBuilder:
                             f"{peeled[:12] if peeled else 'unknown'} != {entry['commit'][:12]}",
                         }
                     )
-        return findings, heads
+        return findings, heads, peels
 
     def evaluate(self, row):
         record = {
@@ -387,9 +400,11 @@ class RowBuilder:
             )
         record["contract_digests"] = self.contract_digests(workspace, row)
         findings = []
-        provenance, heads = self.provenance_findings(workspace, row)
+        provenance, heads, peels = self.provenance_findings(workspace, row)
         findings.extend(provenance)
         record["fetched_heads"] = heads
+        if peels:
+            record["tag_peels"] = peels
         for name, entries in record["contract_digests"].items():
             for location, digest in entries.items():
                 if digest == "MISSING":
@@ -413,7 +428,9 @@ class RowBuilder:
         findings.extend(c_findings)
         scope.extend(c_scope)
         executed = {
-            entry.split(" (")[0].split(":")[0] for entry in scope
+            entry.split(" (")[0].split(":")[0]
+            for entry in scope
+            if ": skipped" not in entry
         }
         missing_declared = [s for s in row.get("probe_scope", []) if s not in executed]
         if missing_declared:
@@ -505,7 +522,12 @@ def main(argv):
         rows = list(registry["configurations"])
         try:
             rows.extend(
-                adhoc_rows(manifest, args.override, expected=args.override_expect)
+                adhoc_rows(
+                    manifest,
+                    args.override,
+                    expected=args.override_expect,
+                    existing_ids={r["id"] for r in registry["configurations"]},
+                )
             )
         except ValueError as exc:
             print(f"FAIL {exc}")

@@ -102,6 +102,11 @@ class DetectorTest(unittest.TestCase):
         decision["outcome"] = "Selected"
         findings = compat.validate_allocist_decision(decision, 0, EXPECTATIONS)
         self.assertIn("wrong_type", codes(findings))
+        decision = compat._valid_allocist_decision()
+        decision["outcome"]["binding"] = "res-1"
+        findings = compat.validate_allocist_decision(decision, 0, EXPECTATIONS)
+        self.assertIn("wrong_type", codes(findings))
+        self.assertNotIn("missing_required_field", codes(findings))
         read_result = {
             "head": "x",
             "mandatory": [],
@@ -143,15 +148,13 @@ class RegistryTest(unittest.TestCase):
         self.assertIn("coordinated", baseline["categories"])
         # Tracking (manifest) may move to a new candidate without forcing
         # promotion: divergence stays valid and the baseline is untouched.
+        before = copy.deepcopy(baseline["components"])
         tracking = copy.deepcopy(MANIFEST)
         for component in tracking["components"]:
             if component["name"] == "Allocist":
                 component["commit"] = "0" * 40
         self.assertEqual(compat.validate_registry(REGISTRY, tracking), [])
-        self.assertEqual(
-            baseline["components"]["Allocist"]["commit"],
-            "891abe31e53b21dc17904e3a9c2707d5ab9d2d12",
-        )
+        self.assertEqual(baseline["components"], before)
 
     def test_alpha2_row_distinguishes_tag_from_investigated_commit(self):
         row = next(
