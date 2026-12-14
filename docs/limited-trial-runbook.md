@@ -20,7 +20,9 @@ lives in [../workspace/manifest.json](../workspace/manifest.json)
 ## Simulated results (offline evidence)
 
 All results below are simulated: the real Delegist, Allocist, and
-Contextist CLIs at the pinned revisions, driven against a mock ACP
+Contextist CLIs — at the pinned revisions, except the F11
+compatibility row's recorded older Delegist alpha.2 configuration,
+which is probed at its exact commits — driven against a mock ACP
 peer. No live credentials, inference, or charges were involved.
 Actual launch counts were read from the mock peer's launch log,
 outside the test host.
@@ -28,8 +30,8 @@ outside the test host.
 | Step | Simulated scenario | What it proves | Runner / CI job |
 | --- | --- | --- | --- |
 | F05 | Normal path | Routing admission binds to a catalog-resolved Delegist launch; receipt, artifact digest, and independent verdict agree; Contextist evidence reads back | `tests/run_integration_clis.py` |
-| F06 | Blocked launches | Capacity/policy failures (unavailable resource, stale facts, inexact selection, account mismatch) block launching with zero launches; no automatic fallback to the next candidate | `tests/run_integration_blocked.py` |
-| F07 | Independent acceptance | A `completed` receipt is not acceptance: wrong artifact, inconclusive verifier, evidence substitution, and model substitution each reject publication while execution status stays separate | `tests/run_integration_acceptance.py` |
+| F06 | Blocked launches | Capacity/policy failures (unavailable resource, stale facts, inexact selection) block launching with zero launches and no automatic fallback to the next candidate; post-execution model substitution blocks publication. Billing-account mismatch rejection is unit-tested only (`tests/test_blocked_host.py`), not exercised end-to-end | `tests/run_integration_blocked.py` |
+| F07 | Independent acceptance | A `completed` receipt is not acceptance: wrong artifact, inconclusive verifier, and evidence substitution each reject publication while execution status stays separate | `tests/run_integration_acceptance.py` |
 | F08 | Safe recovery | Lost/malformed/contradictory receipts and interruption after dispatch stay unresolved with zero retries; residual changes are quarantined; a new attempt needs confirmed never-started plus fresh authorization | `tests/run_integration_recovery.py` |
 | F09 | Agent handoff | A different principal restores objectives, constraints, evidence, open question, and checkpoint from Contextist after the first agent's session is discarded; no chat history is transferred; launches stay at 1 | `tests/run_integration_handoff.py` |
 | F10 | Contention | Duplicate submissions of one logical request create at most one unresolved attempt and one launch; different requests for the last slot grant at most one reservation; elapsed time never releases an interrupted slot | `tests/run_integration_contention.py` |
@@ -137,7 +139,7 @@ After execution (post-checks):
 
 4. Verify the Delegist report actually used the admitted selector;
    any substitution or compliance violation blocks publication and
-   stops the trial pending review (simulated in F07).
+   stops the trial pending review (simulated in F06).
 5. Reconcile the provider-visible model/account against the
    admission record; a mismatch is treated like a substitution,
    even if the artifact looks correct.
@@ -160,7 +162,7 @@ After execution (post-checks):
 ### Stop conditions
 
 Stop dispatching immediately (and follow
-[Shutdown and recovery walkthrough](#shutdown-and-recovery-walkthrough))
+[Shutdown and recovery walkthrough](#shutdown-and-recovery-walkthrough-synthetic-data))
 when any of these occur:
 
 - An outcome becomes `unknown`: missing, malformed, or contradictory
