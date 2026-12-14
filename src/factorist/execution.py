@@ -230,7 +230,10 @@ class ExecutionService:
                 actor, command_id, now,
                 DuplicateRequest("dispatch intent is not in prepared state"),
             )
-        if self.store.find_attempt_by_work(payload["plan_id"], payload["work_id"]) is not None:
+        existing_attempt = self.store.find_attempt_by_work(
+            payload["plan_id"], payload["work_id"]
+        )
+        if existing_attempt is not None and existing_attempt.get("disposition") != "never_started":
             raise self.store._deny(
                 actor, command_id, now,
                 DuplicateRequest("an attempt already exists for this work item"),
@@ -324,12 +327,7 @@ class ExecutionService:
                     "adapter executable name is unsafe", reason="adapter_not_configured"
                 ),
             )
-        attempt_key = re.sub(
-            r"[^A-Za-z0-9._-]", "-", f"{payload['plan_id']}-{payload['work_id']}"
-        ) + "-" + hashlib.sha256(
-            f"{payload['plan_id']}|{payload['work_id']}".encode()
-        ).hexdigest()[:8]
-        attempt_root = self.workspaces_root / attempt_key
+        attempt_root = self._attempt_root(payload["plan_id"], payload["work_id"], admission["admission_id"])
         if attempt_root.exists():
             raise self.store._deny(
                 actor, command_id, now,
@@ -596,3 +594,112 @@ class ExecutionService:
 
     def get_attempt(self, actor, attempt_id, now):
         return self.store.get_attempt(actor, attempt_id, now)
+
+    def _attempt_root(self, plan_id, work_id, admission_id=""):
+        key = re.sub(
+            r"[^A-Za-z0-9._-]", "-", f"{plan_id}-{work_id}-{admission_id}"
+        ) + "-" + hashlib.sha256(
+            f"{plan_id}|{work_id}|{admission_id}".encode()
+        ).hexdigest()[:8]
+        return self.workspaces_root / key
+
+    def request_stop(self, actor, command_id, attempt_id, now, reason=None):
+        return self.store.request_stop(
+            actor, command_id, {"attempt_id": attempt_id}, now, reason=reason
+        )
+
+    def confirm_containment(self, actor, command_id, attempt_id, contained, now, reason=None):
+        return self.store.confirm_containment(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "contained": contained},
+            now,
+            reason=reason,
+        )
+
+    def record_inspection(self, actor, command_id, attempt_id, inspection, now, reason=None):
+        return self.store.record_inspection(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "inspection": inspection},
+            now,
+            reason=reason,
+        )
+
+    def inspect_attempt_draft(self, actor, attempt_id, now):
+        """Compute draft inspection facts; launches must still be attested."""
+        attempt = self.store.get_attempt(actor, attempt_id, now)
+        attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+        worker = attempt_root / "worker"
+        descendants = []
+        if attempt_root.is_dir():
+            for pid_file in sorted(attempt_root.rglob("*.pid")):
+                try:
+                    pid = int(pid_file.read_text(encoding="utf-8").strip())
+                except (OSError, ValueError):
+                    continue
+                try:
+                    os.kill(pid, 0)
+                    alive = True
+                except (ProcessLookupError, PermissionError, OSError):
+                    alive = False
+                descendants.append({"pid": pid, "alive": alive})
+        changed = []
+        if worker.is_dir():
+            before = tree_snapshot(self.target_root)
+            after = tree_snapshot(worker)
+            changed = sorted(
+                p for p in set(before) | set(after) if before.get(p) != after.get(p)
+            )
+        return {
+            "attempt_id": attempt_id,
+            "changed_paths": changed,
+            "descendants": descendants,
+            "report_present": attempt.get("report_ref") is not None,
+            "known_launches_hint": (
+                "count launches outside the host and attest the total "
+                "in the recorded inspection"
+            ),
+        }
+
+    def reconcile(self, actor, command_id, attempt_id, disposition, now, reason=None):
+        """Reconcile a held/prepared attempt; quarantines residuals first."""
+        attempt = self.store.get_attempt(actor, attempt_id, now)
+        quarantined = []
+        if disposition == "quarantined":
+            readiness = self.store.reconcile_readiness(attempt_id)
+            if not readiness.get("containment_confirmed"):
+                from .store import PrerequisiteMissing
+
+                raise self.store._deny(
+                    actor, command_id, now,
+                    PrerequisiteMissing(
+                        "containment is not confirmed", missing="containment_confirmation"
+                    ),
+                )
+            attempt_root = self._attempt_root(attempt["plan_id"], attempt["work_id"], attempt["admission_id"])
+            worker = attempt_root / "worker"
+            quarantine_dir = attempt_root / "quarantine"
+            for relative in attempt.get("patch_paths") or []:
+                source = worker / relative
+                if source.is_symlink() or source.is_file():
+                    destination = quarantine_dir / relative
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(source), str(destination))
+                    quarantined.append(relative)
+        outcome = self.store.reconcile_attempt(
+            actor,
+            command_id,
+            {"attempt_id": attempt_id, "disposition": disposition},
+            now,
+            reason=reason,
+        )
+        refreshed = self.store.get_attempt(actor, attempt_id, now)
+        return {
+            **outcome,
+            "state": refreshed["state"],
+            "receipt_status": refreshed["receipt_status"],
+            "dispatcher_exit": refreshed["dispatcher_exit"],
+            "adapter_exit": refreshed["adapter_exit"],
+            "quarantined_paths": quarantined,
+        }

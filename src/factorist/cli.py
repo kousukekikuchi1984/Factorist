@@ -207,6 +207,34 @@ def main(argv=None):
         execute_parser.add_argument(flag, default=argparse.SUPPRESS)
     show_attempt = sub.add_parser("show-attempt", help="show one attempt record")
     show_attempt.add_argument("--attempt-id", required=True)
+    stop_attempt = sub.add_parser("stop-attempt", help="request stop for an attempt")
+    stop_attempt.add_argument("--command-id", required=True)
+    stop_attempt.add_argument("--attempt-id", required=True)
+    stop_attempt.add_argument("--reason", default=None)
+    contain_parser = sub.add_parser("confirm-containment", help="confirm or fail containment")
+    contain_parser.add_argument("--command-id", required=True)
+    contain_parser.add_argument("--attempt-id", required=True)
+    contain_parser.add_argument("--contained", choices=["true", "false"], required=True)
+    contain_parser.add_argument("--reason", default=None)
+    inspect_parser = sub.add_parser("inspect-attempt", help="draft inspection facts for an attempt")
+    inspect_parser.add_argument("--attempt-id", required=True)
+    record_inspection = sub.add_parser("record-inspection", help="record an inspection attestation")
+    record_inspection.add_argument("--command-id", required=True)
+    record_inspection.add_argument("--attempt-id", required=True)
+    record_inspection.add_argument("--inspection-file", required=True)
+    record_inspection.add_argument("--reason", default=None)
+    reconcile_parser = sub.add_parser("reconcile-attempt", help="reconcile an attempt disposition")
+    reconcile_parser.add_argument("--command-id", required=True)
+    reconcile_parser.add_argument("--attempt-id", required=True)
+    reconcile_parser.add_argument(
+        "--disposition",
+        choices=["never_started", "accept_outcome", "quarantined"],
+        required=True,
+    )
+    reconcile_parser.add_argument("--reason", default=None)
+    for flag in ("--target-root", "--workspaces-root"):
+        inspect_parser.add_argument(flag, default=argparse.SUPPRESS)
+        reconcile_parser.add_argument(flag, default=argparse.SUPPRESS)
 
     for name in ("--contextist-bin", "--contextist-db", "--contextist-policy", "--sources-root"):
         parser.add_argument(name, default=None)
@@ -238,6 +266,8 @@ def main(argv=None):
         audit_command = f"admission:{args.admission_id}"
     elif args.command == "show-attempt":
         audit_command = f"attempt:{args.attempt_id}"
+    elif args.command == "inspect-attempt":
+        audit_command = f"inspect:{args.attempt_id}"
     elif args.command == "list-evaluations":
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
@@ -377,6 +407,41 @@ def main(argv=None):
             )
             if outcome.get("state") in ("held", "failed"):
                 outcome = {**outcome, "ok": False}
+        elif args.command in (
+            "stop-attempt", "confirm-containment", "record-inspection",
+            "inspect-attempt", "reconcile-attempt",
+        ):
+            if args.command in ("inspect-attempt", "reconcile-attempt") and not (
+                args.target_root and args.workspaces_root
+            ):
+                return _emit(
+                    {"ok": False, "code": "adapter_not_configured",
+                     "detail": "target root and workspaces root are required"},
+                    2,
+                )
+            service = ExecutionService(
+                store, None, args.target_root or ".", ".", args.workspaces_root or "."
+            )
+            if args.command == "stop-attempt":
+                outcome = service.request_stop(actor, args.command_id, args.attempt_id, now, reason=args.reason)
+            elif args.command == "confirm-containment":
+                outcome = service.confirm_containment(
+                    actor, args.command_id, args.attempt_id,
+                    args.contained == "true", now, reason=args.reason,
+                )
+            elif args.command == "record-inspection":
+                inspection = _load_payload_file(args.inspection_file)
+                outcome = service.record_inspection(
+                    actor, args.command_id, args.attempt_id, inspection, now,
+                    reason=args.reason,
+                )
+            elif args.command == "inspect-attempt":
+                outcome = service.inspect_attempt_draft(actor, args.attempt_id, now)
+            else:
+                outcome = service.reconcile(
+                    actor, args.command_id, args.attempt_id, args.disposition, now,
+                    reason=args.reason,
+                )
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {
