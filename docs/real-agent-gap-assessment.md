@@ -15,7 +15,7 @@ remains an owner decision recorded outside Git.**
 | --- | --- | --- | --- |
 | Reasoning | `ScriptedParticipant` in-process (`src/factorist/conversation.py`) | none (deterministic rules over the evidence bundle) | `tests/test_product_conversation.py`, P11 runner |
 | Coding agent | Mock ACP peer (`codex-acp` script written by the test runner) | Real Delegist binary drives it over ACP | `tests/run_product_p06.py`, `tests/run_product_p11.py` |
-| Patch content | Synthetic patch produced by the cooperating mock peer on the disposable copy | Delegist containment/classification of the resulting tree | `tests/run_product_p06.py`, P11 runner |
+| Patch content | Synthetic patch produced by the cooperating mock peer on the disposable copy | Delegist adapter dispatch/containment; Factorist classifies the resulting tree (digest, unauthorized paths, hold reasons) | `tests/run_product_p06.py`, P11 runner |
 | Routing | — | Real Allocist binary, fixed fixture snapshot | `tests/run_product_p05.py` |
 | Context/knowledge | — | Real Contextist binary, disposable DB | `tests/run_product_p02.py`, P11 sync |
 | Verification | Protected oracle in-process subprocesses | Real validator/tests from the target tree | `tests/run_product_p08.py` |
@@ -40,8 +40,10 @@ be wired, so it is part of the trace:
   root, adapter executable, and workspaces root into
   `ExecutionService` per invocation; without all four it returns
   `adapter_not_configured` and launches nothing. A real adapter
-  would enter through exactly this wiring — currently the mock peer
-  is passed the same way.
+  would enter through exactly this wiring. (The test runners pass
+  the mock peer through the same `adapter_executable_path`
+  parameter, but construct `ExecutionService` directly rather than
+  via this CLI entry point.)
 
 ## Handoff map
 
@@ -119,12 +121,15 @@ Replacing the mock peer with a real coding agent needs, at minimum:
    fields. That is post-hoc detection, not prevention: the runbook
    excludes observation-only routes from sensitive work and
    requires the route itself to enforce the exact model/account.
-   Owner: route selection (the model/billing evidence-rules step of
-   this preparation sequence). Unresolved until a route proves
-   enforcement. Reproducer: `tests/run_product_p08.py` /
-   `tests/integration_host.py` (`substitute_to`) drive a mock that
-   reports a different model; the attempt is held only after the
-   run completes (`execution.py` substitution checks).
+   Owner: route selection (a later preparation step covering
+   model/billing evidence rules; not yet defined in this
+   repository). Unresolved until a route proves enforcement.
+   Reproducer: `tests/test_product_execution.py`
+   (`test_model_substitution_held`) drives a fake Delegist report
+   naming a different model — the attempt is held only after the
+   run completes; end-to-end, `tests/integration_host.py`
+   (`substitute_to`, exercised in `tests/run_integration_blocked.py`)
+   blocks publication after a completed run.
 
 Compatible isolated offline participant: mock ACP peer (current).
 Separately authorized external runtime: **unresolved route**.
@@ -168,8 +173,8 @@ in both.
 
 ## Offline validation procedure
 
-Anyone with the usual offline toolchain (Python, cargo, and network
-access only to fetch/build the pinned component CLIs — no provider)
+Anyone with the usual offline toolchain (git, Python, cargo, and
+network access only to fetch/build the pinned component CLIs — no provider)
 can re-derive this assessment:
 
 1. `python3 tests/run_product_p11.py` — full rehearsal (scripted
@@ -194,8 +199,9 @@ can re-derive this assessment:
   or prompt bounds under Delegist containment (mock peer is
   cooperative by construction).
 - Effective model/account identity, billing, quota, or latency
-  under real providers (the model/billing evidence-rules step of
-  this preparation sequence addresses the rules, still offline).
+  under real providers (a later preparation step on model/billing
+  evidence rules — not yet defined in this repository — addresses
+  the rules, still offline).
 - Human usability of the conversation/operations views (P11 used
   scripted actors; a PM and independent reviewer must still walk
   the trial path unaided).
