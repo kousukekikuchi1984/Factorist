@@ -2443,7 +2443,7 @@ class RequestStore:
         )
         return f"eval-{sequence}"
 
-    def record_evaluation(self, actor, command_id, payload, now, reason=None):
+    def record_evaluation(self, actor, command_id, payload, now, reason=None, command_digest=None):
         """Persist a non-admitted Allocist evaluation (deferred/rejected/invalid/denied)."""
         try:
             self._validate_command_id(command_id)
@@ -2460,11 +2460,12 @@ class RequestStore:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
         digest = payload_digest(payload, 0)
+        ledger_digest = command_digest or digest
         now_s = format_time(now)
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            seen = self._command_replay(conn, actor, command_id, digest, now)
+            seen = self._command_replay(conn, actor, command_id, ledger_digest, now)
             if seen is not None:
                 outcome = {
                     "evaluation_id": f"eval-{seen['outcome_sequence']}",
@@ -2486,7 +2487,7 @@ class RequestStore:
                 reason=reason, now_s=now_s, entity_id=evaluation_id,
             )
             self._ledger_insert(
-                conn, actor, command_id, digest, payload["request_id"], 0, sequence
+                conn, actor, command_id, ledger_digest, payload["request_id"], 0, sequence
             )
             self._fault_hook("before_commit")
             conn.execute("COMMIT")
@@ -2505,7 +2506,7 @@ class RequestStore:
             "replayed": False,
         }
 
-    def admit_reserved(self, actor, command_id, payload, now, reason=None):
+    def admit_reserved(self, actor, command_id, payload, now, reason=None, command_digest=None):
         """Atomically claim the single slot and record dispatch intent.
 
         Pause is rechecked inside the transaction; the slot claim is a
@@ -2522,11 +2523,12 @@ class RequestStore:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
         digest = payload_digest(payload, 0)
+        ledger_digest = command_digest or digest
         now_s = format_time(now)
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            seen = self._command_replay(conn, actor, command_id, digest, now)
+            seen = self._command_replay(conn, actor, command_id, ledger_digest, now)
             if seen is not None:
                 admission_id = f"adm-{seen['outcome_sequence']}"
                 row = conn.execute(
@@ -2546,6 +2548,29 @@ class RequestStore:
             self._request_in_scope(
                 conn, actor, command_id, payload["request_id"], payload["product_id"], now
             )
+            plan = self._plan_row(conn, payload["plan_id"])
+            if (
+                plan is None
+                or plan["request_id"] != payload["request_id"]
+                or plan["product_id"] != payload["product_id"]
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    NotFound(f"plan {payload['plan_id']} not found"),
+                )
+            if plan["revision"] != self._current_revision(conn, payload["request_id"]):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied("plan was superseded", reason="plan_superseded"),
+                )
+            if self._plan_rejected(conn, payload["plan_id"]):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied("plan was rejected", reason="plan_rejected"),
+                )
             paused = conn.execute(
                 "SELECT paused FROM pauses WHERE product_id = ?", (payload["product_id"],)
             ).fetchone()
@@ -2617,7 +2642,7 @@ class RequestStore:
             if fact_sequence != sequence:
                 raise StoreError("internal admission sequence mismatch")
             self._ledger_insert(
-                conn, actor, command_id, digest, payload["request_id"], 1, sequence
+                conn, actor, command_id, ledger_digest, payload["request_id"], 1, sequence
             )
             self._fault_hook("before_commit")
             conn.execute("COMMIT")
@@ -2699,7 +2724,22 @@ class RequestStore:
             "replayed": False,
         }
 
+    def admission_by_sequence(self, sequence):
+        """Host-internal lookup by fact sequence (replay discrimination)."""
+        row = self._conn.execute(
+            "SELECT * FROM admissions WHERE admission_id = ?", (f"adm-{sequence}",)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def evaluation_by_sequence(self, sequence):
+        """Host-internal lookup by fact sequence (replay discrimination)."""
+        row = self._conn.execute(
+            "SELECT * FROM evaluations WHERE evaluation_id = ?", (f"eval-{sequence}",)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
     def is_paused(self, product_id):
+        """Host-internal pause read (no actor scope; callers authorize)."""
         row = self._conn.execute(
             "SELECT paused FROM pauses WHERE product_id = ?", (product_id,)
         ).fetchone()
@@ -2739,6 +2779,7 @@ class RequestStore:
         return result
 
     def find_admission_by_work(self, plan_id, work_id):
+        """Host-internal lookup (no actor scope; callers authorize)."""
         row = self._conn.execute(
             "SELECT * FROM admissions WHERE plan_id = ? AND work_id = ?"
             " ORDER BY CAST(substr(admission_id, 5) AS INTEGER) DESC LIMIT 1",

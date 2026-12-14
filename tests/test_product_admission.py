@@ -348,5 +348,108 @@ class PauseAndGrantTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
 
 
+class HardeningTest(AdmissionTestCase):
+    def test_changed_payload_replay_rejected(self):
+        from factorist.store import ChangedPayload
+
+        self.admit()
+        with self.assertRaises(ChangedPayload):
+            self.admit(work_id="W1")
+
+    def test_cross_kind_command_reuse_rejected(self):
+        from factorist.store import ChangedPayload
+
+        self.service.set_pause(self.actor(), "cmd-shared", "factorist", True, NOW)
+        self.service.set_pause(self.actor(), "cmd-shared-resume", "factorist", False, NOW)
+        with self.assertRaises(ChangedPayload):
+            self.admit(command_id="cmd-shared")
+
+    def test_malformed_decision_persisted_invalid(self):
+        self.fake.response = (0, {"outcome": "Selected"}, "")
+        outcome = self.admit()
+        self.assertEqual(outcome["outcome"], "invalid")
+        self.assertEqual(outcome["reason"], "malformed_decision")
+        self.assertFalse(outcome["admitted"])
+
+    def test_missing_binding_fields_persisted_invalid(self):
+        decision = selected_decision()
+        del decision["outcome"]["binding"]["account"]
+        self.fake.response = (0, decision, "")
+        outcome = self.admit()
+        self.assertEqual(outcome["outcome"], "invalid")
+
+    def test_binding_denials(self):
+        self.fake.response = (0, selected_decision(selector="demo/other"), "")
+        outcome = self.admit()
+        self.assertEqual(outcome["reason"], "selector_mismatch")
+
+        self.fake.response = (0, selected_decision(agent="ghost"), "")
+        outcome = self.admit(command_id="cmd-ghost")
+        self.assertEqual(outcome["reason"], "unsupported_binding")
+
+        self.fake.response = (0, selected_decision(), "")
+        payload = self.admit_payload()
+        payload["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"][
+            "advertised"
+        ] = ["demo/other"]
+        outcome = self.service.admit(self.actor(), "cmd-notadv", payload, NOW)
+        self.assertEqual(outcome["reason"], "selector_not_advertised")
+
+        payload = self.admit_payload()
+        payload["allocist_input"]["resources"]["A"]["agent"] = "someone-else"
+        outcome = self.service.admit(self.actor(), "cmd-ident", payload, NOW)
+        self.assertEqual(outcome["reason"], "resource_identity_mismatch")
+
+    def test_budget_mismatch_denied_before_routing(self):
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit(budget={"cap": "999", "currency": "USD"})
+        self.assertEqual(ctx.exception.fields["reason"], "budget_mismatch")
+        self.assertEqual(self.fake.calls, 0)
+
+    def test_pause_rechecked_inside_transaction(self):
+        store = self.store
+        service = self.service
+        mapping_path = self.mapping_path
+
+        class PausingAllocist:
+            def route(self, document):
+                service.set_pause(
+                    resolve_principal(load_mapping(mapping_path), "os:olga"),
+                    "cmd-pause-mid",
+                    "factorist",
+                    True,
+                    NOW,
+                )
+                return (0, selected_decision(), "")
+
+        service.allocist = PausingAllocist()
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit()
+        self.assertEqual(ctx.exception.fields["reason"], "paused")
+        self.assertIsNone(
+            self.store.find_admission_by_work(self.plan["plan_id"], "W2")
+        )
+
+    def test_fault_before_commit_rolls_back_admission(self):
+        calls = {"n": 0}
+
+        def hook(point):
+            if point == "before_commit" and calls["n"] == 0:
+                calls["n"] += 1
+                raise RuntimeError("simulated crash")
+
+        hooked = RequestStore(self.db, fault_hook=hook)
+        self.addCleanup(hooked.close)
+        service = AdmissionService(hooked, self.fake, CATALOG)
+        with self.assertRaises(RuntimeError):
+            service.admit(self.actor(), "cmd-fault", self.admit_payload(), NOW)
+        self.assertIsNone(
+            self.store.find_admission_by_work(self.plan["plan_id"], "W2")
+        )
+        outcome = service.admit(self.actor(), "cmd-fault", self.admit_payload(), NOW)
+        self.assertTrue(outcome["admitted"])
+        self.assertFalse(outcome["replayed"])
+
+
 if __name__ == "__main__":
     unittest.main()

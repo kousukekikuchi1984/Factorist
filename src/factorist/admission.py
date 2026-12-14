@@ -16,7 +16,16 @@ import os
 import subprocess
 
 from .approvals import ApprovalService
-from .store import AdmissionDenied, StoreError, authorize
+from .store import (
+    AdmissionDenied,
+    ChangedPayload,
+    InvalidPayload,
+    NotFound,
+    StoreError,
+    authorize,
+    parse_time,
+    payload_digest,
+)
 
 
 class AllocistAdapter:
@@ -68,14 +77,16 @@ def _deny(store, actor, command_id, now, exc):
 
 
 class AdmissionService:
-    def __init__(self, store, allocist_adapter, catalog):
+    def __init__(self, store, allocist_adapter, catalog, max_snapshot_age_seconds=None):
         self.store = store
         self.allocist = allocist_adapter
         self.catalog = catalog
         self.approvals = ApprovalService(store)
+        self.max_snapshot_age_seconds = max_snapshot_age_seconds
 
     def _record_denied(self, actor, command_id, payload, now, outcome, reason,
-                       snapshot_digest, decision_digest, reason_refs):
+                       snapshot_digest, decision_digest, reason_refs,
+                       command_digest=None, store_reason=None):
         return self.store.record_evaluation(
             actor,
             command_id,
@@ -87,11 +98,13 @@ class AdmissionService:
                 "outcome": outcome,
                 "snapshot_digest": snapshot_digest,
                 "decision_digest": decision_digest,
-                "catalog_revision": payload["allocist_input"].get("catalog_revision", ""),
+                "catalog_revision": payload["allocist_input"].get("catalog_revision") or "unknown",
                 "admission_reason": reason,
                 "reason_refs": reason_refs,
             },
             now,
+            reason=store_reason,
+            command_digest=command_digest,
         )
 
     def admit(self, actor, command_id, payload, now, reason=None):
@@ -102,23 +115,52 @@ class AdmissionService:
         pause, slot contention, and duplicates; grant problems raise
         the store's grant errors. Nothing in this step launches.
         """
+        if not isinstance(payload, dict):
+            raise _deny(
+                self.store, actor, command_id, now,
+                InvalidPayload("admit payload must be an object"),
+            )
         request_id = payload.get("request_id")
         plan_id = payload.get("plan_id")
         work_id = payload.get("work_id")
         product_id = payload.get("product_id")
         # Authorization first: revoked/expired grants never reach Allocist.
         try:
+            for field in ("request_id", "plan_id", "work_id", "product_id"):
+                if not (isinstance(payload.get(field), str) and payload[field].strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if not isinstance(payload.get("allocist_input"), dict):
+                raise InvalidPayload("payload.allocist_input must be an object")
             authorize(actor, "admit", product_id, now)
         except StoreError as exc:
             raise _deny(self.store, actor, command_id, now, exc) from exc
-        # Ledger-first replay: identical commands return the original
-        # evaluation/admission without another Allocist call.
+        caller_digest = payload_digest(payload, 0)
+        # Ledger-first replay: identical commands (digest-verified)
+        # return the original evaluation/admission without another
+        # Allocist call; changed content is rejected.
         prior = self.store.find_command_outcome(actor, command_id)
         if prior is not None:
-            if prior["outcome_version"] == 1:
-                admission = self.store.get_admission(
-                    actor, f"adm-{prior['outcome_sequence']}", now
+            if prior["payload_digest"] != caller_digest:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    ChangedPayload(
+                        f"command {command_id} already used with a changed payload"
+                    ),
                 )
+            admission = self.store.admission_by_sequence(prior["outcome_sequence"])
+            if admission is not None:
+                if (
+                    admission["request_id"] != request_id
+                    or admission["plan_id"] != plan_id
+                    or admission["work_id"] != work_id
+                    or admission["product_id"] != product_id
+                ):
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        ChangedPayload(
+                            f"command {command_id} already used with a changed payload"
+                        ),
+                    )
                 return {
                     "admitted": True,
                     "outcome": "selected",
@@ -130,19 +172,33 @@ class AdmissionService:
                     "sequence": prior["outcome_sequence"],
                     "replayed": True,
                 }
-            evaluation = self.store.get_evaluation(
-                actor, f"eval-{prior['outcome_sequence']}", now
+            evaluation_row = self.store.evaluation_by_sequence(prior["outcome_sequence"])
+            if evaluation_row is not None:
+                evaluation = self.store.get_evaluation(
+                    actor, f"eval-{prior['outcome_sequence']}", now
+                )
+                return {
+                    "admitted": False,
+                    "outcome": evaluation["outcome"],
+                    "reason": evaluation.get("admission_reason"),
+                    "evaluation_id": evaluation["evaluation_id"],
+                    "sequence": prior["outcome_sequence"],
+                    "replayed": True,
+                }
+            raise _deny(
+                self.store, actor, command_id, now,
+                ChangedPayload(
+                    f"command {command_id} was already used for another operation"
+                ),
             )
-            return {
-                "admitted": False,
-                "outcome": evaluation["outcome"],
-                "reason": evaluation.get("admission_reason"),
-                "evaluation_id": evaluation["evaluation_id"],
-                "sequence": prior["outcome_sequence"],
-                "replayed": True,
-            }
-        # Current run authorization (P04) must hold before routing.
-        self.approvals.get_plan(actor, plan_id, now)
+        # Current run authorization (P04) must hold before routing, and
+        # the plan must belong to the claimed request/product.
+        plan = self.approvals.get_plan(actor, plan_id, now)
+        if plan["request_id"] != request_id or plan["product_id"] != product_id:
+            raise _deny(
+                self.store, actor, command_id, now,
+                NotFound(f"plan {plan_id} not found"),
+            )
         authorization = self.approvals.run_authorization(work_id, plan_id=plan_id)
         if not authorization["authorized"]:
             raise _deny(
@@ -159,12 +215,29 @@ class AdmissionService:
             )
         allocist_input = payload.get("allocist_input") or {}
         snapshot_digest = _digest(allocist_input)
+        if payload.get("budget") is not None:
+            budget = payload["budget"]
+            if (
+                not isinstance(budget, dict)
+                or _digest({"budget": budget}) != plan["budget_digest"]
+                or allocist_input.get("currency") not in (None, budget.get("currency"))
+            ):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "budget does not match the approved plan budget",
+                        reason="budget_mismatch",
+                    ),
+                )
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:
             return {
                 **self._record_denied(
                     actor, command_id, payload, now, "invalid", "invalid_input",
-                    snapshot_digest, _digest(raw) if raw else None, [],
+                    snapshot_digest,
+                    hashlib.sha256(raw.encode("utf-8")).hexdigest() if raw else None,
+                    [{"exit_code": exit_code}],
+                    command_digest=caller_digest, store_reason=reason,
                 ),
                 "reason": "invalid_input",
             }
@@ -175,29 +248,57 @@ class AdmissionService:
                     f"Allocist exited {exit_code}", reason="adapter_error"
                 ),
             )
-        outcome = (decision.get("outcome") or {}).get("kind")
+        outcome_doc = decision.get("outcome") if isinstance(decision, dict) else None
         decision_digest = _digest(decision)
+        if not isinstance(outcome_doc, dict) or not isinstance(outcome_doc.get("kind"), str):
+            return {
+                **self._record_denied(
+                    actor, command_id, payload, now, "invalid", "malformed_decision",
+                    snapshot_digest, decision_digest, [],
+                    command_digest=caller_digest, store_reason=reason,
+                ),
+                "reason": "malformed_decision",
+            }
+        outcome = outcome_doc.get("kind")
         if outcome != "Selected":
-            normalized = outcome.lower() if isinstance(outcome, str) else "invalid"
+            normalized = outcome.lower()
             if normalized not in ("deferred", "rejected"):
                 normalized = "invalid"
-            refs = (decision.get("outcome") or {}).get("blocked") or (
-                (decision.get("outcome") or {}).get("reasons") or []
-            )
+            refs = outcome_doc.get("blocked") or outcome_doc.get("reasons") or []
             return {
                 **self._record_denied(
                     actor, command_id, payload, now, normalized, None,
                     snapshot_digest, decision_digest, refs,
+                    command_digest=caller_digest, store_reason=reason,
                 ),
                 "reason": None,
             }
         # Selected: revalidate binding, freshness, enforcement, account,
         # and resource identity before reserving. No fallback.
-        binding = (decision.get("outcome") or {}).get("binding") or {}
+        binding = outcome_doc.get("binding")
+        if not isinstance(binding, dict) or not all(
+            isinstance(binding.get(field), str) and binding[field].strip()
+            for field in ("resource", "agent", "model", "selector", "provider", "account", "profile")
+        ):
+            return {
+                **self._record_denied(
+                    actor, command_id, payload, now, "invalid", "malformed_decision",
+                    snapshot_digest, decision_digest, [],
+                    command_digest=caller_digest, store_reason=reason,
+                ),
+                "reason": "malformed_decision",
+            }
         catalog_revision = allocist_input.get("catalog_revision")
-        entry = self.catalog.get(catalog_revision, {}).get(binding.get("agent"))
+        catalog_entries = self.catalog.get(catalog_revision) if isinstance(self.catalog, dict) else None
+        entry = catalog_entries.get(binding.get("agent")) if isinstance(catalog_entries, dict) else None
         deny_reason = None
-        if entry is None:
+        if (
+            not isinstance(entry, dict)
+            or not all(
+                isinstance(entry.get(key), str) and entry[key].strip()
+                for key in ("launcher_agent", "adapter_executable", "adapter_version", "selector")
+            )
+        ):
             deny_reason = "unsupported_binding"
         elif binding.get("selector") != entry["selector"]:
             deny_reason = "selector_mismatch"
@@ -222,6 +323,14 @@ class AdmissionService:
                     ):
                         deny_reason = "stale_facts"
                         break
+                if (
+                    deny_reason is None
+                    and self.max_snapshot_age_seconds is not None
+                    and isinstance(evaluated_at, (int, float))
+                    and parse_time(now).timestamp() - evaluated_at
+                    > self.max_snapshot_age_seconds
+                ):
+                    deny_reason = "stale_snapshot"
                 if deny_reason is None:
                     exact = (resource_doc.get("capabilities") or {}).get("exact_selection")
                     discovery = (state.get("discovery") or {}).get("value") or {}
@@ -248,6 +357,7 @@ class AdmissionService:
                 **self._record_denied(
                     actor, command_id, payload, now, "selected", deny_reason,
                     snapshot_digest, decision_digest, [],
+                    command_digest=caller_digest, store_reason=reason,
                 ),
                 "reason": deny_reason,
             }
@@ -276,6 +386,7 @@ class AdmissionService:
             },
             now,
             reason=reason,
+            command_digest=caller_digest,
         ) | {"admitted": True, "outcome": "selected"}
 
     def set_pause(self, actor, command_id, product_id, paused, now, reason=None):

@@ -35,6 +35,25 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def _validate_catalog(catalog):
+    from .store import InvalidPayload
+
+    if not isinstance(catalog, dict) or not catalog:
+        raise InvalidPayload("catalog must be a non-empty object keyed by revision")
+    for revision, entries in catalog.items():
+        if not isinstance(entries, dict) or not entries:
+            raise InvalidPayload(f"catalog revision {revision!r} must map agents to entries")
+        for agent, entry in entries.items():
+            if not isinstance(entry, dict) or not all(
+                isinstance(entry.get(key), str) and entry[key].strip()
+                for key in ("launcher_agent", "adapter_executable", "adapter_version", "selector")
+            ):
+                raise InvalidPayload(
+                    f"catalog entry {revision}/{agent} needs launcher_agent, "
+                    "adapter_executable, adapter_version, selector"
+                )
+
+
 def _load_payload_file(path):
     from .store import InvalidPayload
 
@@ -160,6 +179,8 @@ def main(argv=None):
     admit_parser.add_argument("--command-id", required=True)
     admit_parser.add_argument("--payload-file", required=True)
     admit_parser.add_argument("--reason", default=None)
+    for flag in ("--allocist-bin", "--catalog-file"):
+        admit_parser.add_argument(flag, default=argparse.SUPPRESS)
     for name in ("pause-product", "resume-product"):
         pause_parser = sub.add_parser(name, help=f"{name.split('-')[0]} admission for a product")
         pause_parser.add_argument("--command-id", required=True)
@@ -306,6 +327,7 @@ def main(argv=None):
                         2,
                     )
                 catalog = _load_payload_file(args.catalog_file)
+                _validate_catalog(catalog)
                 service = AdmissionService(
                     store, AllocistAdapter(args.allocist_bin), catalog
                 )

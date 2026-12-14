@@ -15,7 +15,6 @@ admission boundary (launch disabled) through:
 Usage: python3 tests/run_product_p05.py [--keep]
 """
 
-import copy
 import hashlib
 import json
 import shutil
