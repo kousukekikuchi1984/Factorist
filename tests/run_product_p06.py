@@ -74,8 +74,18 @@ def make_target(tmp, label):
     archive = subprocess.run(
         ["git", "-C", str(ROOT), "archive", TRIAL_COMMIT],
         capture_output=True,
-        check=True,
     )
+    if archive.returncode != 0:
+        # Shallow CI checkouts may lack the trial commit; fetch it.
+        subprocess.run(
+            ["git", "-C", str(ROOT), "fetch", "--quiet", "origin", TRIAL_COMMIT],
+            check=True,
+        )
+        archive = subprocess.run(
+            ["git", "-C", str(ROOT), "archive", TRIAL_COMMIT],
+            capture_output=True,
+            check=True,
+        )
     subprocess.run(["tar", "-x", "-C", str(target)], input=archive.stdout, check=True)
     git(target, "init", "-q")
     git(target, "config", "user.email", "trial@example.invalid")
