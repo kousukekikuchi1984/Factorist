@@ -355,16 +355,34 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 3:
+        if existing_version > 4:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 3"
+                f"store schema version {existing_version} is newer than supported version 4"
             )
         self._init_schema()
         self._migrate_pending_operations()
+        self._migrate_proposals_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 3:
-            self._conn.execute("PRAGMA user_version=3")
+        if version < 4:
+            self._conn.execute("PRAGMA user_version=4")
+
+    def _migrate_proposals_columns(self):
+        # Early v3 drafts lacked question/omissions/blockers columns.
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(proposals)")
+        }
+        if not columns:
+            return
+        for column in ("question", "omissions_json", "blockers_json"):
+            if column not in columns:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE proposals ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _migrate_pending_operations(self):
         # v1 stores lack delivered_at on pending_operations.
@@ -1091,6 +1109,8 @@ class RequestStore:
     def post_message(self, actor, command_id, payload, now, reason=None):
         """Append one conversation message; never changes request state."""
         try:
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
             if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
                 raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
             for field in ("request_id", "product_id", "body"):
@@ -1181,6 +1201,8 @@ class RequestStore:
     def record_proposal(self, actor, command_id, payload, now, reason=None):
         """Store one validated reasoning proposal; request state is unchanged."""
         try:
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
             if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
                 raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
             for field in ("request_id", "product_id", "participant_id", "bundle_digest"):

@@ -168,6 +168,9 @@ class TrialConflictTest(ConversationTestCase):
         snapshot = proposal["evidence_snapshot"]
         self.assertEqual(snapshot[0]["source_id"], "manifest-rule")
         self.assertEqual(snapshot[0]["digest"], digest(RULE))
+        # Full text stays transient: snapshots persist excerpts only.
+        self.assertNotIn("text", snapshot[0])
+        self.assertIn("excerpt", snapshot[0])
         # Analysis does not mutate the request lifecycle.
         request = self.store.get_request(self.actor(), "R1", NOW)
         self.assertEqual(request["version"], 1)
@@ -449,6 +452,60 @@ class HardeningTest(ConversationTestCase):
         self.assertEqual(second["proposal_id"], first["proposal_id"])
         self.assertEqual(counting.calls, 1)
 
+    def test_deeply_nested_output_rejected_cleanly(self):
+        self.create_and_register()
+        nested = current = []
+        for _ in range(5000):
+            child = []
+            current.append(child)
+            current = child
+
+        class DeepParticipant:
+            participant_id = "deep"
+
+            def analyze(self, bundle):
+                return {
+                    "claims": nested,
+                    "uncertainties": [],
+                    "impacts": [],
+                    "proposals": [],
+                    "open_questions": [],
+                }
+
+        self.conversation.register_participant("deep", DeepParticipant())
+        with self.assertRaises(ProposalRejected):
+            self.conversation.analyze(
+                self.actor(),
+                "cmd-deep",
+                {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "deep"},
+                NOW,
+            )
+
+    def test_replay_works_after_participant_unregistered(self):
+        self.create_and_register()
+        from factorist.conversation import ScriptedParticipant
+
+        class CountingParticipant:
+            participant_id = "counting"
+
+            def __init__(self):
+                self.calls = 0
+                self.inner = ScriptedParticipant()
+
+            def analyze(self, bundle):
+                self.calls += 1
+                return self.inner.analyze(bundle)
+
+        counting = CountingParticipant()
+        self.conversation.register_participant("counting", counting)
+        payload = {"request_id": "R1", "question": TRIAL_QUESTION, "participant": "counting"}
+        first = self.conversation.analyze(self.actor(), "cmd-count-9", payload, NOW)
+        self.conversation.participants.pop("counting")
+        second = self.conversation.analyze(self.actor(), "cmd-count-9", payload, NOW)
+        self.assertTrue(second["replayed"])
+        self.assertEqual(second["proposal_id"], first["proposal_id"])
+        self.assertEqual(counting.calls, 1)
+
     def test_message_ordering_is_numeric(self):
         self.create_and_register()
         for index in range(12):
@@ -587,7 +644,7 @@ class SchemaV3MigrationTest(ConversationTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 3)
+        self.assertEqual(version, 4)
         # Pre-existing v2 data survives the migration.
         request = reopened.get_request(self.actor(), "R1", NOW)
         self.assertEqual(request["title"], "Shorten manifest display")

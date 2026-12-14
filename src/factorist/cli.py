@@ -256,6 +256,7 @@ def main(argv=None):
                 conversation = ConversationService(store, service)
                 session = uuid.uuid4().hex[:8]
                 turns = 0
+                failed_turns = 0
                 for raw_line in sys.stdin:
                     text = raw_line.strip()
                     if text == "exit":
@@ -301,6 +302,7 @@ def main(argv=None):
                             )
                             print(json.dumps({"ok": True, **posted}, sort_keys=True))
                     except (StoreError, ContextistAdapterError) as exc:
+                        failed_turns += 1
                         code = getattr(exc, "code", "error")
                         print(
                             json.dumps(
@@ -308,7 +310,12 @@ def main(argv=None):
                                 sort_keys=True,
                             )
                         )
-                outcome = {"request_id": args.request_id, "turns": turns}
+                outcome = {
+                    "request_id": args.request_id,
+                    "turns": turns,
+                    "failed_turns": failed_turns,
+                    "ok": failed_turns == 0,
+                }
     except ContextistAdapterError as exc:
         return _emit({"ok": False, "code": exc.code, "detail": exc.detail}, 2)
     except StoreError as exc:
@@ -317,7 +324,7 @@ def main(argv=None):
         return _emit({"ok": False, "code": "store_error", "detail": str(exc)}, 1)
     finally:
         store.close()
-    return _emit({"ok": True, **outcome}, 0)
+    return _emit({"ok": True, **outcome}, 0 if outcome.get("ok", True) else 2)
 
 
 if __name__ == "__main__":

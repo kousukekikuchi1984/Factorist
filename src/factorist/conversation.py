@@ -169,7 +169,7 @@ def validate_proposal(proposal, bundle):
         raise ProposalRejected("participant output must be an object")
     try:
         serialized = json.dumps(proposal, sort_keys=True)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         raise ProposalRejected(f"participant output is not JSON-serializable: {exc}") from exc
     if len(serialized.encode("utf-8")) > MAX_PROPOSAL_BYTES:
         raise ProposalRejected("participant output exceeds the maximum proposal size")
@@ -193,7 +193,10 @@ def validate_proposal(proposal, bundle):
             for value in node:
                 walk(value)
 
-    walk(proposal)
+    try:
+        walk(proposal)
+    except RecursionError as exc:
+        raise ProposalRejected("participant output is nested too deeply") from exc
     known = {
         (c["source_id"], c["revision"]) for c in bundle.get("citations") or []
     }
@@ -220,6 +223,7 @@ def validate_proposal(proposal, bundle):
         if (
             not isinstance(claim, dict)
             or not isinstance(claim.get("text"), str)
+            or not claim["text"].strip()
             or len(claim["text"]) > 2000
         ):
             raise ProposalRejected(f"claims[{index}] must carry text of at most 2000 chars")
@@ -272,12 +276,6 @@ class ConversationService:
         """
         request_id = payload.get("request_id")
         participant_id = payload.get("participant") or "scripted"
-        participant = self.participants.get(participant_id)
-        if participant is None:
-            raise self.store._deny(
-                actor, command_id, now,
-                ProposalRejected(f"unknown reasoning participant {participant_id!r}"),
-            )
         prior = self.store.find_command_outcome(actor, command_id)
         if prior is not None:
             proposal_id = f"proposal-{prior['outcome_sequence']}"
@@ -304,6 +302,12 @@ class ConversationService:
                 "sequence": prior["outcome_sequence"],
                 "replayed": True,
             }
+        participant = self.participants.get(participant_id)
+        if participant is None:
+            raise self.store._deny(
+                actor, command_id, now,
+                ProposalRejected(f"unknown reasoning participant {participant_id!r}"),
+            )
         bundle_result = self.context.retrieve_context(
             actor, request_id, now, include_full_text=True
         )
@@ -340,7 +344,12 @@ class ConversationService:
                 "omissions": bundle_result["omissions"],
                 "blockers": bundle_result["blockers"],
                 "proposal": proposal,
-                "evidence_snapshot": pristine_citations,
+                # Persist excerpts only; full text stays transient in
+                # the bundle (bound via bundle_digest), not in the store.
+                "evidence_snapshot": [
+                    {k: v for k, v in citation.items() if k != "text"}
+                    for citation in pristine_citations
+                ],
             },
             now,
             reason=reason,
