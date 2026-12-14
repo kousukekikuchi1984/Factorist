@@ -34,3 +34,13 @@ jobs:
             base="$PUSH_BEFORE_SHA"
           fi
           ./scripts/check.sh "$base"
+
+  fetch-workspace:
+    name: Fetch pinned workspace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch all three pinned components into isolated workspaces
+        run: python3 tests/run_integration_fetch.py
