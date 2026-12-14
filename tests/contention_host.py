@@ -7,9 +7,10 @@ launch counts are always read from the mock peer's launch log outside
 the host.
 
 A reservation is released only by an explicit terminal outcome
-(``complete`` or ``recover``). Elapsed time never releases a held
-reservation, because an interrupted attempt may still have produced
-side effects that must be reconciled first.
+(``complete``, ``recover``, or a pre-authorization ``cancel``).
+Elapsed time never releases a held reservation, because an interrupted
+attempt may still have produced side effects that must be reconciled
+first.
 """
 
 import copy
@@ -256,6 +257,23 @@ class SlotLedger:
                 disposition,
                 now,
                 allowed_from=("held_unresolved",),
+            )
+
+    def cancel(self, submission_id, disposition, now):
+        """Abandon a reservation that was never authorized to launch.
+
+        This is the explicit escape for a crash or admission failure
+        between ``submit`` and ``authorize_launch``: no launch was
+        authorized, so there are no side effects to reconcile. An
+        authorized or launched attempt cannot be cancelled this way.
+        """
+        with self._lock:
+            return self._release_locked(
+                submission_id,
+                "cancelled",
+                disposition,
+                now,
+                allowed_from=("reserved",),
             )
 
     def complete(self, submission_id, disposition, now):

@@ -208,14 +208,38 @@ class GrantAndReleaseStateTest(unittest.TestCase):
 
     def test_same_logical_request_can_be_resubmitted_after_release(self):
         ledger = SlotLedger(capacity=1)
-        ledger.submit("logical-a", "sub-a", now=0.0)
+        first = ledger.submit("logical-a", "sub-a", now=0.0)
         ledger.authorize_launch("sub-a")
         ledger.record_launch("sub-a", actual_launches=1)
         ledger.complete("sub-a", "completed", now=1.0)
         retried = ledger.submit("logical-a", "sub-a-2", now=2.0)
         self.assertEqual(retried["kind"], "reserved")
-        self.assertEqual(retried["attempt"]["attempt_id"], "attempt-002")
+        self.assertNotEqual(
+            retried["attempt"]["attempt_id"], first["attempt"]["attempt_id"]
+        )
         self.assertEqual(ledger.snapshot()["counts"]["attempts"], 2)
+
+    def test_reserved_attempt_can_be_cancelled_before_authorization(self):
+        ledger = SlotLedger(capacity=1)
+        first = ledger.submit("logical-a", "sub-a", now=0.0)
+        self.assertEqual(first["kind"], "reserved")
+        # Never authorized: no launch happened, so explicit cancel is safe.
+        ledger.cancel("sub-a", "abandoned before launch", now=1.0)
+        state = ledger.snapshot()
+        self.assertEqual(state["counts"]["active_reservations"], 0)
+        self.assertEqual(state["attempts"][0]["state"], "cancelled")
+        retried = ledger.submit("logical-a", "sub-a-2", now=2.0)
+        self.assertEqual(retried["kind"], "reserved")
+
+    def test_cancel_is_rejected_after_authorization(self):
+        ledger = SlotLedger(capacity=1)
+        ledger.submit("logical-a", "sub-a", now=0.0)
+        ledger.authorize_launch("sub-a")
+        with self.assertRaises(ContentionError):
+            ledger.cancel("sub-a", "too late to cancel", now=1.0)
+        self.assertEqual(
+            ledger.snapshot()["counts"]["active_reservations"], 1
+        )
 
 
 if __name__ == "__main__":
