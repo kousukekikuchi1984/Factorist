@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "baseline_id": "baseline",
+  "configurations": [
+    {
+      "id": "baseline",
+      "categories": ["baseline", "coordinated"],
+      "expected": "compatible",
+      "tested": true,
+      "probe_scope": [
+        "delegist.help_capabilities",
+        "delegist.receipt_launch",
+        "allocist.decision_fixture",
+        "allocist.invalid_input_exit",
+        "contextist.initialize_read"
+      ],
+      "components": {
+        "Delegist": {
+          "commit": "fafc9aabac3a890d990171e2d7a3becee2d7a40d447a06fe9a59742a31633e1a"
+        },
+        "Allocist": {
+          "commit": "891abe31e53b21dc17904e3a9c2707d5ab9d2d12"
+        },
+        "Contextist": {
+          "commit": "9f16babe48b06df74608a25d75dcba05d53d1bf5"
+        }
+      },
+      "evidence": [
+        "https://github.com/kousukekikuchi1984/Factorist/actions/runs/49232274632"
+      ]
+    },
+    {
+      "id": "delegist-alpha.2",
+      "categories": ["single-component", "older-version"],
+      "expected": "incompatible",
+      "tested": true,
+      "probe_scope": [
+        "delegist.help_capabilities",
+        "allocist.decision_fixture",
+        "allocist.invalid_input_exit",
+        "contextist.initialize_read"
+      ],
+      "components": {
+        "Delegist": {
+          "commit": "48c74a6bd429a11bdeb02026fb3a1377121e052881228e2fa9ac874c296a3199",
+          "tag": "v0.1.0-alpha.2",
+          "tag_object": "410b5204d97fcb3311eebc66d4e2fa4a4d37082971439e51ba14b2489f4c3ff4"
+        },
+        "Allocist": {
+          "commit": "891abe31e53b21dc17904e3a9c2707d5ab9d2d12"
+        },
+        "Contextist": {
+          "commit": "9f16babe48b06df74608a25d75dcba05d53d1bf5"
+        }
+      },
+      "reason": "Delegist v0.1.0-alpha.2 (tag object 410b5204, commit 48c74a6b) predates the models CLI and run --model selection; the investigated commit fafc9aab added src/models.rs after the tag. A model-required configuration must therefore be detected incompatible and must not launch."
+    }
+  ]
+}

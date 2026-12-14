@@ -110,3 +110,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run duplicate-request and contention scenarios
         run: python3 tests/run_integration_contention.py
+
+  compatibility:
+    name: Compatibility and contract regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run compatibility and contract-regression probes
+        run: python3 tests/run_compatibility.py --output compatibility-results.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: compatibility-results
+          path: compatibility-results.json
+          if-no-files-found: error

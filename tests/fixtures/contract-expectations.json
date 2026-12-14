@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "allocist_decision": {
+    "required_fields": [
+      "schema_version",
+      "algorithm_version",
+      "snapshot_id",
+      "evaluated_at",
+      "catalog_revision",
+      "task_id",
+      "policy_revisions",
+      "evaluations",
+      "outcome"
+    ],
+    "outcome_kinds": ["Selected", "Deferred", "Rejected"],
+    "selected_binding_required": [
+      "resource",
+      "agent",
+      "model",
+      "selector",
+      "provider",
+      "account",
+      "profile"
+    ],
+    "valid_exit_code": 0,
+    "invalid_input_exit_code": 2
+  },
+  "delegist_receipt": {
+    "required_fields": ["status"],
+    "statuses": ["completed", "failed", "unknown"],
+    "exit_codes": {"completed": 0, "failed": 1, "unknown": 2}
+  },
+  "delegist_capabilities": {
+    "required_markers": {
+      "delegist.models": "delegist models",
+      "delegist.run_model_selection": "[--model"
+    }
+  },
+  "contextist_read": {
+    "required_fields": ["head", "mandatory"],
+    "head_required": ["revision", "generation"],
+    "mandatory_required": [
+      "objectives",
+      "constraints",
+      "evidence",
+      "questions",
+      "checkpoint"
+    ]
+  }
+}
