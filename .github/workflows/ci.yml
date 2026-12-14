@@ -88,3 +88,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run safe-recovery scenarios
         run: python3 tests/run_integration_recovery.py
+
+  integration-handoff:
+    name: Agent handoff (Contextist resume)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run agent-handoff scenarios
+        run: python3 tests/run_integration_handoff.py

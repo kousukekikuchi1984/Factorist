@@ -505,16 +505,53 @@ class ContextistClient:
         return reply["result"]
 
     def commit(self, head, command_id, change):
+        return self.commit_for(WORK, head, command_id, change)
+
+    def commit_for(self, work, head, command_id, change):
         result = self.call(
             {
                 "op": "commit",
-                "work": WORK,
+                "work": work,
                 "expected": head,
                 "command_id": command_id,
                 "change": change,
             }
         )
         return result["head"]
+
+
+def resume_summary(read_result):
+    """Extract the mandatory handoff context from a Contextist read."""
+    mandatory = read_result.get("mandatory", {})
+    def texts(rows, key="?text"):
+        return [row[key] for row in rows or [] if isinstance(row, dict) and key in row]
+    checkpoint = mandatory.get("checkpoint") or {}
+    supplemental = read_result.get("supplemental") or {}
+    # Evidence cited by a decision appears in mandatory.evidence;
+    # otherwise it is returned as supplemental evidenceReferences.
+    evidence_sources = texts(mandatory.get("evidence"), "?source")
+    for source in texts(supplemental.get("evidenceReferences"), "?source"):
+        if source not in evidence_sources:
+            evidence_sources.append(source)
+    return {
+        "head": read_result.get("head"),
+        "objectives": texts(mandatory.get("objectives")),
+        "constraints": texts(mandatory.get("constraints")),
+        "evidence_sources": evidence_sources,
+        "open_questions": texts(mandatory.get("questions")),
+        "checkpoint": checkpoint.get("?nextStep"),
+    }
+
+
+def save_pending_write(case_root, record):
+    path = Path(case_root) / "pending-write.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_pending_write(case_root):
+    return json.loads((Path(case_root) / "pending-write.json").read_text(encoding="utf-8"))
 
 
 def run_allocist_raw(binary, data):
