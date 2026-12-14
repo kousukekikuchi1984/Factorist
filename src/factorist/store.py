@@ -239,6 +239,40 @@ CREATE TABLE IF NOT EXISTS pending_operations (
     request_id TEXT NOT NULL,
     product_id TEXT NOT NULL,
     created_sequence INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    delivered_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sources (
+    source_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    product_id TEXT NOT NULL,
+    scope_type TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    locator TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    authority_class TEXT NOT NULL,
+    custodian TEXT NOT NULL,
+    selector TEXT,
+    effective_from TEXT,
+    supersedes_revision INTEGER NOT NULL,
+    registered_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (source_id, revision)
+);
+CREATE TRIGGER IF NOT EXISTS sources_no_update BEFORE UPDATE ON sources
+BEGIN SELECT RAISE(ABORT, 'sources are immutable per revision'); END;
+CREATE TRIGGER IF NOT EXISTS sources_no_delete BEFORE DELETE ON sources
+BEGIN SELECT RAISE(ABORT, 'sources are immutable per revision'); END;
+CREATE TABLE IF NOT EXISTS context_links (
+    request_id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
+    contextist_work_id TEXT NOT NULL,
+    contextist_db_identity TEXT NOT NULL,
+    head_revision INTEGER NOT NULL,
+    head_generation INTEGER NOT NULL,
+    initialized_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS idempotencies (
@@ -278,10 +312,21 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         self._init_schema()
+        self._migrate_pending_operations()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version == 0:
-            self._conn.execute("PRAGMA user_version=1")
+        if version < 2:
+            self._conn.execute("PRAGMA user_version=2")
+
+    def _migrate_pending_operations(self):
+        # v1 stores lack delivered_at on pending_operations.
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(pending_operations)")
+        }
+        if columns and "delivered_at" not in columns:
+            self._conn.execute(
+                "ALTER TABLE pending_operations ADD COLUMN delivered_at TEXT"
+            )
 
     def _init_schema(self):
         # Two processes opening a brand-new database concurrently can
@@ -319,7 +364,18 @@ class RequestStore:
             },
             "pending_operations": {
                 "operation_id", "operation_type", "status", "request_id",
-                "product_id", "created_sequence", "created_at",
+                "product_id", "created_sequence", "created_at", "delivered_at",
+            },
+            "sources": {
+                "source_id", "revision", "product_id", "scope_type", "scope_id",
+                "locator", "digest", "authority_class", "custodian", "selector",
+                "effective_from", "supersedes_revision", "registered_by",
+                "grant_id", "created_at",
+            },
+            "context_links": {
+                "request_id", "product_id", "contextist_work_id",
+                "contextist_db_identity", "head_revision", "head_generation",
+                "initialized_by", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -595,6 +651,303 @@ class RequestStore:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
+
+    # -- authoritative context (P02) -----------------------------------------
+
+    def _find_command_fact(self, conn, actor_id, command_id, kinds):
+        placeholders = ", ".join("?" for _ in kinds)
+        return conn.execute(
+            f"SELECT * FROM facts WHERE actor_id = ? AND command_id = ?"
+            f" AND kind IN ({placeholders}) ORDER BY sequence LIMIT 1",
+            (actor_id, command_id, *kinds),
+        ).fetchone()
+
+    def register_source(self, actor, command_id, payload, now, reason=None):
+        """Register one immutable source revision (supersession explicit).
+
+        ``supersedes_revision`` must equal the current maximum revision
+        (0 for a first registration). Identical authorized replays
+        return the original outcome; changed payloads are rejected.
+        """
+        try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+            self._validate_source_payload(payload)
+            authorize(actor, "register_source", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        expected = payload.get("supersedes_revision", 0)
+        digest = payload_digest(payload, expected)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._find_command_fact(
+                conn, actor.principal_id, command_id,
+                ("source_registered", "source_superseded"),
+            )
+            if seen is not None:
+                if seen["payload_digest"] != digest:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        ChangedPayload(f"command {command_id} already used with a changed payload"),
+                    )
+                outcome = {
+                    "source_id": seen["request_id"],
+                    "revision": seen["after_version"],
+                    "sequence": seen["sequence"],
+                    "head_sequence": seen["sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            current_max = conn.execute(
+                "SELECT COALESCE(MAX(revision), 0) AS rev FROM sources WHERE source_id = ?",
+                (payload["source_id"],),
+            ).fetchone()["rev"]
+            if current_max != expected:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    StaleVersion(
+                        f"source {payload['source_id']} is at revision {current_max}",
+                        current_version=current_max,
+                    ),
+                )
+            revision = current_max + 1
+            conn.execute(
+                "INSERT INTO sources (source_id, revision, product_id, scope_type, scope_id,"
+                " locator, digest, authority_class, custodian, selector, effective_from,"
+                " supersedes_revision, registered_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["source_id"], revision, payload["product_id"],
+                    payload["scope_type"], payload.get("scope_id") or payload["product_id"],
+                    payload["locator"], payload["digest"], payload["authority_class"],
+                    payload["custodian"], payload.get("selector"),
+                    payload.get("effective_from"), expected,
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            self._fault_hook("after_source_insert")
+            kind = "source_registered" if revision == 1 else "source_superseded"
+            cursor = conn.execute(
+                "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+                " command_id, correlation_id, payload_digest, before_version, after_version,"
+                " reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["source_id"], kind, actor.principal_id, actor.kind,
+                    actor.grant_id, command_id, command_id, digest,
+                    current_max, revision, reason, now_s,
+                ),
+            )
+            sequence = cursor.lastrowid
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "source_id": payload["source_id"],
+            "revision": revision,
+            "sequence": sequence,
+            "head_sequence": sequence,
+            "replayed": False,
+        }
+
+    @staticmethod
+    def _validate_source_payload(payload):
+        if not isinstance(payload, dict):
+            raise InvalidPayload("payload must be an object")
+        claims = IDENTITY_CLAIM_FIELDS & set(payload)
+        if claims:
+            raise InvalidPayload(f"identity claims are not accepted in payloads: {sorted(claims)}")
+        allowed = {
+            "source_id", "product_id", "scope_type", "scope_id", "locator",
+            "digest", "authority_class", "custodian", "selector",
+            "effective_from", "supersedes_revision",
+        }
+        unknown = set(payload) - allowed
+        if unknown:
+            raise InvalidPayload(f"unknown payload fields: {sorted(unknown)}")
+        for field in ("source_id", "product_id", "locator", "custodian"):
+            value = payload.get(field)
+            if not (isinstance(value, str) and value.strip()):
+                raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if len(value) > 200:
+                raise InvalidPayload(f"payload.{field} exceeds 200 characters")
+        if payload.get("scope_type") not in (
+            "organization", "product", "system", "project", "work",
+        ):
+            raise InvalidPayload(
+                "payload.scope_type must be one of organization/product/system/project/work"
+            )
+        if payload.get("authority_class") not in (
+            "mandatory", "specification", "decision", "observation",
+        ):
+            raise InvalidPayload(
+                "payload.authority_class must be one of mandatory/specification/decision/observation"
+            )
+        digest = payload.get("digest", "")
+        if not (isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)):
+            raise InvalidPayload("payload.digest must be 64 lowercase hex chars (sha256)")
+        supersedes = payload.get("supersedes_revision", 0)
+        if isinstance(supersedes, bool) or not isinstance(supersedes, int) or supersedes < 0:
+            raise InvalidPayload("payload.supersedes_revision must be a non-negative integer")
+
+    def record_context_link(self, actor, command_id, payload, now, reason=None):
+        """Record a Contextist work link and deliver the pending op.
+
+        Called by the context service after the protected adapter has
+        initialized (or replayed) the Contextist work idempotently.
+        """
+        try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+            for field in ("request_id", "product_id", "contextist_work_id", "contextist_db_identity"):
+                value = payload.get(field)
+                if not (isinstance(value, str) and value.strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            for field in ("head_revision", "head_generation"):
+                value = payload.get(field)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise InvalidPayload(f"payload.{field} must be a non-negative integer")
+            authorize(actor, "initialize_context", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._find_command_fact(
+                conn, actor.principal_id, command_id, ("context_initialized",)
+            )
+            if seen is not None:
+                if seen["payload_digest"] != digest:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        ChangedPayload(f"command {command_id} already used with a changed payload"),
+                    )
+                link = conn.execute(
+                    "SELECT * FROM context_links WHERE request_id = ?",
+                    (payload["request_id"],),
+                ).fetchone()
+                outcome = {
+                    "request_id": payload["request_id"],
+                    "contextist_work_id": link["contextist_work_id"],
+                    "head_revision": link["head_revision"],
+                    "head_generation": link["head_generation"],
+                    "sequence": seen["sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            existing = conn.execute(
+                "SELECT * FROM context_links WHERE request_id = ?",
+                (payload["request_id"],),
+            ).fetchone()
+            if existing is not None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    RequestExists(
+                        f"context link already exists for {payload['request_id']}",
+                        current_version=existing["head_revision"],
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO context_links (request_id, product_id, contextist_work_id,"
+                " contextist_db_identity, head_revision, head_generation, initialized_by,"
+                " grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["request_id"], payload["product_id"],
+                    payload["contextist_work_id"], payload["contextist_db_identity"],
+                    payload["head_revision"], payload["head_generation"],
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            self._fault_hook("after_link_insert")
+            cursor = conn.execute(
+                "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+                " command_id, correlation_id, payload_digest, before_version, after_version,"
+                " reason, created_at) VALUES (?, 'context_initialized', ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                (
+                    payload["request_id"], actor.principal_id, actor.kind,
+                    actor.grant_id, command_id, command_id, digest,
+                    payload["head_revision"], reason, now_s,
+                ),
+            )
+            sequence = cursor.lastrowid
+            conn.execute(
+                "UPDATE pending_operations SET status = 'delivered', delivered_at = ?"
+                " WHERE request_id = ? AND operation_type = 'register_work_context'"
+                " AND status = 'pending'",
+                (now_s, payload["request_id"]),
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "request_id": payload["request_id"],
+            "contextist_work_id": payload["contextist_work_id"],
+            "head_revision": payload["head_revision"],
+            "head_generation": payload["head_generation"],
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def fetch_request_row(self, request_id):
+        """Host-internal request lookup; callers authorize before use."""
+        row = self._conn.execute(
+            "SELECT * FROM requests WHERE request_id = ?", (request_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_current_sources(self, product_id, request_id):
+        rows = self._conn.execute(
+            "SELECT * FROM sources WHERE product_id = ?"
+            " AND revision = (SELECT MAX(revision) FROM sources s2"
+            "                 WHERE s2.source_id = sources.source_id)"
+            " ORDER BY source_id",
+            (product_id,),
+        ).fetchall()
+        applicable = []
+        for row in rows:
+            entry = dict(row)
+            if entry["scope_type"] == "work":
+                if entry["scope_id"] == request_id:
+                    applicable.append(entry)
+            elif entry["scope_id"] == product_id:
+                applicable.append(entry)
+        return applicable
+
+    def list_source_history(self, source_id):
+        rows = self._conn.execute(
+            "SELECT * FROM sources WHERE source_id = ? ORDER BY revision",
+            (source_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_context_link(self, request_id):
+        row = self._conn.execute(
+            "SELECT * FROM context_links WHERE request_id = ?", (request_id,)
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     # -- operator inspection --------------------------------------------------
 
