@@ -132,7 +132,7 @@ code.
 
 The offline evidence rules — mandatory enforcement evidence, the
 expected-vs-observed matrix, reconciliation mapping, usage-counter
-rules, stop rules, and the blocking divergences D1–D6 between the
+rules, stop rules, and the blocking divergences D1–D7 between the
 readiness rules and current product behavior — are defined in
 [evidence rules](evidence-rules.md).
 

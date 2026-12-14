@@ -7,7 +7,7 @@ model discovery, or provider probe is involved, and provider
 enforcement remains unverified.** These rules state what evidence
 would justify admitting a route in a future, separately authorized
 trial, and what the product actually checks today. Where the two
-differ, the difference is a named **blocker** (D1–D6 below) for
+differ, the difference is a named **blocker** (D1–D7 below) for
 live readiness — existing product checks are not weakened to make
 the matrix pass.
 
@@ -44,30 +44,40 @@ product would still admit it (see divergences).
    billing account (`required_account`) and the binding `account`
    equals it. Provider and account references are recorded
    verbatim into the admission.
-6. **Resource identity**: the resource document's `agent` equals
-   the binding `agent`, and the resource is available.
+6. **Resource identity**: the resource document's `agent` and
+   `selector` equal the binding's, the discovery `adapter_version`
+   and `profile` equal the catalog/binding values, and the
+   resource is available (fresh availability evidence present and
+   in-bounds, not merely an operator-supplied list).
 
 ## Expected vs observed matrix
 
 "Expected" is the readiness rule above; "Observed" is current
-product behavior, each row pinned by an offline test. Divergent
+product behavior, each row pinned by an offline test (the report
+handling row cites the enforcing code inspections). Divergent
 rows are blockers, not passes.
 
 | Case | Expected (readiness) | Observed (product today) | Evidence |
 | --- | --- | --- | --- |
 | Fully matching synthetic route | Admit, reserve slot | Admit | `test_product_admission` happy path; P05 runner |
 | `exact_selection: false` (observation-only) | Exclude | Denied `selection_unenforceable` | `test_unenforceable_selection_denied` |
-| Discovery `selection_supported: false`/absent | Exclude | Denied `selection_unenforceable` | `test_observation_only_discovery_denied`, `test_missing_exact_selection_denied` |
+| `exact_selection` absent | Exclude | Denied `selection_unenforceable` | `test_missing_exact_selection_denied` |
+| Discovery `selection_supported: false` | Exclude | Denied `selection_unenforceable` | `test_observation_only_discovery_denied` |
+| Discovery `selection_supported` absent | Exclude | Denied `selection_unenforceable` | `test_missing_selection_supported_denied` |
 | Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `stale_facts` | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
-| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` only if `max_snapshot_age_seconds` configured (D6) | `test_stale_snapshot_denied_when_configured` |
+| Expiry evidence missing entirely | Exclude | **Admitted**; comparison skipped when timestamps are absent/non-numeric (D7) | `test_missing_expiry_evidence_admitted_characterization` |
+| Availability value says unavailable | Exclude | **Admitted** unless operator supplies `available_resources` (D7) | `test_availability_value_ignored_characterization` |
+| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` only if `max_snapshot_age_seconds` configured (D6); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
 | Selector differs from catalog | Exclude | Denied `selector_mismatch` | `test_binding_denials` |
 | Selector not advertised | Exclude | Denied `selector_not_advertised` | `test_binding_denials` |
 | Binding field missing (e.g. `provider`) | Exclude | Persisted `invalid`/`malformed_decision` | `test_missing_binding_provider_invalid` |
 | Binding account ≠ approved account, `required_account` supplied | Exclude | Denied `account_mismatch` | `test_account_mismatch_denied` |
 | Binding account ≠ approved, `required_account` **omitted** | Exclude | **Admitted** with the binding's account recorded (D1) | `test_binding_account_unchecked_without_required_account_characterization` |
 | Binding provider/account/model/profile ≠ resource document | Exclude | **Admitted**; only `agent` is cross-checked (D2) | same characterization test |
-| Discovery adapter version/profile ≠ catalog/binding | Exclude | **Not compared** (D3) | code inspection, `admission.py` Selected branch |
-| Report names a different selected model | Hold; never publish | Held `model_substitution` | `test_model_substitution_held` |
+| Resource document selector ≠ binding selector | Exclude | **Admitted**; the resource selector is never compared (D2) | `test_resource_selector_not_crosschecked_characterization` |
+| Discovery adapter version/profile ≠ catalog/binding | Exclude | **Admitted**; never compared (D3) | `test_discovery_adapter_version_mismatch_admitted_characterization` |
+| Report names a different `selected_after` model | Hold; never publish | Held `model_substitution` | `test_model_substitution_held` |
+| Report names a different `selected_before` model only | Hold | **Completes**; `selected_before` is recorded, never compared (D4) | `test_selected_before_mismatch_characterization` |
 | Report flags first effective-model mismatch | Hold | Held `model_substitution` | `test_effective_model_mismatch_held` |
 | Worker usage names a different requested model | Hold | Held `model_substitution` | `test_usage_requested_model_mismatch_held` |
 | Report file present but `model_selection` absent | Hold (identity unproven) | **Completes**; fields default to `None` and pass (D4) | `test_report_without_model_selection_characterization` |
@@ -86,9 +96,9 @@ worker observation's route block (`requested_model`,
 
 | Product record | External counterpart (live step only) | Rule |
 | --- | --- | --- |
-| `admission_id` + binding (selector/provider/account/profile) | Provider-visible model, account, and launch record | Must match exactly; any mismatch is treated like substitution |
+| `admission_id` + binding (selector/provider/account/profile; note the admission also records `model` from the binding while dispatch uses the **selector**) | Provider-visible model, account, and launch record | Must match exactly; any mismatch is treated like substitution |
 | `receipt_digest`, `report_digest` | Delegist receipt/report for the same launch | Exactly one external launch per attempt; unknown outcome stops work |
-| `attempt_id` timeline (`created_at`/`finished_at`, elapsed) | Provider usage/billing line timestamps | Line must fall inside the attempt window |
+| `attempt_id` timeline (`created_at`/`finished_at`; `elapsed_ms` is recorded on the worker observation) | Provider usage/billing line timestamps | Line must fall inside the attempt window |
 | Worker observation metrics | Provider usage counters | Compare per scope/unit only (below); never merge scopes |
 
 The product schema records **no external launch ID or billing-line
@@ -113,10 +123,14 @@ tests):
   reasoning from output, so the computed total must add it;
   Claude per-model rows live in a separate `:model-rows` scope and
   are never summed with the main-loop total.
-- **Unsupported counters stay unsupported**: `charge`,
-  `entitlement_consumed`, and `context_occupancy_tokens` are
-  `unsupported` (`not_in_worker_usage`) from a Delegist report —
-  they can only come from provider billing evidence, recorded as
+- **Unsupported counters stay unsupported**: in a reported usage
+  document, `charge`, `entitlement_consumed`, and
+  `context_occupancy_tokens` are `unsupported`
+  (`not_in_worker_usage`). In the usage-unavailable and
+  invalid-metadata branches the token metrics (including context
+  occupancy) are `unavailable` instead, while `charge` and
+  `entitlement_consumed` remain `unsupported`. Billing counters
+  can only come from provider billing evidence, recorded as
   separate observations with their own source.
 - **Validation**: `measured`/`estimated` require a finite
   non-negative value (integer for token metrics) and a method for
@@ -127,7 +141,7 @@ tests):
 
 | Trigger | Immediate effect | Evidence |
 | --- | --- | --- |
-| Hard budget cap reached or alert threshold crossed (owner-set values in the P12-A decision record) | No new admission; operator decides at alert, dispatch stops at cap | Admission budget check is plan-digest based (`budget_mismatch` before routing); cap enforcement itself is operator procedure until wired |
+| Hard budget cap reached or alert threshold crossed (owner-set values; still `<pending>` in the P12-A decision record) | No new admission; operator decides at alert, dispatch stops at cap | Admission budget check is plan-digest based (`budget_mismatch` before routing); cap enforcement itself is operator procedure until wired |
 | Unmatched charge or external launch (reconciliation § above) | Stop; no retry, no fallback route | Held attempts stay held; publish/accept blocked |
 | Ambiguous outcome (`unknown_outcome`, contradictory receipt/report) | Held; reconcile before any new attempt for that work | `test_unknown_receipt_held`, recovery suites |
 | Substitution or missing identity evidence | Held; publication blocked | Matrix above |
@@ -140,26 +154,38 @@ tests):
   binding claims. Live procedure must always supply it; stronger:
   the product should require it before any live dispatch.
 - **D2 — Binding vs resource document.** Provider, account, model,
-  and profile in the binding are not cross-checked against the
-  resource document (only `agent` is). Live procedure must verify
-  equality, or the product must check it.
-- **D3 — Adapter version/profile freshness.** Discovery's
+  profile, and selector in the binding are not cross-checked
+  against the resource document (only `agent` is; the selector is
+  checked against the catalog and advertised list instead). The
+  admission records `model` from the binding while dispatch uses
+  the selector. Live procedure must verify equality, or the
+  product must check it.
+- **D3 — Adapter version/profile consistency.** Discovery's
   `adapter_version`/`profile` are not compared with the catalog
   entry or binding. Live procedure must verify, or the product
   must check it.
 - **D4 — Report presence ≠ identity.** A report without
   `model_selection` currently completes with
-  `identity_evidence: present`; `effective` is only compared via
-  the `first_effective_mismatch` flag, not directly against the
-  selector. Live readiness requires the fields to be present and
-  equal; the product should hold when they are absent.
+  `identity_evidence: present`; `selected_before` is recorded but
+  never compared (only `selected_after` is); `effective` is only
+  compared via the `first_effective_mismatch` flag, not directly
+  against the selector. Live readiness requires the fields to be
+  present and equal; the product should hold when they are absent
+  or disagree.
 - **D5 — No external launch/billing keys in the schema.**
   Reconciliation to provider records is procedural (operator-kept
   mapping outside Git), not product-enforced.
 - **D6 — Snapshot-age bound is opt-in and unset by the CLI.**
   `stale_snapshot` only fires when `max_snapshot_age_seconds` is
-  configured; the CLI does not configure it. Live procedure must
-  set and enforce a bound, or the product must default one.
+  configured (and only when age strictly exceeds it); the CLI does
+  not configure it. Live procedure must set and enforce a bound,
+  or the product must default one.
+- **D7 — Freshness/availability evidence is optional.** Missing
+  or non-numeric `expires_at` timestamps skip the stale check
+  entirely, and the availability `value` is unchecked unless the
+  operator supplies `available_resources`. Live procedure must
+  require present, in-bounds expiry evidence and a ready value,
+  or the product must deny when evidence is missing.
 
 ## Offline validation procedure
 

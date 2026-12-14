@@ -252,8 +252,8 @@ class DocsTest(unittest.TestCase):
             "expected vs observed",
         ]:
             self.assertIn(topic, lowered, topic)
-        # Every named divergence D1-D6 is documented as a blocker.
-        for marker in ["D1", "D2", "D3", "D4", "D5", "D6"]:
+        # Every named divergence D1-D7 is documented as a blocker.
+        for marker in ["D1", "D2", "D3", "D4", "D5", "D6", "D7"]:
             self.assertIn(f"**{marker} —", text, marker)
         self.assertIn("no account lookup", lowered)
         self.assertIn("unverified", lowered)

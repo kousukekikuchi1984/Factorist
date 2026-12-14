@@ -121,9 +121,10 @@ Replacing the mock peer with a real coding agent needs, at minimum:
    fields. That is post-hoc detection, not prevention: the runbook
    excludes observation-only routes from sensitive work and
    requires the route itself to enforce the exact model/account.
-   Owner: route selection (a later preparation step covering
-   model/billing evidence rules; not yet defined in this
-   repository). Unresolved until a route proves enforcement.
+   Owner: route selection (the evidence rules for what would
+   justify admitting a route are defined offline in
+   [evidence rules](evidence-rules.md)). Unresolved until a route
+   proves enforcement.
    Reproducer: `tests/test_product_execution.py`
    (`test_model_substitution_held`) drives a fake Delegist report
    naming a different model — the attempt is held only after the
@@ -199,9 +200,9 @@ can re-derive this assessment:
   or prompt bounds under Delegist containment (mock peer is
   cooperative by construction).
 - Effective model/account identity, billing, quota, or latency
-  under real providers (a later preparation step on model/billing
-  evidence rules — not yet defined in this repository — addresses
-  the rules, still offline).
+  under real providers (the offline [evidence rules](evidence-rules.md)
+  define what would justify admission and reconciliation; proving
+  them against a real route remains a live step).
 - Human usability of the conversation/operations views (P11 used
   scripted actors; a PM and independent reviewer must still walk
   the trial path unaided).

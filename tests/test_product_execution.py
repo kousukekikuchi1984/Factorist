@@ -444,6 +444,22 @@ class ExecutionTestCase(unittest.TestCase):
         self.assertEqual(outcome["identity_evidence"], "present")
         self.assertEqual(outcome["state"], "completed")
 
+    def test_selected_before_mismatch_characterization(self):
+        # DIVERGENCE D4 (docs/evidence-rules.md): selected_before is
+        # recorded but never compared; only selected_after is.
+        self.fake.report = {
+            "model_selection": {
+                "requested": "demo/m",
+                "selected_before": "demo/other",
+                "compliance": "compliant",
+            },
+            "exit_code": 0,
+        }
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-selbefore", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+
     def test_unknown_receipt_held(self):
         self.fake.stdout_override = "not json at all"
         self.fake.exit_code = 2

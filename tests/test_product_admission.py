@@ -361,6 +361,72 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertEqual(admission["account"], "other-acct")
         self.assertEqual(admission["provider"], "other-vendor")
 
+    def test_missing_selection_supported_denied(self):
+        payload = self.admit_payload()
+        del payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
+            "value"
+        ]["selection_supported"]
+        outcome = self.service.admit(self.actor(), "cmd-noselsup", payload, NOW)
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "selection_unenforceable")
+
+    def test_missing_expiry_evidence_admitted_characterization(self):
+        # DIVERGENCE D7 (docs/evidence-rules.md): freshness is only
+        # compared when both timestamps are numeric; deleting the
+        # expires_at evidence entirely still admits.
+        payload = self.admit_payload()
+        for kind in ("availability", "discovery"):
+            del payload["allocist_input"]["state"]["resources"]["A"][kind][
+                "expires_at"
+            ]
+        outcome = self.service.admit(self.actor(), "cmd-noexpiry", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
+    def test_availability_value_ignored_characterization(self):
+        # DIVERGENCE D7: availability.value is not checked unless
+        # the operator supplies available_resources.
+        payload = self.admit_payload()
+        payload["allocist_input"]["state"]["resources"]["A"]["availability"][
+            "value"
+        ] = "unavailable"
+        outcome = self.service.admit(self.actor(), "cmd-availval", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
+    def test_resource_selector_not_crosschecked_characterization(self):
+        # DIVERGENCE D2: the resource document's selector is not
+        # compared with the binding selector (catalog/advertised
+        # are), so a disagreeing resource document still admits.
+        payload = self.admit_payload()
+        payload["allocist_input"]["resources"]["A"]["selector"] = "demo/other"
+        outcome = self.service.admit(self.actor(), "cmd-resourcessel", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
+    def test_discovery_adapter_version_mismatch_admitted_characterization(self):
+        # DIVERGENCE D3: discovery adapter_version/profile are not
+        # compared with the catalog entry or binding profile.
+        payload = self.admit_payload()
+        value = payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
+            "value"
+        ]
+        value["adapter_version"] = "9.9.9"
+        value["profile"] = "other-profile"
+        outcome = self.service.admit(self.actor(), "cmd-discver", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
+    def test_snapshot_age_exactly_at_bound_admitted(self):
+        # Boundary: age == bound is not stale (denial requires >).
+        payload = self.admit_payload()
+        payload["allocist_input"]["evaluated_at"] = 1767225600
+        for kind in ("availability", "discovery"):
+            payload["allocist_input"]["state"]["resources"]["A"][kind][
+                "expires_at"
+            ] = 1767225700
+        service = AdmissionService(
+            self.store, self.fake, CATALOG, max_snapshot_age_seconds=0
+        )
+        outcome = service.admit(self.actor(), "cmd-agebound", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
     def test_missing_binding_provider_invalid(self):
         decision = selected_decision()
         del decision["outcome"]["binding"]["provider"]
