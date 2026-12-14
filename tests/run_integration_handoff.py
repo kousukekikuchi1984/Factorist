@@ -62,6 +62,11 @@ def error_text(client, operation):
     raise AssertionError(f"operation unexpectedly succeeded: {operation}")
 
 
+def observation_ids(read_result):
+    rows = (read_result.get("supplemental") or {}).get("observations") or []
+    return [row.get("?observation") for row in rows if isinstance(row, dict)]
+
+
 def main(argv):
     keep = "--keep" in argv
     tmp = Path(tempfile.mkdtemp(prefix="factorist-f09-"))
@@ -103,10 +108,16 @@ def main(argv):
                 "command_id": "a-init",
             }
         )["head"]
+        head_before_objective = head
+        objective_change = {
+            "type": "register_objective",
+            "id": "goal",
+            "text": OBJECTIVE,
+        }
         head = client_a.commit_for(
-            host.WORK, head, "a-objective",
-            {"type": "register_objective", "id": "goal", "text": OBJECTIVE},
+            host.WORK, head_before_objective, "a-objective", objective_change
         )
+        head_after_objective = head
         head = client_a.commit_for(
             host.WORK, head, "a-constraint",
             {"type": "register_constraint", "id": "reconcile-first", "text": CONSTRAINT},
@@ -137,6 +148,39 @@ def main(argv):
                 "next_step": "B: reconcile attempt-001 and record the verdict.",
             },
         )
+        # An identical resend by the owning principal (same command_id,
+        # payload, and original expected head) returns the original head
+        # and does not duplicate the objective.
+        replayed = client_a.commit_for(
+            host.WORK, head_before_objective, "a-objective", objective_change
+        )
+        assert replayed == head_after_objective, (replayed, head_after_objective)
+        before_handoff = host.resume_summary(
+            client_a.call({"op": "read", "work": host.WORK, "supplemental_limit": 100})
+        )
+        assert before_handoff["objectives"] == [OBJECTIVE], before_handoff
+        assert before_handoff["head"]["revision"] == head["revision"], before_handoff
+
+        # Reusing a successful command_id with a different payload is
+        # rejected rather than applied.
+        text = error_text(
+            client_a,
+            {
+                "op": "commit",
+                "work": host.WORK,
+                "expected": head,
+                "command_id": "a-objective",
+                "change": {
+                    "type": "register_objective",
+                    "id": "goal-rewritten",
+                    "text": "Different payload under a reused command_id.",
+                },
+            },
+        )
+        assert "command_conflict" in text, text
+        assert client_a.call({"op": "read", "work": host.WORK})["head"] == head
+        print("PASS identical-replay: original head returned, objective not duplicated")
+
         a_head_stale = {"revision": 1, "generation": 1}
 
         session_a = tmp / "agent-a-session"
@@ -155,10 +199,20 @@ def main(argv):
         shutil.rmtree(session_a)
         assert not session_a.exists()
 
+        # B recovers the unresolved attempt from the host's protected
+        # records; nothing is taken from A's discarded session.
+        protected_intent = host.load_intent(case)
+        assert protected_intent == intent
+        assert protected_intent["state"] == "prepared", protected_intent
+        unresolved = host.inspect_case(case)
+        assert unresolved["launches"] == 1 and unresolved["report_present"], unresolved
+
         # --- Agent B: recover with B's own permissions --------------------------
         policy_b = write_policy(tmp / "agent-b.json", "agent-b", ["read", "update"])
         client_b = host.ContextistClient(binaries["contextist"], db_path, policy_b)
-        read_result = client_b.call({"op": "read", "work": host.WORK})
+        read_result = client_b.call(
+            {"op": "read", "work": host.WORK, "supplemental_limit": 100}
+        )
         summary = host.resume_summary(read_result)
         assert summary["objectives"] == [OBJECTIVE], summary
         assert summary["constraints"] == [CONSTRAINT], summary
@@ -185,10 +239,10 @@ def main(argv):
         )
         assert "forbidden" in text, text
         text = error_text(client_b, {"op": "read", "work": "other-work"})
-        assert "forbidden" in text or "not_found" in text, text
+        assert "forbidden" in text, text
         print("PASS handoff-permissions: B plan write and other-work read are forbidden")
 
-        # --- Stale head and command_id reuse -------------------------------------
+        # --- Stale revision and stale generation ---------------------------------
         text = error_text(
             client_b,
             {
@@ -204,93 +258,82 @@ def main(argv):
             },
         )
         assert "stale" in text, text
-
-        text = error_text(
-            client_a,
-            {
-                "op": "commit",
-                "work": host.WORK,
-                "expected": head,
-                "command_id": "a-objective",
-                "change": {
-                    "type": "register_objective",
-                    "id": "goal-rewritten",
-                    "text": "Different payload under a reused command_id.",
-                },
-            },
-        )
-        assert "command_conflict" in text or "invalid_change" in text, text
-        assert client_b.call({"op": "read", "work": host.WORK})["head"] == head
-        print("PASS stale-and-reuse: stale head and reused command_id rejected")
-
-        # Identical replay by B must not duplicate the record/revision.
-        try:
-            replayed = client_b.commit_for(
-                host.WORK,
-                a_head_stale,
-                "a-objective",
-                {"type": "register_objective", "id": "goal", "text": OBJECTIVE},
-            )
-            outcome = f"returned head {replayed}"
-            assert replayed["revision"] == 2, replayed
-        except host.HostError as exc:
-            outcome = f"rejected ({exc})"
-            # B lacks the plan permission for this change type, so the
-            # replay is forbidden; under the owning principal the
-            # identical-replay idempotence is covered in F08.
-            assert any(
-                code in str(exc)
-                for code in (
-                    "command_conflict",
-                    "invalid_change",
-                    "stale",
-                    "already_exists",
-                    "forbidden",
-                )
-            ), exc
-        assert (
-            client_b.call({"op": "read", "work": host.WORK})["head"] == head
-        )
-        print(f"PASS identical-replay: no duplication ({outcome})")
-
-        # --- Failed write retained, retried after re-read, no relaunch ---------
-        pending = {
-            "command_id": "b-observation-1",
-            "change": {
-                "type": "record_observation",
-                "id": "attempt-001-result",
-                "text": "B recovered attempt-001; verdict recorded without relaunch.",
-                "category": "progress",
-                "evidence": "delegist-contract",
-            },
-        }
-        host.save_pending_write(case, pending)
         text = error_text(
             client_b,
             {
                 "op": "commit",
                 "work": host.WORK,
-                "expected": a_head_stale,
-                "command_id": pending["command_id"],
-                "change": pending["change"],
+                "expected": {
+                    "revision": head["revision"],
+                    "generation": head["generation"] + 1,
+                },
+                "command_id": "b-stale-generation",
+                "change": {
+                    "type": "save_checkpoint",
+                    "id": "handoff",
+                    "next_step": "Stale generation must be rejected.",
+                },
             },
         )
         assert "stale" in text, text
-        retained = host.load_pending_write(case)
-        assert retained == pending
-        head_now = client_b.call({"op": "read", "work": host.WORK})["head"]
-        head = client_b.commit_for(
-            host.WORK, head_now, "b-observation-2", retained["change"]
-        )
-        inspection = host.inspect_case(case)
-        assert inspection["launches"] == 1, inspection
-        print("PASS failed-write-recovery: pending write retained and retried, launches=1")
+        assert client_b.call({"op": "read", "work": host.WORK})["head"] == head
+        print("PASS stale-head: stale revision and stale generation rejected")
 
-        # --- B completes the attempt record --------------------------------------
+        # --- Failed write retained, retried after re-read, no relaunch ---------
         verdict = host.independent_verdict(
             launched["worker"] / host.ARTIFACT_NAME, host.EXPECTED_TEXT
         )
         assert verdict["verdict"] == "pass", verdict
+        pending_change = {
+            "type": "record_observation",
+            "id": "attempt-001-result",
+            "text": (
+                "B recovered attempt-001; independent verdict "
+                f"{verdict['verdict']} recorded without relaunch."
+            ),
+            "category": "progress",
+            "evidence": "delegist-contract",
+        }
+        failed_write = {
+            "op": "commit",
+            "work": host.WORK,
+            "expected": a_head_stale,
+            "command_id": "b-observation-1",
+            "change": pending_change,
+        }
+        try:
+            host.commit_retaining_pending(case, client_b, failed_write)
+        except host.HostError as exc:
+            text = str(exc)
+        else:
+            raise AssertionError("stale write unexpectedly accepted")
+        assert "stale" in text, text
+        retained = host.load_pending_write(case)
+        assert retained["command_id"] == failed_write["command_id"], retained
+        assert retained["expected"] == a_head_stale, retained
+        assert retained["change"] == pending_change, retained
+        assert client_b.call({"op": "read", "work": host.WORK})["head"] == head
+        before_retry = client_b.call(
+            {"op": "read", "work": host.WORK, "supplemental_limit": 100}
+        )
+        assert "attempt-001-result" not in observation_ids(before_retry), before_retry
+        head = client_b.commit_for(
+            host.WORK, head, "b-observation-2", retained["change"]
+        )
+        host.discard_pending_write(case)
+        assert not (case / "pending-write.json").exists()
+        after_retry = client_b.call(
+            {"op": "read", "work": host.WORK, "supplemental_limit": 100}
+        )
+        assert observation_ids(after_retry).count("attempt-001-result") == 1, after_retry
+        inspection = host.inspect_case(case)
+        assert inspection["launches"] == 1, inspection
+        print(
+            "PASS failed-write-recovery: pending write retained, retried once, "
+            "landed once, launches=1"
+        )
+
+        # --- B completes the attempt record --------------------------------------
         head = client_b.commit_for(
             host.WORK,
             head,
@@ -307,13 +350,31 @@ def main(argv):
                 "next_step": "Attempt-001 recovered by B; proceed to F10.",
             },
         )
-        final = host.resume_summary(client_b.call({"op": "read", "work": host.WORK}))
+        final = host.resume_summary(
+            client_b.call(
+                {"op": "read", "work": host.WORK, "supplemental_limit": 100}
+            )
+        )
         assert final["open_questions"] == [], final
         assert final["checkpoint"] == "Attempt-001 recovered by B; proceed to F10.", final
         assert final["head"] == head
         assert host.inspect_case(case)["launches"] == 1
-        assert intent["attempt_id"] == host.ATTEMPT_ID
-        print("PASS handoff-complete: question resolved, checkpoint updated, launches=1")
+        outcome = {
+            "attempt_id": protected_intent["attempt_id"],
+            "principal": "agent-b",
+            "status": "recovered",
+            "receipt": "missing",
+            "verdict": verdict["verdict"],
+            "launches": inspection["launches"],
+            "contextist_head": final["head"],
+        }
+        host.record_attempt_outcome(case, outcome)
+        assert host.load_attempt_outcome(case) == outcome
+        assert outcome["attempt_id"] == host.ATTEMPT_ID
+        print(
+            "PASS handoff-complete: unresolved attempt restored and completed, "
+            "question resolved, checkpoint updated, launches=1"
+        )
 
         print("PASS: all F09 handoff scenarios")
     finally:

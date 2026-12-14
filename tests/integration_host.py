@@ -208,6 +208,11 @@ def write_intent(case_root, admission, attempt_id=ATTEMPT_ID):
     return intent
 
 
+def load_intent(case_root):
+    """Load the dispatch intent persisted before launch (F08/F09)."""
+    return json.loads((Path(case_root) / "intent.json").read_text(encoding="utf-8"))
+
+
 def _pid_alive(pid):
     try:
         os.kill(pid, 0)
@@ -521,7 +526,24 @@ class ContextistClient:
 
 
 def resume_summary(read_result):
-    """Extract the mandatory handoff context from a Contextist read."""
+    """Extract the mandatory handoff context from a Contextist read.
+
+    Raises HostError when the read omitted supplemental rows: a handoff
+    must not silently lose evidence references. Re-read with a larger
+    ``supplemental_limit`` or resolve a reference with ``read_evidence``.
+    """
+    omitted = {
+        section: count
+        for section, count in (
+            (read_result.get("omissions") or {}).get("supplemental") or {}
+        ).items()
+        if count
+    }
+    if omitted:
+        raise HostError(
+            f"handoff read omitted supplemental rows {omitted}; "
+            "re-read with a larger supplemental_limit or use read_evidence"
+        )
     mandatory = read_result.get("mandatory", {})
     def texts(rows, key="?text"):
         return [row[key] for row in rows or [] if isinstance(row, dict) and key in row]
@@ -552,6 +574,42 @@ def save_pending_write(case_root, record):
 
 def load_pending_write(case_root):
     return json.loads((Path(case_root) / "pending-write.json").read_text(encoding="utf-8"))
+
+
+def discard_pending_write(case_root):
+    path = Path(case_root) / "pending-write.json"
+    if path.exists():
+        path.unlink()
+
+
+def commit_retaining_pending(case_root, client, request):
+    """Commit through Contextist; retain the write if the commit fails."""
+    try:
+        return client.call(request)["head"]
+    except HostError:
+        save_pending_write(
+            case_root,
+            {
+                "command_id": request["command_id"],
+                "expected": request.get("expected"),
+                "change": request["change"],
+            },
+        )
+        raise
+
+
+def record_attempt_outcome(case_root, record):
+    """Persist the recovered attempt outcome in the protected records."""
+    path = Path(case_root) / "attempt-outcome.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def load_attempt_outcome(case_root):
+    return json.loads(
+        (Path(case_root) / "attempt-outcome.json").read_text(encoding="utf-8")
+    )
 
 
 def run_allocist_raw(binary, data):
