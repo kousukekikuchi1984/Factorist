@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "combination": {
+    "status": "candidate"
+  },
+  "components": [
+    {
+      "name": "Delegist",
+      "source_url": "https://github.com/kousukekikuchi1984/Delegist",
+      "object_format": "sha256",
+      "commit": "fafc9aabac3a890d990171e2d7a3becee2d7a40d447a06fe9a59742a31633e1a",
+      "contract_locations": [
+        "docs/architecture.md"
+      ],
+      "required_capabilities": [
+        "cli run: --agent/--task/--cwd/--prompt-file exactly once, ACP v1, at most one prompt per session",
+        "cli models: model candidate discovery with same-session verification before dispatch when --model is used",
+        "bounded JSON receipt (at most 384 bytes including newline); exit codes 0=completed, 1=failed, 2=unknown"
+      ],
+      "tool_versions": {
+        "rust": "edition 2024; 1.90.0 used for design re-verification (Cargo.toml declares no rust-version)"
+      },
+      "specification_links": [
+        "https://github.com/kousukekikuchi1984/Delegist/blob/fafc9aabac3a890d990171e2d7a3becee2d7a40d447a06fe9a59742a31633e1a/docs/architecture.md",
+        "https://github.com/kousukekikuchi1984/Delegist/blob/fafc9aabac3a890d990171e2d7a3becee2d7a40d447a06fe9a59742a31633e1a/docs/models.md"
+      ]
+    },
+    {
+      "name": "Allocist",
+      "source_url": "https://github.com/kousukekikuchi1984/Allocist",
+      "object_format": "sha1",
+      "commit": "891abe31e53b21dc17904e3a9c2707d5ab9d2d12",
+      "contract_locations": [
+        "contracts/v0.1/README.md",
+        "contracts/v0.1/input.schema.json",
+        "contracts/v0.1/decision.schema.json",
+        "contracts/v0.1/invalid.schema.json"
+      ],
+      "required_capabilities": [
+        "cli: reads one JSON document (at most 1 MiB) from stdin and writes one decision document to stdout",
+        "schema 0.1, algorithm 1; exit 0 for selected/deferred/rejected, 2 for invalid input, 1 for I/O error",
+        "deterministic routing from fixed input; no internal clock, reservation, persistence, or retry"
+      ],
+      "tool_versions": {
+        "rust": ">=1.70"
+      },
+      "specification_links": [
+        "https://github.com/kousukekikuchi1984/Allocist/blob/891abe31e53b21dc17904e3a9c2707d5ab9d2d12/contracts/v0.1/README.md"
+      ]
+    },
+    {
+      "name": "Contextist",
+      "source_url": "https://github.com/kousukekikuchi1984/Contextist",
+      "object_format": "sha1",
+      "commit": "9f16babe48b06df74608a25d75dcba05d53d1bf5",
+      "contract_locations": [
+        "docs/agent-operations.md"
+      ],
+      "required_capabilities": [
+        "agent protocol 1 over stdio JSON: list_work, initialize, read, read_evidence, commit",
+        "SQLite-backed store; writes require expected revision and generation and deduplicate per-principal command receipts"
+      ],
+      "optional_capabilities": [
+        "service feature: MCP/HTTP service (not required by the baseline combination)",
+        "graph feature: Oxigraph read projection (not required by the baseline combination)"
+      ],
+      "tool_versions": {
+        "rust": ">=1.90"
+      },
+      "specification_links": [
+        "https://github.com/kousukekikuchi1984/Contextist/blob/9f16babe48b06df74608a25d75dcba05d53d1bf5/docs/agent-operations.md",
+        "https://github.com/kousukekikuchi1984/Contextist/blob/9f16babe48b06df74608a25d75dcba05d53d1bf5/docs/architecture.md"
+      ]
+    }
+  ]
+}
