@@ -1,0 +1,128 @@
+{
+  "schema_version": "0.1",
+  "algorithm_version": "1",
+  "snapshot_id": "factorist-f05",
+  "evaluated_at": 100,
+  "catalog_revision": "r1",
+  "organization": "org",
+  "task": {
+    "id": "factorist-f05",
+    "project": "p",
+    "data_class": "public",
+    "requires": {}
+  },
+  "manifest": [
+    "baseline",
+    "terms"
+  ],
+  "policies": {
+    "baseline": {
+      "revision": "r1",
+      "scope": "organization",
+      "target": "org",
+      "hard": {
+        "allow": [
+          "A"
+        ],
+        "data_classes": [
+          "public"
+        ]
+      },
+      "preferences": [
+        "subscription"
+      ]
+    },
+    "terms": {
+      "revision": "t1",
+      "scope": "contract",
+      "target": "acct",
+      "hard": {
+        "terms": [
+          "standard"
+        ]
+      }
+    }
+  },
+  "currency": "USD",
+  "quota_unit": "requests",
+  "window": "w1",
+  "pools": [],
+  "agents": {
+    "agent1": {
+      "launcher": "codex",
+      "adapter_version": "2.13.0",
+      "capabilities": {
+        "exact_selection": true
+      }
+    }
+  },
+  "models": {
+    "m": {
+      "capabilities": {}
+    }
+  },
+  "providers": {
+    "vendor": {
+      "service": "inference"
+    }
+  },
+  "accounts": {
+    "acct": {
+      "provider": "vendor",
+      "plan": "subscription",
+      "contract": "terms",
+      "projects": [
+        "p"
+      ]
+    }
+  },
+  "resources": {
+    "A": {
+      "agent": "agent1",
+      "model": "m",
+      "selector": "demo/m",
+      "provider": "vendor",
+      "account": "acct",
+      "profile": "isolated",
+      "region": "jp",
+      "data_classes": [
+        "public"
+      ],
+      "terms": "standard",
+      "capabilities": {
+        "exact_selection": true
+      },
+      "assurance": "request_only"
+    }
+  },
+  "state": {
+    "resources": {
+      "A": {
+        "availability": {
+          "kind": "observed",
+          "source": "host",
+          "as_of": 90,
+          "expires_at": 110,
+          "value": "ready"
+        },
+        "discovery": {
+          "kind": "observed",
+          "source": "host",
+          "as_of": 90,
+          "expires_at": 110,
+          "value": {
+            "profile": "isolated",
+            "adapter_version": "2.13.0",
+            "selection_supported": true,
+            "complete": true,
+            "advertised": [
+              "demo/m"
+            ]
+          }
+        }
+      }
+    },
+    "budgets": {},
+    "quotas": {}
+  }
+}

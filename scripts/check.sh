@@ -6,11 +6,12 @@
 #   1. The design document exists and is not empty.
 #   2. No whitespace errors in the diff (git diff --check).
 #   3. No trailing whitespace in tracked or untracked (non-ignored) files.
-#   4. The workspace manifest is valid and its tests pass, including the
-#      offline fetch-preflight tests (scripts/validate_manifest.py,
-#      tests/test_manifest.py, tests/test_fetch_workspace.py). The network
-#      fetch integration test runs as a separate CI job
-#      (tests/run_integration_fetch.py).
+#   4. The workspace manifest is valid and the offline unit tests pass
+#      (scripts/validate_manifest.py plus tests/test_*.py, including the
+#      fetch-preflight, docs, and integration-host unit tests). The
+#      network fetch integration test and the real-CLI offline
+#      integration scenario run as separate CI jobs
+#      (tests/run_integration_fetch.py, tests/run_integration_clis.py).
 #
 # Usage:
 #   ./scripts/check.sh [base-commit]
