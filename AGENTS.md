@@ -80,6 +80,7 @@ python3 tests/run_integration_blocked.py            # blocked-launch scenarios: 
 python3 tests/run_integration_acceptance.py         # independent acceptance: completed receipt is not acceptance (CI job)
 python3 tests/run_integration_recovery.py           # safe recovery: lost/malformed/contradictory receipts, interruptions (CI job)
 python3 tests/run_integration_handoff.py            # agent handoff: B resumes from Contextist, no chat transfer (CI job)
+python3 tests/run_integration_contention.py         # duplicate requests and last-slot contention, actual launch counts (CI job)
 ```
 
 CI (`.github/workflows/ci.yml`) runs the baseline checks and the fetch

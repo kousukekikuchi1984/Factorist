@@ -99,3 +99,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run agent-handoff scenarios
         run: python3 tests/run_integration_handoff.py
+
+  integration-contention:
+    name: Duplicate requests and last-slot contention
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - name: Run duplicate-request and contention scenarios
+        run: python3 tests/run_integration_contention.py
