@@ -601,5 +601,28 @@ class AcceptanceGuardTest(VerificationTestCase):
             )
 
 
+class MigrationV10Test(VerificationTestCase):
+    def test_v9_store_migrates_to_v10(self):
+        self.store.close()
+        raw = __import__("sqlite3").connect(self.db)
+        raw.execute("DROP TABLE acceptances")
+        raw.execute("DROP TABLE verifications")
+        raw.execute("ALTER TABLE attempts DROP COLUMN base_commit")
+        raw.execute("ALTER TABLE attempts DROP COLUMN allowed_paths_json")
+        raw.execute("PRAGMA user_version=9")
+        raw.commit()
+        raw.close()
+        reopened = RequestStore(self.db)
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 10)
+        # Pre-migration requests/context survive intact.
+        request = reopened.get_request(self.actor("os:carol"), "R1", NOW)
+        self.assertEqual(request["title"], "Manifest summary feature")
+        self.assertIsNotNone(reopened.get_context_link("R1"))
+        reopened.close()
+        self.store = RequestStore(self.db)
+        self.addCleanup(self.store.close)
+
+
 if __name__ == "__main__":
     unittest.main()

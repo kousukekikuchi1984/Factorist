@@ -262,6 +262,16 @@ class ExecutionService:
                 actor, command_id, now,
                 InvalidPayload("payload.expected_base_commit disagrees with payload.target"),
             )
+        if isinstance(target.get("allowed_paths"), list) and (
+            payload.get("allowed_paths") not in (None, target["allowed_paths"])
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "allowed_paths do not match the approved plan target",
+                    reason="allowlist_mismatch",
+                ),
+            )
         code, head, _err = _git(self.target_root, ["rev-parse", "HEAD"])
         if code != 0:
             raise self.store._deny(
