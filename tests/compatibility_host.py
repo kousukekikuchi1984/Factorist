@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 
 HEX = re.compile(r"\A[0-9a-f]+\Z")
+ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 LENGTHS = {"sha1": 40, "sha256": 64}
 ALLOWED_CATEGORIES = {"baseline", "coordinated", "single-component", "older-version"}
 ALLOWED_EXPECTED = {"compatible", "incompatible"}
@@ -78,7 +79,15 @@ def validate_allocist_decision(document, exit_code, expectations):
         ]
     findings.extend(missing_field_findings(document, exp["required_fields"], "Allocist"))
     present, outcome = get_path(document, "outcome")
-    if present and isinstance(outcome, dict):
+    if present and not isinstance(outcome, dict):
+        findings.append(
+            _finding(
+                "Allocist",
+                "wrong_type",
+                f"outcome must be an object, got {type(outcome).__name__}",
+            )
+        )
+    elif present and isinstance(outcome, dict):
         kind = outcome.get("kind")
         if kind not in exp["outcome_kinds"]:
             findings.append(
@@ -162,12 +171,28 @@ def validate_contextist_read(read_result, expectations):
         ]
     findings.extend(missing_field_findings(read_result, exp["required_fields"], "Contextist"))
     present, head = get_path(read_result, "head")
-    if present and isinstance(head, dict):
+    if present and not isinstance(head, dict):
+        findings.append(
+            _finding(
+                "Contextist",
+                "wrong_type",
+                f"head must be an object, got {type(head).__name__}",
+            )
+        )
+    elif present and isinstance(head, dict):
         for finding in missing_field_findings(head, exp["head_required"], "Contextist"):
             finding["detail"] = f"head.{finding['detail']}"
             findings.append(finding)
     present, mandatory = get_path(read_result, "mandatory")
-    if present and isinstance(mandatory, dict):
+    if present and not isinstance(mandatory, dict):
+        findings.append(
+            _finding(
+                "Contextist",
+                "wrong_type",
+                f"mandatory must be an object, got {type(mandatory).__name__}",
+            )
+        )
+    elif present and isinstance(mandatory, dict):
         for finding in missing_field_findings(
             mandatory, exp["mandatory_required"], "Contextist"
         ):
@@ -247,6 +272,26 @@ def deliberate_regression_findings(expectations):
     mutations["contextist_missing_checkpoint"] = validate_contextist_read(
         read_result, expectations
     )
+
+    decision = _valid_allocist_decision()
+    decision["outcome"] = "Selected"
+    mutations["allocist_outcome_wrong_type"] = validate_allocist_decision(
+        decision, 0, expectations
+    )
+
+    read_result = {
+        "head": "not-an-object",
+        "mandatory": {
+            "objectives": [],
+            "constraints": [],
+            "evidence": [],
+            "questions": [],
+            "checkpoint": {"?nextStep": "probe"},
+        },
+    }
+    mutations["contextist_head_wrong_type"] = validate_contextist_read(
+        read_result, expectations
+    )
     return mutations
 
 
@@ -278,8 +323,8 @@ def validate_registry(registry, manifest):
         if unknown:
             errors.append(f"{where}: unknown fields: {sorted(unknown)}")
         row_id = row.get("id")
-        if not (isinstance(row_id, str) and row_id.strip()):
-            errors.append(f"{where}: id must be a non-empty string")
+        if not (isinstance(row_id, str) and ID_RE.match(row_id or "")):
+            errors.append(f"{where}: id must match [A-Za-z0-9][A-Za-z0-9._-]* (path-safe)")
             continue
         ids.append(row_id)
         where = f"configuration {row_id!r}"
@@ -332,6 +377,8 @@ def validate_registry(registry, manifest):
                 errors.append(f"{where}: component {name!r} tag_object must be {expected_len} lowercase hex chars")
         if row_id == baseline_id:
             baseline = row
+            if row.get("tested") is not True:
+                errors.append("baseline configuration must be tested=true")
             if row.get("expected") != "compatible":
                 errors.append("baseline configuration must expect 'compatible'")
             evidence = row.get("evidence")
@@ -358,19 +405,42 @@ def build_row_manifest(manifest, row):
 
 
 def summarize(results):
-    """Count results; rows without a probe result are untested, never passing."""
+    """Count results; untested rows are untested, never passing.
+
+    A row declared ``tested: false`` counts as untested even if a stray
+    ``result`` value is present.
+    """
     counts = {"total": len(results), "compatible": 0, "incompatible": 0, "untested": 0}
     for row in results:
         result = row.get("result")
-        if result in ("compatible", "incompatible"):
-            counts[result] += 1
-        else:
+        if row.get("tested") is False or result not in ("compatible", "incompatible"):
             counts["untested"] += 1
+        else:
+            counts[result] += 1
     return counts
 
 
 def expectation_met(row, result):
     """A configuration meets expectations only when actually probed so."""
+    if row.get("tested") is False:
+        return False
     if result not in ("compatible", "incompatible"):
         return False
     return row.get("expected") == result
+
+
+def expectation_met_with_findings(row, result, findings):
+    """Stricter expectation check used by the runner.
+
+    An expected-incompatible row passes only on genuine contract
+    findings: a probe that crashed (``probe_error``) must not satisfy
+    an incompatibility expectation vacuously.
+    """
+    if not expectation_met(row, result):
+        return False
+    if row.get("expected") == "incompatible":
+        if not findings:
+            return False
+        if any(finding.get("code") == "probe_error" for finding in findings):
+            return False
+    return True

@@ -118,6 +118,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Record the PR head commit (not the synthetic merge commit)
+          # as the verifier identity in the results document.
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: dtolnay/rust-toolchain@1.90.0
       - name: Run compatibility and contract-regression probes
         run: python3 tests/run_compatibility.py --output compatibility-results.json

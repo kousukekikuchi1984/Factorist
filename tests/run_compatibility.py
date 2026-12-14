@@ -32,6 +32,7 @@ Usage:
 import argparse
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -49,14 +50,25 @@ import integration_host as host  # noqa: E402
 from run_integration_blocked import route  # noqa: E402
 from run_integration_clis import BINARIES, build_env, run  # noqa: E402
 
-HEX = re.compile(r"\A[0-9a-f]+\Z")
-LENGTHS = {"sha1": 40, "sha256": 64}
 FIXTURE = ROOT / "tests/fixtures/allocist-selected.input.json"
 EXPECTATIONS_PATH = ROOT / "tests/fixtures/contract-expectations.json"
 
 
 def digest_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def safe_id(row_id):
+    return re.sub(r"[^A-Za-z0-9._-]", "-", row_id)
+
+
+def git_text(source_dir, args):
+    result = subprocess.run(
+        ["git", "-C", str(source_dir), *args],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode, result.stdout.strip()
 
 
 def environment_record():
@@ -80,37 +92,43 @@ def environment_record():
         except (OSError, subprocess.TimeoutExpired):
             rustc = "unavailable"
     status = git(["status", "--porcelain"])
+    dirty = "unknown" if status == "unknown" else bool(status)
     return {
         "factorist_commit": git(["rev-parse", "HEAD"]),
-        "factorist_tree_dirty": bool(status and status != "unknown"),
+        "factorist_tree_dirty": dirty,
+        "github_sha_env": os.environ.get("GITHUB_SHA"),
+        "github_ref_env": os.environ.get("GITHUB_REF"),
+        "github_event_env": os.environ.get("GITHUB_EVENT_NAME"),
         "python": platform.python_version(),
         "rustc": rustc,
         "platform": f"{platform.system()} {platform.machine()}",
     }
 
 
-def adhoc_rows(manifest, overrides):
+def adhoc_rows(manifest, overrides, expected="compatible"):
     """Build ad-hoc configurations from --override Component=commit."""
     if not overrides:
         return []
     formats = {c["name"]: c["object_format"] for c in manifest["components"]}
     by_name = {c["name"]: c["commit"] for c in manifest["components"]}
+    overridden = set()
     for override in overrides:
         name, sep, commit = override.partition("=")
         if not sep or name not in by_name:
             raise ValueError(f"override must be Component=<commit>: {override!r}")
-        if not HEX.match(commit) or len(commit) != LENGTHS[formats[name]]:
+        if not compat.HEX.match(commit) or len(commit) != compat.LENGTHS[formats[name]]:
             raise ValueError(
-                f"override commit for {name} must be {LENGTHS[formats[name]]} "
+                f"override commit for {name} must be {compat.LENGTHS[formats[name]]} "
                 f"lowercase hex chars: {commit!r}"
             )
         by_name[name] = commit
-    categories = ["single-component"] if len(overrides) == 1 else ["coordinated"]
+        overridden.add(name)
+    categories = ["single-component"] if len(overridden) == 1 else ["coordinated"]
     return [
         {
             "id": "adhoc-1",
             "categories": categories,
-            "expected": "compatible",
+            "expected": expected,
             "tested": True,
             "probe_scope": [
                 "delegist.help_capabilities",
@@ -153,11 +171,11 @@ class RowBuilder:
 
     def fetch_row(self, row):
         row_manifest = compat.build_row_manifest(self.manifest, row)
-        manifest_path = self.tmp / f"manifest-{row['id']}.json"
+        manifest_path = self.tmp / f"manifest-{safe_id(row['id'])}.json"
         manifest_path.write_text(
             json.dumps(row_manifest, indent=2) + "\n", encoding="utf-8"
         )
-        workspace = self.tmp / f"ws-{row['id']}"
+        workspace = self.tmp / f"ws-{safe_id(row['id'])}"
         run(
             [
                 sys.executable,
@@ -187,15 +205,25 @@ class RowBuilder:
         result = subprocess.run(
             [str(binary), "--help"], capture_output=True, text=True
         )
+        help_text = result.stdout + result.stderr
+        if result.returncode != 0 or not help_text.strip():
+            findings.append(
+                {
+                    "component": "Delegist",
+                    "code": "probe_error",
+                    "detail": f"delegist --help exit {result.returncode}, "
+                    f"output {len(help_text)} chars",
+                }
+            )
         capability_findings = compat.validate_delegist_capabilities(
-            result.stdout + result.stderr, self.expectations
+            help_text, self.expectations
         )
         findings.extend(capability_findings)
-        scope.append("delegist.help_capabilities")
+        scope.append(f"delegist.help_capabilities (exit={result.returncode})")
         actual_launches = 0
-        if capability_findings:
+        if findings:
             scope.append(
-                "delegist.receipt_launch: skipped (required capability missing)"
+                "delegist.receipt_launch: skipped (help probe findings)"
             )
             return findings, scope, actual_launches
         _stage, _detail, _decision, admission = route(
@@ -211,7 +239,7 @@ class RowBuilder:
             )
             return findings, scope, actual_launches
         host.reserve(admission)
-        case = self.tmp / "cases" / row["id"]
+        case = self.tmp / "cases" / safe_id(row["id"])
         host.write_intent(case, admission)
         launched = host.launch_once(binary, case, admission)
         inspection = host.inspect_case(case)
@@ -257,7 +285,7 @@ class RowBuilder:
     def probe_contextist(self, binary, row):
         findings = []
         scope = []
-        policy_path = self.tmp / f"contextist-policy-{row['id']}.json"
+        policy_path = self.tmp / f"contextist-policy-{safe_id(row['id'])}.json"
         policy_path.write_text(
             json.dumps(
                 {
@@ -270,7 +298,7 @@ class RowBuilder:
             encoding="utf-8",
         )
         client = host.ContextistClient(
-            binary, self.tmp / f"context-{row['id']}.sqlite", policy_path
+            binary, self.tmp / f"context-{safe_id(row['id'])}.sqlite", policy_path
         )
         head = client.call(
             {
@@ -297,12 +325,52 @@ class RowBuilder:
         scope.append("contextist.initialize_read")
         return findings, scope
 
+    def provenance_findings(self, workspace, row):
+        """Verify fetched-tree HEADs and tag peels against the registry."""
+        findings = []
+        heads = {}
+        for name, entry in row["components"].items():
+            source = workspace / "sources" / name
+            code, head = git_text(source, ["rev-parse", "HEAD"])
+            heads[name] = head if code == 0 else "unknown"
+            if code != 0 or head != entry["commit"]:
+                findings.append(
+                    {
+                        "component": name,
+                        "code": "probe_error",
+                        "detail": f"fetched HEAD {heads[name]} != recorded {entry['commit']}",
+                    }
+                )
+            code, status = git_text(source, ["status", "--porcelain"])
+            if code == 0 and status:
+                findings.append(
+                    {
+                        "component": name,
+                        "code": "probe_error",
+                        "detail": "fetched tree is not clean",
+                    }
+                )
+            tag_object = entry.get("tag_object")
+            if tag_object:
+                code, peeled = git_text(source, ["rev-parse", f"{tag_object}^{{}}"])
+                if code != 0 or peeled != entry["commit"]:
+                    findings.append(
+                        {
+                            "component": name,
+                            "code": "probe_error",
+                            "detail": f"tag_object {tag_object[:12]} peels to "
+                            f"{peeled[:12] if peeled else 'unknown'} != {entry['commit'][:12]}",
+                        }
+                    )
+        return findings, heads
+
     def evaluate(self, row):
         record = {
             "id": row["id"],
             "categories": row["categories"],
             "expected": row["expected"],
             "components": row["components"],
+            "declared_probe_scope": row.get("probe_scope", []),
             "evidence": row.get("evidence", []),
         }
         if not row.get("tested"):
@@ -319,6 +387,19 @@ class RowBuilder:
             )
         record["contract_digests"] = self.contract_digests(workspace, row)
         findings = []
+        provenance, heads = self.provenance_findings(workspace, row)
+        findings.extend(provenance)
+        record["fetched_heads"] = heads
+        for name, entries in record["contract_digests"].items():
+            for location, digest in entries.items():
+                if digest == "MISSING":
+                    findings.append(
+                        {
+                            "component": name,
+                            "code": "missing_required_field",
+                            "detail": f"contract file missing: {location}",
+                        }
+                    )
         scope = []
         d_findings, d_scope, actual_launches = self.probe_delegist(
             binaries["Delegist"], binaries["Allocist"], row
@@ -331,6 +412,18 @@ class RowBuilder:
         c_findings, c_scope = self.probe_contextist(binaries["Contextist"], row)
         findings.extend(c_findings)
         scope.extend(c_scope)
+        executed = {
+            entry.split(" (")[0].split(":")[0] for entry in scope
+        }
+        missing_declared = [s for s in row.get("probe_scope", []) if s not in executed]
+        if missing_declared:
+            findings.append(
+                {
+                    "component": "runner",
+                    "code": "probe_error",
+                    "detail": f"declared probes not executed: {missing_declared}",
+                }
+            )
         result = "compatible" if not findings else "incompatible"
         record.update(
             {
@@ -341,7 +434,8 @@ class RowBuilder:
                 "actual_launches": {"Delegist": actual_launches},
             }
         )
-        met = compat.expectation_met(row, result)
+        met = compat.expectation_met_with_findings(row, result, findings)
+        record["expectation_met"] = met
         codes = ", ".join(sorted({f["code"] for f in findings})) or "none"
         print(
             f"{'PASS' if met else 'FAIL'} {row['id']}: result={result} "
@@ -360,7 +454,23 @@ def main(argv):
         default=[],
         help="ad-hoc row: Component=<full-commit> (repeatable)",
     )
+    parser.add_argument(
+        "--override-expect",
+        choices=["compatible", "incompatible"],
+        default="compatible",
+        help="expected outcome for ad-hoc override rows",
+    )
     args = parser.parse_args(argv)
+
+    if args.output:
+        resolved = Path(args.output).resolve()
+        protected = {
+            (ROOT / "workspace/compatibility.json").resolve(),
+            (ROOT / "workspace/manifest.json").resolve(),
+        }
+        if resolved in protected:
+            print(f"FAIL --output must not overwrite {resolved.name} (baseline inputs)")
+            return 1
 
     tmp = Path(tempfile.mkdtemp(prefix="factorist-f11-"))
     exit_code = 0
@@ -394,26 +504,59 @@ def main(argv):
         builder = RowBuilder(tmp, manifest, expectations, fixture_data)
         rows = list(registry["configurations"])
         try:
-            rows.extend(adhoc_rows(manifest, args.override))
+            rows.extend(
+                adhoc_rows(manifest, args.override, expected=args.override_expect)
+            )
         except ValueError as exc:
             print(f"FAIL {exc}")
             return 1
 
         results = []
         for row in rows:
-            record = builder.evaluate(row)
+            try:
+                record = builder.evaluate(row)
+            except Exception as exc:  # noqa: BLE001 - recorded, matrix continues
+                record = {
+                    "id": row["id"],
+                    "categories": row.get("categories", []),
+                    "expected": row.get("expected"),
+                    "components": row.get("components", {}),
+                    "declared_probe_scope": row.get("probe_scope", []),
+                    "evidence": row.get("evidence", []),
+                    "tested": True,
+                    "result": "incompatible",
+                    "expectation_met": False,
+                    "scope": [],
+                    "findings": [
+                        {
+                            "component": "runner",
+                            "code": "probe_error",
+                            "detail": f"{type(exc).__name__}: {exc}",
+                        }
+                    ],
+                    "actual_launches": {"Delegist": 0},
+                }
+                print(f"FAIL {row['id']}: probe exception recorded as finding ({exc})")
             record["fixture_digest"] = digest_file(FIXTURE)
             record["expectations_digest"] = digest_file(EXPECTATIONS_PATH)
             results.append(record)
-            if row.get("tested") and not compat.expectation_met(
-                row, record["result"]
-            ):
+            if row.get("tested") and not record.get("expectation_met", False):
                 exit_code = 1
 
         summary = compat.summarize(results)
+        if summary["untested"]:
+            print(
+                f"FAIL {summary['untested']} configuration(s) untested "
+                "(never counted as passing)"
+            )
+            exit_code = 1
         document = {
             "schema_version": 1,
             "environment": environment_record(),
+            "inputs": {
+                "registry_digest": digest_file(ROOT / "workspace/compatibility.json"),
+                "manifest_digest": digest_file(ROOT / "workspace/manifest.json"),
+            },
             "deliberate_regression_self_check": self_check,
             "configurations": results,
             "summary": summary,

@@ -82,10 +82,13 @@ versions and platform, the probe scope actually executed, actual
 Delegist launch counts from the mock launch log, findings, and the
 outcome. CI uploads it as the `compatibility-results` artifact.
 Ad-hoc single-component or coordinated candidates can be evaluated
-without editing the registry:
+without editing the registry (no alternate candidate revisions are
+recorded yet; `--override-expect` exists for expected-incompatible
+candidates such as older versions):
 
 ```sh
 python3 tests/run_compatibility.py --override Allocist=<full-commit>
+python3 tests/run_compatibility.py --override Delegist=<full-commit> --override-expect incompatible
 ```
 
 ## Fetching a task workspace
