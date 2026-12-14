@@ -85,6 +85,10 @@ class SchemaIncompatible(StoreError):
     code = "schema_incompatible"
 
 
+class ProposalRejected(StoreError):
+    code = "proposal_rejected"
+
+
 def parse_time(value):
     """Parse an ISO-8601 timestamp (accepting trailing Z) to aware UTC."""
     if isinstance(value, datetime):
@@ -280,6 +284,37 @@ CREATE TRIGGER IF NOT EXISTS context_links_no_update BEFORE UPDATE ON context_li
 BEGIN SELECT RAISE(ABORT, 'context links are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS context_links_no_delete BEFORE DELETE ON context_links
 BEGIN SELECT RAISE(ABORT, 'context links are immutable'); END;
+CREATE TABLE IF NOT EXISTS messages (
+    message_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    actor_kind TEXT NOT NULL,
+    body TEXT NOT NULL,
+    proposal_id TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS messages_no_update BEFORE UPDATE ON messages
+BEGIN SELECT RAISE(ABORT, 'messages are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS messages_no_delete BEFORE DELETE ON messages
+BEGIN SELECT RAISE(ABORT, 'messages are immutable'); END;
+CREATE TABLE IF NOT EXISTS proposals (
+    proposal_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    participant_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    bundle_digest TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS proposals_no_update BEFORE UPDATE ON proposals
+BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS proposals_no_delete BEFORE DELETE ON proposals
+BEGIN SELECT RAISE(ABORT, 'proposals are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -317,20 +352,16 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 2:
+        if existing_version > 3:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 2"
+                f"store schema version {existing_version} is newer than supported version 3"
             )
         self._init_schema()
         self._migrate_pending_operations()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
-            raise SchemaIncompatible(
-                f"store schema version {version} is newer than supported version 2"
-            )
-        if version < 2:
-            self._conn.execute("PRAGMA user_version=2")
+        if version < 3:
+            self._conn.execute("PRAGMA user_version=3")
 
     def _migrate_pending_operations(self):
         # v1 stores lack delivered_at on pending_operations.
@@ -394,6 +425,15 @@ class RequestStore:
                 "request_id", "product_id", "contextist_work_id",
                 "contextist_db_identity", "head_revision", "head_generation",
                 "initialized_by", "grant_id", "created_at",
+            },
+            "messages": {
+                "message_id", "request_id", "product_id", "actor_id",
+                "actor_kind", "body", "proposal_id", "created_at",
+            },
+            "proposals": {
+                "proposal_id", "request_id", "product_id", "participant_id",
+                "state", "bundle_digest", "payload_json", "evidence_json",
+                "created_by", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -1013,6 +1053,260 @@ class RequestStore:
             "SELECT * FROM context_links WHERE request_id = ?", (request_id,)
         ).fetchone()
         return dict(row) if row is not None else None
+
+    # -- conversation and proposals (P03) --------------------------------------
+
+    def _command_replay(self, conn, actor, command_id, digest, now):
+        seen = conn.execute(
+            "SELECT payload_digest, request_id, outcome_version, outcome_sequence"
+            " FROM idempotencies WHERE principal_id = ? AND command_id = ?",
+            (actor.principal_id, command_id),
+        ).fetchone()
+        if seen is None:
+            return None
+        if seen["payload_digest"] != digest:
+            conn.execute("ROLLBACK")
+            raise self._deny(
+                actor, command_id, now,
+                ChangedPayload(f"command {command_id} already used with a changed payload"),
+            )
+        return seen
+
+    def _request_in_scope(self, conn, actor, command_id, request_id, product_id, now):
+        row = conn.execute(
+            "SELECT product_id, version FROM requests WHERE request_id = ?",
+            (request_id,),
+        ).fetchone()
+        if row is None or row["product_id"] != product_id or product_id not in actor.products:
+            conn.execute("ROLLBACK")
+            raise self._deny(
+                actor, command_id, now, NotFound(f"request {request_id} not found")
+            )
+        return row
+
+    def post_message(self, actor, command_id, payload, now, reason=None):
+        """Append one conversation message; never changes request state."""
+        try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+            for field in ("request_id", "product_id", "body"):
+                value = payload.get(field)
+                if not (isinstance(value, str) and value.strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if len(payload["body"]) > 2000:
+                raise InvalidPayload("payload.body exceeds 2000 characters")
+            unknown = set(payload) - {"request_id", "product_id", "body", "proposal_id"}
+            if unknown:
+                raise InvalidPayload(f"unknown payload fields: {sorted(unknown)}")
+            authorize(actor, "post_message", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "message_id": f"message-{seen['outcome_sequence']}",
+                    "request_id": payload["request_id"],
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            row = self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            proposal_id = payload.get("proposal_id")
+            if proposal_id is not None:
+                found = conn.execute(
+                    "SELECT proposal_id FROM proposals WHERE proposal_id = ? AND request_id = ?",
+                    (proposal_id, payload["request_id"]),
+                ).fetchone()
+                if found is None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now, NotFound(f"proposal {proposal_id} not found")
+                    )
+            cursor = conn.execute(
+                "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+                " command_id, correlation_id, payload_digest, before_version, after_version,"
+                " reason, created_at) VALUES (?, 'conversation_message', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["request_id"], actor.principal_id, actor.kind,
+                    actor.grant_id, command_id, command_id, digest,
+                    row["version"], row["version"], reason, now_s,
+                ),
+            )
+            sequence = cursor.lastrowid
+            message_id = f"message-{sequence}"
+            conn.execute(
+                "INSERT INTO messages (message_id, request_id, product_id, actor_id,"
+                " actor_kind, body, proposal_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    message_id, payload["request_id"], payload["product_id"],
+                    actor.principal_id, actor.kind, payload["body"], proposal_id, now_s,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, ?, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], row["version"], sequence),
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "message_id": message_id,
+            "request_id": payload["request_id"],
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def record_proposal(self, actor, command_id, payload, now, reason=None):
+        """Store one validated reasoning proposal; request state is unchanged."""
+        try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+            for field in ("request_id", "product_id", "participant_id", "bundle_digest"):
+                value = payload.get(field)
+                if not (isinstance(value, str) and value.strip()):
+                    raise InvalidPayload(f"payload.{field} must be a non-empty string")
+            if payload.get("proposal_id") is not None and not (
+                isinstance(payload["proposal_id"], str) and payload["proposal_id"].strip()
+            ):
+                raise InvalidPayload("payload.proposal_id must be a non-empty string when supplied")
+            if not isinstance(payload.get("proposal"), dict):
+                raise InvalidPayload("payload.proposal must be an object")
+            if not isinstance(payload.get("evidence_snapshot"), list):
+                raise InvalidPayload("payload.evidence_snapshot must be a list")
+            authorize(actor, "analyze", payload["product_id"], now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                outcome = {
+                    "proposal_id": f"proposal-{seen['outcome_sequence']}",
+                    "request_id": payload["request_id"],
+                    "state": "proposed",
+                    "sequence": seen["outcome_sequence"],
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
+            row = self._request_in_scope(
+                conn, actor, command_id, payload["request_id"], payload["product_id"], now
+            )
+            cursor = conn.execute(
+                "INSERT INTO facts (request_id, kind, actor_id, actor_kind, grant_id,"
+                " command_id, correlation_id, payload_digest, before_version, after_version,"
+                " reason, created_at) VALUES (?, 'proposal_recorded', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payload["request_id"], actor.principal_id, actor.kind,
+                    actor.grant_id, command_id, command_id, digest,
+                    row["version"], row["version"], reason, now_s,
+                ),
+            )
+            sequence = cursor.lastrowid
+            proposal_id = f"proposal-{sequence}"
+            if payload.get("proposal_id") is not None and payload["proposal_id"] != proposal_id:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    InvalidPayload(
+                        f"proposal_id must be {proposal_id} for this command sequence"
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO proposals (proposal_id, request_id, product_id, participant_id,"
+                " state, bundle_digest, payload_json, evidence_json, created_by, grant_id,"
+                " created_at) VALUES (?, ?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?)",
+                (
+                    proposal_id, payload["request_id"], payload["product_id"],
+                    payload["participant_id"], payload["bundle_digest"],
+                    json.dumps(payload["proposal"], sort_keys=True),
+                    json.dumps(payload["evidence_snapshot"], sort_keys=True),
+                    actor.principal_id, actor.grant_id, now_s,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, ?, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], row["version"], sequence),
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return {
+            "proposal_id": proposal_id,
+            "request_id": payload["request_id"],
+            "state": "proposed",
+            "sequence": sequence,
+            "replayed": False,
+        }
+
+    def get_proposal(self, actor, proposal_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"proposal:{proposal_id}", now, exc) from exc
+        row = self._conn.execute(
+            "SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"proposal:{proposal_id}", now,
+                NotFound(f"proposal {proposal_id} not found"),
+            )
+        return {
+            "proposal_id": row["proposal_id"],
+            "request_id": row["request_id"],
+            "product_id": row["product_id"],
+            "participant_id": row["participant_id"],
+            "state": row["state"],
+            "bundle_digest": row["bundle_digest"],
+            "proposal": json.loads(row["payload_json"]),
+            "evidence_snapshot": json.loads(row["evidence_json"]),
+            "created_by": row["created_by"],
+            "created_at": row["created_at"],
+        }
+
+    def list_proposals(self, actor, request_id, now):
+        stored = self.get_request(actor, request_id, now)
+        rows = self._conn.execute(
+            "SELECT proposal_id FROM proposals WHERE request_id = ? ORDER BY created_at, proposal_id",
+            (request_id,),
+        ).fetchall()
+        return [self.get_proposal(actor, row["proposal_id"], now) for row in rows] if stored else []
+
+    def list_messages(self, actor, request_id, now):
+        self.get_request(actor, request_id, now)
+        rows = self._conn.execute(
+            "SELECT * FROM messages WHERE request_id = ? ORDER BY message_id",
+            (request_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     # -- operator inspection --------------------------------------------------
 

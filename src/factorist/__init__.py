@@ -7,6 +7,7 @@ runtime code.
 
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
+from .conversation import ConversationService, ScriptedParticipant
 from .store import (
     ChangedPayload,
     Forbidden,
@@ -14,6 +15,7 @@ from .store import (
     GrantRevoked,
     InvalidPayload,
     NotFound,
+    ProposalRejected,
     RequestExists,
     RequestStore,
     ResolvedPrincipal,
@@ -32,11 +34,14 @@ __all__ = [
     "ContextService",
     "ContextistAdapter",
     "ContextistAdapterError",
+    "ConversationService",
+    "ScriptedParticipant",
     "Forbidden",
     "GrantExpired",
     "GrantRevoked",
     "InvalidPayload",
     "NotFound",
+    "ProposalRejected",
     "RequestExists",
     "RequestStore",
     "ResolvedPrincipal",
