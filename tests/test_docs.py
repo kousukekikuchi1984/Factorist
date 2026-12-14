@@ -9,6 +9,7 @@ DOCS = [
     "docs/task-index.md",
     "workspace/README.md",
     "docs/limited-trial-runbook.md",
+    "docs/trial-decision-record.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -105,6 +106,58 @@ class DocsTest(unittest.TestCase):
         self.assertIn("synthetic", shutdown)
         self.assertIn("## simulated results", text.lower())
         self.assertIn("## open questions", text.lower())
+
+    def test_decision_record_template_covers_required_fields(self):
+        text = read("docs/trial-decision-record.md")
+        record = text.lower()
+        sections = {}
+        current = "intro"
+        buffer = []
+        for line in text.splitlines():
+            if line.startswith("## "):
+                sections[current] = "\n".join(buffer)
+                current = line[3:].strip().lower()
+                buffer = []
+            else:
+                buffer.append(line)
+        sections[current] = "\n".join(buffer)
+        roles = sections["roles and decision authority"].lower()
+        role_rows = "\n".join(
+            line.lower()
+            for line in roles.splitlines()
+            if line.startswith("|")
+        )
+        for role in [
+            "trial owner",
+            "operator",
+            "approver",
+            "credential custodian",
+            "billing owner",
+            "data owner",
+            "independent reviewer",
+            "replacement actor",
+        ]:
+            self.assertIn(role, role_rows, role)
+        self.assertIn("development reviewer", roles)
+        self.assertIn("decision log", sections["roles and decision authority"].lower())
+        routes = sections["routes, data, and budget"].lower()
+        for topic in [
+            "hard cap",
+            "alert threshold",
+            "subscription allowance",
+            "retention",
+            "revocation",
+            "reasoning route",
+            "coding route",
+        ]:
+            self.assertIn(topic, record, topic)
+        self.assertIn("57adbdc6992ee321625d9e90100f99367bf7f61c", record)
+        self.assertIn("scripts/validate_manifest.py", record)
+        incomplete = sections["incomplete example (blocking)"].lower()
+        self.assertIn("expired", incomplete)
+        self.assertIn("no-go", incomplete)
+        self.assertIn("not an authorization", record)
+        self.assertIn("synthetic example", record)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

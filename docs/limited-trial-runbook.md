@@ -83,6 +83,9 @@ must be answered or accepted as risk before a live trial:
 Fill every item before the gate checklist. Names, amounts, dates,
 and destinations are placeholders on purpose: this repository must
 not gain personal data, credentials, or live account identifiers.
+Use the [trial decision record template](trial-decision-record.md)
+to collect the owner choices; the signed record itself stays
+outside Git.
 
 ### Ownership
 
