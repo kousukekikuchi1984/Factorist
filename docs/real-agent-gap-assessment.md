@@ -1,8 +1,8 @@
 # Real-agent integration gap assessment (offline)
 
-Assessment date basis: managing revision
-`13648c798d5a93905193dcd80262c5e93b01ee04` (P12-A merged) on top of
-P11 rehearsal `f482d3f24190e8bd92c1837f3118985a3ca8c727`. This
+Managing revision: `13648c798d5a93905193dcd80262c5e93b01ee04`
+(P12-A merged) on top of P11 rehearsal
+`f482d3f24190e8bd92c1837f3118985a3ca8c727`. This
 document traces how a real reasoning participant and coding agent
 *could* replace the P11 doubles. It wires nothing live: **no route
 below is selected, no provider is contacted, and selecting a route
@@ -15,10 +15,33 @@ remains an owner decision recorded outside Git.**
 | --- | --- | --- | --- |
 | Reasoning | `ScriptedParticipant` in-process (`src/factorist/conversation.py`) | none (deterministic rules over the evidence bundle) | `tests/test_product_conversation.py`, P11 runner |
 | Coding agent | Mock ACP peer (`codex-acp` script written by the test runner) | Real Delegist binary drives it over ACP | `tests/run_product_p06.py`, `tests/run_product_p11.py` |
+| Patch content | Synthetic patch produced by the cooperating mock peer on the disposable copy | Delegist containment/classification of the resulting tree | `tests/run_product_p06.py`, P11 runner |
 | Routing | — | Real Allocist binary, fixed fixture snapshot | `tests/run_product_p05.py` |
 | Context/knowledge | — | Real Contextist binary, disposable DB | `tests/run_product_p02.py`, P11 sync |
 | Verification | Protected oracle in-process subprocesses | Real validator/tests from the target tree | `tests/run_product_p08.py` |
 | Humans | Scripted principals (`os:paula`, `os:rhea`, `os:rachel`) | none | usability remains **untested** |
+
+### CLI composition root (`src/factorist/cli.py`)
+
+The CLI is where a replacement participant or agent would actually
+be wired, so it is part of the trace:
+
+- `analyze`/`converse` accept `--participant` as a free string
+  (default `scripted`) and build `ConversationService` with its
+  default registry — only `scripted` is registered there. Any other
+  name is rejected at analysis time (`unknown reasoning
+  participant …`, `conversation.py`). Reproducer: `analyze
+  --participant foo` over a seeded store fails with that rejection;
+  there is no CLI flag to register an external participant today.
+- The acting principal is resolved in the CLI from the mapping file
+  (`resolve_principal(mapping, args.external_id)`); unknown external
+  IDs are audited and refused.
+- `execute-attempt` wires the concrete Delegist binary, target
+  root, adapter executable, and workspaces root into
+  `ExecutionService` per invocation; without all four it returns
+  `adapter_not_configured` and launches nothing. A real adapter
+  would enter through exactly this wiring — currently the mock peer
+  is passed the same way.
 
 ## Handoff map
 
@@ -26,8 +49,9 @@ remains an owner decision recorded outside Git.**
 | --- | --- | --- | --- | --- | --- | --- |
 | Authorized evidence → proposal | Retrieval bundle (citations, excerpts, omissions) | PM principal resolved from mapping; product scope checked | In-process call | Sources root read by host; excerpts only for authorized actors | none (local) | Factorist (`ContextService.retrieve_context`, `ConversationService.analyze`) |
 | Proposal → admission | Plan/work IDs, run authorization | Approver/operator grants rechecked | In-process | Store DB local | none | Factorist store (`run_authorization`) |
-| Admission → execution | Binding (launcher, selector, account), dispatch intent | Operator grant at admission and again at execute | Delegist subprocess, operator OS user | Isolated worker copy; fresh HOME; adapter binary copied into `bin/` | **not denied** (host network inherited) | Delegist (containment) + Factorist (intent/record) |
+| Admission → execution | Binding (launcher, selector, account), dispatch intent | Operator grant at admission and again at execute | Delegist subprocess, operator OS user | Isolated worker copy; fresh HOME; adapter binary copied into `bin/` | **not denied** (host network inherited) | Delegist (adapter dispatch; cleanup beyond the direct child is Delegist's own — see Coding agent seam) + Factorist (intent/record, timeout) |
 | Execution → verification | Frozen worker tree under `workspaces/` | Verifier principal ≠ launcher (self-review refused) | Oracle subprocesses, minimal env (`PATH` only) | Sandbox copies; store/oracle sources remain readable by the same OS user | **not denied** | Factorist oracle (convention, not OS isolation) |
+| Verification → acceptance | Verdict, artifact digest, evidence references | Verifier principal ≠ launcher (self-review refused); acceptor grant checked | In-process service calls | Frozen worker tree copies | none (local) | Factorist oracle + acceptance service |
 | Acceptance → knowledge | Evidence reference, observation, checkpoint | Acceptor grant; mapping-resolved actor | Contextist subprocess per call | Contextist DB local; policy file host-side | none (local binary) | Factorist adapter + Contextist policy file |
 | Replacement actor | Store records only (no chat) | New principal resolved from mapping | In-process reads | Same store files | none | Factorist scoped reads |
 
@@ -36,8 +60,10 @@ remains an owner decision recorded outside Git.**
 ### Reasoning participant seam
 
 `ConversationService.analyze` calls `participant.analyze(bundle)`
-in-process from a registry that contains only `scripted`. A real
-participant needs, at minimum:
+in-process from the default registry, which contains only
+`scripted` (`register_participant` exists and tests use it to add
+recording fakes, but the CLI never registers anything beyond the
+default). A real participant needs, at minimum:
 
 1. **Transport**: an out-of-process adapter (process or approved
    endpoint) speaking a versioned request/response schema equal to
@@ -74,12 +100,18 @@ Replacing the mock peer with a real coding agent needs, at minimum:
    `--adapter-executable` at the mock and count launches via its
    log (P06/P08 runners) — the seam is exercised, the payload is not.
 2. **Process isolation**: today everything runs as the operator's
-   OS user; there is no execution identity, CPU/time/storage bound
-   beyond Delegist's own timeout, and no egress denial. Runtime
-   requires a separate execution identity, bounded resources, and
-   denied outbound access by default. Owner: deployment/host.
-   Reproducer: `ExecutionService` env is `{HOME, PATH}` only —
-   inspect `src/factorist/execution.py` launch construction.
+   OS user; there is no execution identity, CPU/storage bound, and
+   no egress denial. The timeout is Factorist's (passed to the
+   adapter's `run_once`), and timing out kills only the direct
+   child — in the P11 stall scenario the stalled mock peer survived
+   Delegist's termination and the runner had to kill it manually
+   (`tests/run_product_p11.py`, interrupted-attempt scenario), so
+   containment of grandchildren depends on Delegist's own cleanup.
+   Runtime requires a separate execution identity, bounded
+   resources, and denied outbound access by default. Owner:
+   deployment/host. Reproducer: `ExecutionService` env is
+   `{HOME, PATH}` only — inspect `src/factorist/execution.py` launch
+   construction; plus the P11 stall scenario above.
 3. **Effective-model enforcement**: admission binds the exact
    selector and Delegist sends `--model` (`execution.py` argv
    construction); Factorist detects substitution only *after* the
@@ -87,8 +119,12 @@ Replacing the mock peer with a real coding agent needs, at minimum:
    fields. That is post-hoc detection, not prevention: the runbook
    excludes observation-only routes from sensitive work and
    requires the route itself to enforce the exact model/account.
-   Owner: route selection (P12-C evidence rules). Unresolved until
-   a route proves enforcement.
+   Owner: route selection (the model/billing evidence-rules step of
+   this preparation sequence). Unresolved until a route proves
+   enforcement. Reproducer: `tests/run_product_p08.py` /
+   `tests/integration_host.py` (`substitute_to`) drive a mock that
+   reports a different model; the attempt is held only after the
+   run completes (`execution.py` substitution checks).
 
 Compatible isolated offline participant: mock ACP peer (current).
 Separately authorized external runtime: **unresolved route**.
@@ -98,8 +134,10 @@ Separately authorized external runtime: **unresolved route**.
 Principals resolve from an operator mapping file by external ID
 (CLI defaults to the OS user as a stand-in for a protected
 session). There is no real session authentication, no OS-user
-separation between host/verifier/worker, and mapping-file
-protection is by convention (0600 in the runner). Minimum missing:
+separation between host/verifier/worker, and the mapping file gets
+no permission restriction in the runners (the only `0600` in P11 is
+on the Contextist policy file, not the principal mapping); a
+deployment must protect it explicitly. Minimum missing:
 deployment-provided authenticated identity per role. Owner:
 deployment. Reproducer: `resolve_principal` in
 `src/factorist/store.py` accepts any mapped external ID string.
@@ -123,13 +161,16 @@ subprocesses inherit the host network (they are local binaries
 driven over stdio, and the mock peer never dials out). A real
 adapter *would* gain egress by default. Minimum missing: egress
 policy for the worker/verifier processes. Owner: deployment.
-Reproducer: `env={"PATH": ...}`-only construction in
-`src/factorist/oracle.py` / `execution.py` — environment is
-minimal, network is untouched.
+Reproducer: environment construction is minimal in both places —
+`{"PATH": ...}` only in `src/factorist/oracle.py`, `{"HOME", "PATH"}`
+in `src/factorist/execution.py` — but network access is untouched
+in both.
 
 ## Offline validation procedure
 
-Anyone can re-derive this assessment without any provider:
+Anyone with the usual offline toolchain (Python, cargo, and network
+access only to fetch/build the pinned component CLIs — no provider)
+can re-derive this assessment:
 
 1. `python3 tests/run_product_p11.py` — full rehearsal (scripted
    reasoning, mock ACP, real CLIs); gate report shows
@@ -153,7 +194,8 @@ Anyone can re-derive this assessment without any provider:
   or prompt bounds under Delegist containment (mock peer is
   cooperative by construction).
 - Effective model/account identity, billing, quota, or latency
-  under real providers (see P12-C).
+  under real providers (the model/billing evidence-rules step of
+  this preparation sequence addresses the rules, still offline).
 - Human usability of the conversation/operations views (P11 used
   scripted actors; a PM and independent reviewer must still walk
   the trial path unaided).

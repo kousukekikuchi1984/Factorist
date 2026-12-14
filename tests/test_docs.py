@@ -192,6 +192,31 @@ class DocsTest(unittest.TestCase):
             self.assertIn(seam, lowered, seam)
         self.assertIn("owner:", lowered)
         self.assertIn("reproducer:", lowered)
+        # Every seam section individually carries an owner and a
+        # reproducer, not just somewhere in the document.
+        seam_sections = {}
+        current = None
+        for line in text.splitlines():
+            if line.startswith("### "):
+                current = line[4:].strip().lower()
+                seam_sections[current] = []
+            elif current is not None:
+                seam_sections[current].append(line)
+        for seam in [
+            "reasoning participant seam",
+            "coding agent seam",
+            "identity seam",
+            "filesystem seam",
+            "network seam",
+        ]:
+            body = "\n".join(seam_sections[seam]).lower()
+            self.assertIn("owner:", body, seam)
+            self.assertIn("reproducer:", body, seam)
+        # The CLI composition root is traced explicitly.
+        self.assertIn("src/factorist/cli.py", text)
+        self.assertIn("--participant", text)
+        self.assertIn("execute-attempt", text)
+        self.assertIn("adapter_not_configured", text)
         self.assertIn("unresolved route", lowered)
         self.assertIn("no route", lowered)
         # Offline doubles and remaining human checks are distinguished.
