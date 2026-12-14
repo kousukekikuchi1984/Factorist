@@ -116,11 +116,11 @@ class AcceptanceService:
     def sync_acceptance(self, actor, acceptance_id, now):
         """Deliver (or retry) the Contextist sync for one acceptance."""
         acceptance = self.store.get_acceptance(actor, acceptance_id, now)
+        sequence = int(acceptance_id.split("-")[1])
         pending = [
             op
             for op in self.store.list_pending_operations()
-            if op["operation_type"] == "contextist_acceptance_sync"
-            and op["request_id"] == acceptance["request_id"]
+            if op["operation_id"] == f"op-{sequence}"
         ]
         if pending and pending[0]["status"] == "delivered":
             return {"acceptance_id": acceptance_id, "synced": True, "replayed": True}

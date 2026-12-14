@@ -3833,6 +3833,53 @@ class RequestStore:
                         missing="passing_verification",
                     )
                 )
+            checks = json.loads(verification["checks_json"])
+            required_checks = {
+                "tree_available", "tree_digest_match", "summary_format",
+                "manifest_bytes_unchanged", "changed_files_allowlist",
+            }
+            passed_ids = {c["id"] for c in checks if c.get("status") == "passed"}
+            if not required_checks.issubset(passed_ids):
+                raise refuse(
+                    PrerequisiteMissing(
+                        "verification is missing required passing checks",
+                        missing="passing_verification",
+                    )
+                )
+            if attempt_row["identity_evidence"] != "present":
+                raise refuse(
+                    PrerequisiteMissing(
+                        "mandatory identity evidence is missing",
+                        missing="identity_evidence",
+                    )
+                )
+            if "model_substitution" in json.loads(attempt_row["hold_reasons_json"]):
+                raise refuse(
+                    PrerequisiteMissing(
+                        "model substitution was recorded for this attempt",
+                        missing="selector_evidence",
+                    )
+                )
+            existing_acceptance = conn.execute(
+                "SELECT * FROM acceptances WHERE attempt_id = ? ORDER BY acceptance_id LIMIT 1",
+                (attempt_id,),
+            ).fetchone()
+            if existing_acceptance is not None:
+                existing_sequence = int(existing_acceptance["acceptance_id"].split("-")[1])
+                existing_plan = self._plan_row(conn, attempt_row["plan_id"])
+                self._ledger_insert(
+                    conn, actor, command_id, digest, attempt_row["request_id"],
+                    existing_plan["revision"], existing_sequence,
+                )
+                outcome = {
+                    "acceptance_id": existing_acceptance["acceptance_id"],
+                    "attempt_id": attempt_id,
+                    "verification_id": existing_acceptance["verification_id"],
+                    "sequence": existing_sequence,
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
             if verification["tree_digest"] != attempt_row["tree_digest_after"]:
                 raise refuse(
                     WrongDigest(
@@ -3952,12 +3999,15 @@ class RequestStore:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            conn.execute(
+            sequence = int(acceptance_id.split("-")[1])
+            cursor = conn.execute(
                 "UPDATE pending_operations SET status = 'delivered', delivered_at = ?"
-                " WHERE operation_type = 'contextist_acceptance_sync' AND request_id = ?"
-                " AND status = 'pending'",
-                (now_s, row["request_id"]),
+                " WHERE operation_id = ? AND status = 'pending'",
+                (now_s, f"op-{sequence}"),
             )
+            if cursor.rowcount == 0:
+                conn.execute("COMMIT")
+                return {"acceptance_id": acceptance_id, "synced": True, "replayed": True}
             self._append_fact(
                 conn, request_id=row["request_id"], kind="acceptance_synced",
                 actor=actor, command_id=f"sync:{acceptance_id}",

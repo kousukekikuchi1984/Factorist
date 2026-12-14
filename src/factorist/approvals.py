@@ -48,6 +48,12 @@ def validate_semantic(semantic):
         raise InvalidPayload("semantic.target.repo is required")
     if not _is_hex(target.get("base_commit"), (40, 64)):
         raise InvalidPayload("semantic.target.base_commit must be a full 40/64-hex commit")
+    if "allowed_paths" in target:
+        allowed = target["allowed_paths"]
+        if not isinstance(allowed, list) or not all(
+            isinstance(p, str) and p.strip() for p in allowed
+        ):
+            raise InvalidPayload("semantic.target.allowed_paths must be a list of strings")
     budget = semantic.get("budget")
     if not isinstance(budget, dict):
         raise InvalidPayload("semantic.budget must be an object")

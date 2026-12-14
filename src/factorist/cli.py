@@ -476,7 +476,12 @@ def main(argv=None):
             if args.command == "show-verification":
                 outcome = store.get_verification(actor, args.verification_id, now)
             elif args.command == "show-acceptance":
-                outcome = store.get_acceptance_by_attempt(actor, args.attempt_id, now) or {}
+                found = store.get_acceptance_by_attempt(actor, args.attempt_id, now)
+                outcome = found or {
+                    "ok": False,
+                    "code": "not_found",
+                    "detail": f"no acceptance for attempt {args.attempt_id}",
+                }
             else:
                 adapter = None
                 if args.contextist_bin and args.contextist_db and args.contextist_policy:
@@ -500,9 +505,13 @@ def main(argv=None):
                         actor, args.command_id, args.attempt_id, args.verification_id,
                         now, reason=args.reason,
                     )
+                    if outcome.get("synced") is False:
+                        outcome = {**outcome, "ok": False}
                 else:
                     service = AcceptanceService(store, adapter)
                     outcome = service.sync_acceptance(actor, args.acceptance_id, now)
+                    if outcome.get("synced") is False:
+                        outcome = {**outcome, "ok": False}
         elif args.command == "post-message":
             conversation = ConversationService(store, None)
             message_payload = {

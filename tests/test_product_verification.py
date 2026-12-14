@@ -170,7 +170,7 @@ class VerificationTestCase(unittest.TestCase):
                             "os:olga",
                             "olga",
                             BASE_OPS
-                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt"],
+                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt", "stop_attempt", "confirm_containment", "inspect_attempt", "reconcile_attempt"],
                         ),
                         entry("os:vera", "vera", BASE_OPS + ["verify_attempt", "accept_attempt"]),
                         entry("os:rhea", "rhea", BASE_OPS + ["accept_attempt"]),
@@ -238,7 +238,8 @@ class VerificationTestCase(unittest.TestCase):
                 "target": {"repo": "factorist", "base_commit": self.base_commit},
                 "budget": {"cap": "25", "currency": "USD"},
                 "work_items": [
-                    {"work_id": "W1", "title": "Implement", "depends_on": []}
+                    {"work_id": "W1", "title": "Implement", "depends_on": []},
+                    {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},
                 ],
             },
             NOW,
@@ -250,6 +251,12 @@ class VerificationTestCase(unittest.TestCase):
         self.approvals.approve_plan(self.actor("os:leo"), "cmd-plan-ok", self.plan_id, NOW)
         self.approvals.approve_run(
             self.actor("os:olga"), "cmd-run-w1", self.plan_id, "W1", NOW
+        )
+        self.approvals.record_work_pass(
+            self.actor("os:olga"), "cmd-pass-w1", self.plan_id, "W1", NOW
+        )
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w2", self.plan_id, "W2", NOW
         )
         self.admitted = self.admission.admit(
             self.actor("os:olga"),
@@ -346,6 +353,72 @@ class HappyPathTest(VerificationTestCase):
         self.assertEqual(len(self.sync_adapter.observations), 1)
         self.assertEqual(self.fake.calls, 1)
 
+    def test_two_work_items_both_sync(self):
+        first_outcome = self.execute(
+            {"scripts/validate_manifest.py": patched_validator()}
+        )
+        first_verification = self.verify(first_outcome["attempt_id"])
+        first_accepted = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-w1",
+            first_outcome["attempt_id"],
+            first_verification["verification_id"],
+            NOW,
+        )
+        self.assertTrue(first_accepted["synced"], first_accepted)
+        # Free the slot via completed-attempt reconciliation.
+        self.execution.reconcile(
+            self.actor("os:olga"),
+            "cmd-reconcile-w1",
+            first_outcome["attempt_id"],
+            "accept_outcome",
+            NOW,
+        )
+        admitted2 = self.admission.admit(
+            self.actor("os:olga"),
+            "cmd-admit-w2",
+            {
+                "request_id": "R1",
+                "plan_id": self.plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "allocist_input": FIXTURE,
+            },
+            NOW,
+        )
+        self.assertTrue(admitted2["admitted"], admitted2)
+        # Execute W2 through the service with its own admission.
+        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        second_outcome = self.execution.execute(
+            self.actor("os:olga"),
+            "cmd-exec-w2",
+            {
+                "admission_id": admitted2["admission_id"],
+                "plan_id": self.plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "selector": "demo/m",
+                "expected_base_commit": self.base_commit,
+                "target": {"repo": "factorist", "base_commit": self.base_commit},
+                "allowed_paths": ["scripts/validate_manifest.py"],
+            },
+            NOW,
+        )
+        self.assertEqual(second_outcome["state"], "completed", second_outcome)
+        second_verification = self.verify(
+            second_outcome["attempt_id"], command_id="cmd-verify-w2"
+        )
+        self.assertEqual(second_verification["result"], "passed", second_verification)
+        second_accepted = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-w2",
+            second_outcome["attempt_id"],
+            second_verification["verification_id"],
+            NOW,
+        )
+        self.assertTrue(second_accepted["synced"], second_accepted)
+        self.assertEqual(len(self.sync_adapter.observations), 2)
+
     def test_reverify_without_relaunch(self):
         outcome = self.execute(
             {"scripts/validate_manifest.py": patched_validator()}
@@ -389,6 +462,52 @@ class NegativeControlTest(VerificationTestCase):
 
 
 class AcceptanceGuardTest(VerificationTestCase):
+    def test_missing_identity_evidence_blocks_acceptance(self):
+        self.fake.report = None
+        outcome = self.execute(
+            {"scripts/validate_manifest.py": patched_validator()}
+        )
+        self.assertEqual(outcome["state"], "held")
+        verification = self.verify(outcome["attempt_id"])
+        with self.assertRaises(PrerequisiteMissing):
+            self.acceptance.accept(
+                self.actor("os:rhea"),
+                "cmd-accept-noidentity",
+                outcome["attempt_id"],
+                verification["verification_id"],
+                NOW,
+            )
+
+    def test_duplicate_acceptance_returns_existing(self):
+        outcome = self.execute(
+            {"scripts/validate_manifest.py": patched_validator()}
+        )
+        verification = self.verify(outcome["attempt_id"])
+        first = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-1",
+            outcome["attempt_id"],
+            verification["verification_id"],
+            NOW,
+        )
+        second = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-2",
+            outcome["attempt_id"],
+            verification["verification_id"],
+            NOW,
+        )
+        self.assertEqual(second["acceptance_id"], first["acceptance_id"])
+        self.assertEqual(len(self.sync_adapter.observations), 1)
+
+    def test_launcher_cannot_verify_own_attempt(self):
+        outcome = self.execute(
+            {"scripts/validate_manifest.py": patched_validator()}
+        )
+        with self.assertRaises(SelfReview):
+            self.verifier.verify_attempt(
+                self.actor("os:olga"), "cmd-verify-self", outcome["attempt_id"], NOW
+            )
     def test_wrong_digest_after_tamper_fails_verification(self):
         outcome = self.execute(
             {"scripts/validate_manifest.py": patched_validator()}
