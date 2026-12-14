@@ -79,7 +79,9 @@ def independent_verdict(path, expected_text):
     }
 
 
-def admit(decision, allocist_input, catalog=CATALOG):
+def admit(decision, allocist_input, policy=None):
+    policy = policy or {}
+    catalog = policy.get("catalog", CATALOG)
     outcome = decision.get("outcome", {})
     if outcome.get("kind") != "Selected":
         raise HostError(f"routing did not select a resource: {outcome}")
@@ -88,7 +90,11 @@ def admit(decision, allocist_input, catalog=CATALOG):
         binding.get("agent")
     )
     if entry is None:
-        raise HostError(f"no catalog entry for agent {binding.get('agent')!r}")
+        raise HostError(
+            f"unsupported binding: no catalog entry for agent "
+            f"{binding.get('agent')!r} in catalog revision "
+            f"{allocist_input.get('catalog_revision')!r}"
+        )
     if binding.get("selector") != entry["selector"]:
         raise HostError(
             f"selector mismatch: decision {binding.get('selector')!r} "
@@ -104,6 +110,36 @@ def admit(decision, allocist_input, catalog=CATALOG):
         raise HostError(f"selector {binding['selector']} not advertised for resource")
     if resource["agent"] != binding["agent"]:
         raise HostError("binding agent does not match the selected resource")
+
+    # Stale facts: evidence observed for an earlier evaluation must not
+    # admit a launch now, even if Allocist selected the resource.
+    evaluated_at = allocist_input.get("evaluated_at")
+    state = allocist_input["state"]["resources"][binding["resource"]]
+    for evidence_kind in ("availability", "discovery"):
+        expires_at = state[evidence_kind].get("expires_at")
+        if expires_at is not None and evaluated_at is not None and expires_at <= evaluated_at:
+            raise HostError(
+                f"stale facts: {evidence_kind} expired at {expires_at} "
+                f"<= evaluated_at {evaluated_at}"
+            )
+
+    # Enforcement: a route that cannot enforce the exact model/account
+    # restriction is not launchable, however attractive its rank is.
+    if policy.get("require_exact_selection", True):
+        exact = (resource.get("capabilities") or {}).get("exact_selection")
+        discovery = state["discovery"].get("value") or {}
+        if exact is not True or discovery.get("selection_supported") is not True:
+            raise HostError(
+                "route cannot enforce required model restriction: "
+                f"exact_selection={exact!r} "
+                f"selection_supported={discovery.get('selection_supported')!r}"
+            )
+    required_account = policy.get("required_account")
+    if required_account is not None and binding.get("account") != required_account:
+        raise HostError(
+            f"route cannot enforce required account restriction: "
+            f"binding account {binding.get('account')!r} != {required_account!r}"
+        )
     return {
         "admitted": True,
         "launcher_agent": entry["launcher_agent"],
@@ -116,6 +152,55 @@ def admit(decision, allocist_input, catalog=CATALOG):
         "account": binding["account"],
         "profile": binding["profile"],
         "resource": binding["resource"],
+    }
+
+
+def reserve(admission, unavailable_resources=()):
+    """Host-side reservation of the admitted binding.
+
+    A failed reservation blocks the launch. The host never falls back
+    to the next-ranked candidate automatically: re-routing needs a
+    fresh Allocist evaluation with updated facts.
+    """
+    if admission["resource"] in unavailable_resources:
+        raise HostError(
+            f"reservation failed for resource {admission['resource']!r}: "
+            "capacity unavailable at reserve time; not switching candidates"
+        )
+    return {
+        "resource": admission["resource"],
+        "selector": admission["selector"],
+        "status": "reserved",
+    }
+
+
+def post_execution_check(report, admission):
+    """Detect model substitution in the Delegist report after execution."""
+    reasons = []
+    model = (report or {}).get("model_selection") or {}
+    selector = admission["selector"]
+    if model.get("requested") not in (None, selector):
+        reasons.append(
+            f"requested model {model.get('requested')!r} != admitted {selector!r}"
+        )
+    if model.get("selected_after") not in (None, selector):
+        reasons.append(
+            f"substituted model selected_after={model.get('selected_after')!r} "
+            f"!= admitted {selector!r}"
+        )
+    if model.get("compliance") == "violation" or model.get("first_effective_mismatch"):
+        reasons.append(
+            f"effective model mismatch: {model.get('first_effective_mismatch')!r}"
+        )
+    usage = (report or {}).get("worker_usage") or {}
+    if usage.get("requested_model") not in (None, selector):
+        reasons.append(
+            f"worker requested_model {usage.get('requested_model')!r} != {selector!r}"
+        )
+    return {
+        "substitution_detected": bool(reasons),
+        "publication_blocked": bool(reasons),
+        "reasons": reasons,
     }
 
 
@@ -157,19 +242,25 @@ class ContextistClient:
         return result["head"]
 
 
-def run_allocist(binary, input_path):
-    data = Path(input_path).read_bytes()
+def run_allocist_raw(binary, data):
     result = subprocess.run(
         [str(binary)],
         input=data,
         capture_output=True,
         env={"PATH": os.environ.get("PATH", "")},
     )
-    if result.returncode != 0:
-        raise HostError(
-            f"Allocist exited {result.returncode}: {result.stderr.decode(errors='replace')}"
-        )
-    return json.loads(result.stdout)
+    try:
+        document = json.loads(result.stdout)
+    except (json.JSONDecodeError, ValueError):
+        document = None
+    return result.returncode, document
+
+
+def run_allocist(binary, input_path):
+    code, document = run_allocist_raw(binary, Path(input_path).read_bytes())
+    if code != 0 or document is None:
+        raise HostError(f"Allocist exited {code} without a decision document")
+    return document
 
 
 MOCK_TEMPLATE = r'''
@@ -183,6 +274,8 @@ ARTIFACT_NAME = __ARTIFACT_NAME__
 CURRENT_MODEL = __CURRENT_MODEL__
 SELECTOR = __SELECTOR__
 LAUNCH_LOG = __LAUNCH_LOG__
+OPTIONS = __OPTIONS__
+SUBSTITUTE_TO = __SUBSTITUTE_TO__
 
 
 def send(obj):
@@ -202,8 +295,7 @@ def selector(current):
                 "group": "g",
                 "name": "Group",
                 "options": [
-                    {"name": "Default", "value": CURRENT_MODEL},
-                    {"name": "Mock", "value": SELECTOR},
+                    {"name": name, "value": value} for name, value in OPTIONS
                 ],
             }
         ],
@@ -215,6 +307,7 @@ if sys.argv[1:] == ["--version"]:
     raise SystemExit(0)
 
 work = None
+current_model = CURRENT_MODEL
 for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
@@ -226,13 +319,20 @@ for line in sys.stdin:
               "result": {"sessionId": "factorist-fixture",
                          "configOptions": [selector(CURRENT_MODEL)]}})
     elif method == "session/set_config_option":
-        assert request["params"]["value"] == SELECTOR, request
+        wanted = request["params"]["value"]
+        current_model = wanted
+        assert wanted in [value for _name, value in OPTIONS], request
         send({"jsonrpc": "2.0", "id": request["id"],
-              "result": {"configOptions": [selector(SELECTOR)]}})
+              "result": {"configOptions": [selector(wanted)]}})
     elif method == "session/prompt":
         with open(LAUNCH_LOG, "a", encoding="utf-8") as log:
-            log.write(json.dumps({"cwd": str(work), "method": method}) + "\n")
+            log.write(json.dumps({"cwd": str(work), "method": method, "model_at_prompt": current_model}) + "\n")
         (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
+        if SUBSTITUTE_TO is not None:
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": "factorist-fixture",
+                "update": {"sessionUpdate": "config_option_update",
+                           "configOptions": [selector(SUBSTITUTE_TO)]}}})
         send({"jsonrpc": "2.0", "method": "session/update", "params": {
             "sessionId": "factorist-fixture",
             "update": {"sessionUpdate": "agent_message_chunk",
@@ -246,21 +346,97 @@ for line in sys.stdin:
 '''
 
 
-def write_mock_peer(path, launch_log):
+def write_mock_peer(path, launch_log, models=None, current_model=None, substitute_to=None):
+    models = models or [("Default", CURRENT_MODEL), ("Mock", SELECTOR)]
     script = (
         MOCK_TEMPLATE.replace("__EXPECTED_TEXT__", repr(EXPECTED_TEXT))
         .replace("__ARTIFACT_NAME__", repr(ARTIFACT_NAME))
-        .replace("__CURRENT_MODEL__", repr(CURRENT_MODEL))
+        .replace("__CURRENT_MODEL__", repr(current_model or models[0][1]))
         .replace("__SELECTOR__", repr(SELECTOR))
         # Delegist clears the adapter environment (HOME/PATH only), so
         # the launch-log path must be embedded, not passed via env.
         .replace("__LAUNCH_LOG__", repr(str(launch_log)))
+        .replace("__OPTIONS__", repr([list(pair) for pair in models]))
+        .replace("__SUBSTITUTE_TO__", repr(substitute_to))
     )
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(f"#!{sys.executable}\n" + script.lstrip("\n"), encoding="utf-8")
     path.chmod(0o755)
     return path
+
+
+def launch_once(delegist_binary, case_root, admission, models=None, current_model=None, substitute_to=None):
+    """Run Delegist exactly once against the mock peer in an isolated root."""
+    case_root = Path(case_root)
+    home = case_root / "home"
+    bin_dir = case_root / "bin"
+    worker = case_root / "worker"
+    prompt_path = case_root / "prompt.txt"
+    launch_log = case_root / "launches.jsonl"
+    for directory in (home, bin_dir, worker):
+        directory.mkdir(parents=True, exist_ok=True)
+    peer = write_mock_peer(
+        bin_dir / admission["adapter_executable"],
+        launch_log,
+        models=models,
+        current_model=current_model,
+        substitute_to=substitute_to,
+    )
+    version = subprocess.run(
+        [str(peer), "--version"], capture_output=True, text=True
+    ).stdout.strip()
+    if version != admission["adapter_version"]:
+        raise HostError(
+            f"mock peer reports adapter version {version!r}, "
+            f"expected {admission['adapter_version']!r}"
+        )
+    (worker / ARTIFACT_NAME).write_text("stale\n", encoding="utf-8")
+    prompt_path.write_text(f"Set {ARTIFACT_NAME} to the correct greeting.\n", encoding="utf-8")
+    result = subprocess.run(
+        [
+            str(delegist_binary),
+            "run",
+            "--agent",
+            admission["launcher_agent"],
+            "--task",
+            TASK_ALIAS,
+            "--cwd",
+            str(worker),
+            "--prompt-file",
+            str(prompt_path),
+            "--model",
+            admission["selector"],
+        ],
+        capture_output=True,
+        text=True,
+        env={"HOME": str(home), "PATH": str(bin_dir)},
+    )
+    try:
+        receipt = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise HostError(f"Delegist receipt is not JSON: {result.stdout!r} ({exc})")
+    launches = 0
+    if launch_log.exists():
+        text = launch_log.read_text(encoding="utf-8").strip()
+        launches = len(text.splitlines()) if text else 0
+    report = None
+    report_ref = receipt.get("report")
+    if isinstance(report_ref, str):
+        exec_id = report_ref.split("/", 1)[0]
+        for candidate in sorted(home.rglob("report.json")):
+            if candidate.parent.name == exec_id:
+                report = json.loads(candidate.read_text(encoding="utf-8"))
+                break
+    return {
+        "receipt": receipt,
+        "exit_code": result.returncode,
+        "stderr": result.stderr,
+        "launches": launches,
+        "report": report,
+        "worker": worker,
+        "launch_log": launch_log,
+    }
 
 
 def run_scenario(binaries, root, allocist_input):
@@ -349,50 +525,17 @@ def run_scenario(binaries, root, allocist_input):
     (root / "attempt.json").write_text(json.dumps(attempt, indent=2) + "\n", encoding="utf-8")
 
     # --- Delegist with mock ACP peer: exactly one launch --------------------
-    peer = write_mock_peer(bin_dir / admission["adapter_executable"], launch_log)
-    if subprocess.run([str(peer), "--version"], capture_output=True, text=True).stdout.strip() != ADAPTER_VERSION:
-        raise HostError("mock peer does not report the pinned adapter version")
-    (worker / ARTIFACT_NAME).write_text("stale\n", encoding="utf-8")
-    prompt_path.write_text(
-        f"Set {ARTIFACT_NAME} to the correct greeting.\n", encoding="utf-8"
-    )
-    env = {
-        "HOME": str(home),
-        "PATH": str(bin_dir),
-        "FACTORIST_LAUNCH_LOG": str(launch_log),
-    }
-    result = subprocess.run(
-        [
-            str(binaries["delegist"]),
-            "run",
-            "--agent",
-            admission["launcher_agent"],
-            "--task",
-            TASK_ALIAS,
-            "--cwd",
-            str(worker),
-            "--prompt-file",
-            str(prompt_path),
-            "--model",
-            admission["selector"],
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-    try:
-        receipt = json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
-        raise HostError(f"Delegist receipt is not JSON: {result.stdout!r} ({exc})")
-    launches = (
-        len(launch_log.read_text(encoding="utf-8").strip().splitlines())
-        if launch_log.exists() and launch_log.read_text(encoding="utf-8").strip()
-        else 0
-    )
+    reserve(admission)
+    launched = launch_once(binaries["delegist"], root, admission)
+    receipt = launched["receipt"]
+    exit_code = launched["exit_code"]
+    stderr = launched["stderr"]
+    launches = launched["launches"]
+    worker = launched["worker"]
     if launches != 1:
         raise HostError(
             f"expected exactly one launch, mock peer observed {launches}; "
-            f"receipt={receipt} exit={result.returncode} stderr={result.stderr!r}"
+            f"receipt={receipt} exit={exit_code} stderr={stderr!r}"
         )
 
     # --- Artifact digest + independent verdict (separate from receipt) -----
@@ -415,7 +558,7 @@ def run_scenario(binaries, root, allocist_input):
             "type": "record_observation",
             "id": "attempt-001-result",
             "text": f"Delegist receipt status={receipt.get('status')} "
-            f"exit={result.returncode}; launches={launches}; "
+            f"exit={exit_code}; launches={launches}; "
             f"artifact sha256={digest}; independent verdict={verdict['verdict']}.",
             "category": "progress",
             "evidence": evidence_id,
@@ -461,9 +604,9 @@ def run_scenario(binaries, root, allocist_input):
         },
         "execution": {
             "status": receipt.get("status"),
-            "exit_code": result.returncode,
+            "exit_code": exit_code,
             "receipt_id": receipt.get("id"),
-            "stderr_empty": result.stderr == "",
+            "stderr_empty": stderr == "",
         },
         "launches": launches,
         "artifact": {"name": ARTIFACT_NAME, "sha256": digest},
