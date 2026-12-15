@@ -1,0 +1,133 @@
+# Provider-neutral entitlement evidence contract (target specification)
+
+Basis: managing revision `b88fe3b4b90d89243f23e450033d4c6e38ce2136`
+(P12-E merged). This is a **target specification** for deciding
+whether a subscription allowance is measurable at all, before any
+route is considered. It changes no runtime behavior: the current
+product records `entitlement_consumed` only as `unsupported` from
+Delegist worker reports (see [evidence rules](evidence-rules.md)),
+and no provider entitlement API is known or probed. Synthetic
+fixtures under `tests/fixtures/entitlement-evidence.json` and the
+test-only reference classifier in
+`tests/test_entitlement_evidence.py` exercise this contract
+offline; passing them proves nothing about any real provider.
+
+## Principles
+
+- **Entitlement ≠ charge ≠ tokens.** Charge (currency) and
+  entitlement (allowance units) are separate evidence kinds with
+  separate units, sources, and windows, never converted into each
+  other by the host. Token counts are usage telemetry: they can
+  never establish subscription consumption, remaining capacity, or
+  overage prevention.
+- **No denominator, no capacity.** Remaining capacity exists only
+  when the allowance denominator, unit, and window are known and
+  consumption is measured over the whole attempt scope.
+- **Presence is not proof.** A price label, a final-message usage
+  figure, a token count, or an absent billing line cannot
+  establish whole-attempt entitlement use.
+- **Opaque keys.** Allowance and account references are opaque
+  identifiers (digests or provider-opaque tokens) — never embedded
+  account numbers, personal data, or credentials in Git.
+
+## Contract fields
+
+One entitlement observation is a record with these fields
+(machine-readable shape in the fixture file):
+
+| Field | Meaning | Rules |
+| --- | --- | --- |
+| `allowance_key` | Opaque allowance identity | Required, non-empty string; no account content |
+| `sharing` | `shared` or `independent` | Shared = one allowance consumed by multiple actors/attempts |
+| `scope_id` | Opaque scope the allowance covers | Required; consumption outside this scope does not count |
+| `unit` | Entitlement unit (e.g. `request`, `token`, `credit`) | Required; must match the observation unit and, for capacity, the denominator unit. Currency units belong to charge evidence, never here |
+| `denominator` | Total allowance in `unit` per window, or `null` | Integer ≥ 0 when present; `null` ⇒ no capacity claim is possible |
+| `window` | `fixed` or `rolling` | Fixed: half-open `[start, end)`, canonical UTC, `end > start`. Rolling: `anchor_at` + positive `duration_seconds`; the active window containing the decision time is derived arithmetically |
+| `observed_at` | When consumption was observed | Canonical UTC timestamp; not after the decision time |
+| `expires_at` | When this observation stops being usable evidence | Required; `expires_at <= decided_at` (or missing) makes the observation stale |
+| `status` | `measured`, `estimated`, `unavailable`, `unsupported` | Same semantics as the measurement contract: unavailable = expected but absent (null value + reason); unsupported = source cannot supply it (null value + reason); measured zero is a real measurement |
+| `value` | Consumed amount in `unit`, or `null` | Integer ≥ 0 iff measured/estimated; `null` iff unavailable/unsupported |
+| `coverage` | `whole_attempt` or a partial scope label | Only `whole_attempt` can support attempt-level capacity claims; final-message and prompt-only scopes are partial |
+| `source_kind` | Evidence origin | `provider_entitlement` is the only kind that can establish entitlement consumption; `worker_usage`, `final_message`, `token_count`, `price_label`, and `billing_line` cannot (the last is charge evidence) |
+| `other_consumption` | Consumption by other actors in the same shared allowance/window, or `null` | Required-known (integer) for shared capacity arithmetic; unknown ⇒ attribution is ambiguous |
+| `enforcement` | Overage-prevention evidence level | `provider_enforced`, `host_reserved` (to be specified in P12-G), `observation_only`, or `none`. Only the first two can support a measurable-admit outcome |
+| `charge` | Separate charge observation, if any | Recorded alongside, never merged: `{value, currency, status}` with its own source/window |
+
+## Outcome and reason taxonomy
+
+The reference classifier evaluates one case at a synthetic
+`decided_at` and returns `(outcome, reasons, remaining_capacity)`.
+Reasons are collected independently; the **primary outcome** is
+the first applicable reason in this precedence order:
+
+1. `unsupported_source` — status `unsupported`, or the source kind
+   cannot establish entitlement use (`token_count`, `price_label`,
+   `billing_line`, `final_message` as sole source).
+2. `stale_evidence` — `expires_at` missing, or `expires_at <= decided_at`.
+3. `incompatible_unit` — observation unit ≠ allowance unit.
+4. `missing_denominator` — denominator absent; capacity undefined.
+5. `partial_coverage` — coverage is not `whole_attempt`.
+6. `unknown_consumption` — status `unavailable` or value absent.
+7. `ambiguous_sharing` — shared allowance with unknown
+   `other_consumption`; consumption cannot be attributed.
+8. `unsupported_enforcement` — complete evidence but enforcement
+   is `observation_only` or `none`: measurable, yet overage cannot
+   be prevented, so the route is not admissible on this evidence.
+
+If no reason applies, the outcome is `verified_zero` when the
+measured value is exactly 0, else `measurable_complete`.
+`verified_zero` has the same evidential strength as any other
+complete measurement — it is never conflated with `unknown`.
+
+`remaining_capacity` is derived only for `verified_zero` /
+`measurable_complete`:
+
+- independent: `denominator − value`
+- shared: `denominator − value − other_consumption`
+
+In every other outcome it is `null`, with the reasons above
+carrying the explanation. Negative remaining capacity is reported
+as-is (over-consumed), never clamped silently.
+
+## Worked synthetic examples
+
+The fixture file carries machine-readable versions of:
+
+- **Shared allowance, two fictional actors** (`synthetic-actor-a`,
+  `synthetic-actor-b`): denominator 100 requests per fixed
+  monthly window; actor A measured 30 whole-attempt, actor B
+  known 20 ⇒ `measurable_complete`, remaining 50.
+- **Independent allowance**: denominator 10 000 tokens, measured
+  4 000 ⇒ `measurable_complete`, remaining 6 000.
+- **Rolling window**: anchor + 30-day duration containing the
+  synthetic decision time ⇒ window arithmetic, not a calendar
+  assumption.
+- One case per failure reason (unsupported source via token count
+  and via price label/billing line, stale, missing expiry,
+  incompatible unit, missing denominator, partial final-message
+  coverage, unknown consumption, ambiguous sharing, and
+  observation-only enforcement), plus a measured-zero case.
+
+## Existing behavior vs target behavior
+
+| Aspect | Existing product (today) | This target contract |
+| --- | --- | --- |
+| `entitlement_consumed` source | `unsupported` from Delegist reports | `provider_entitlement` observations only |
+| Charge | `unsupported` from worker reports; billing is external | Separate charge records; never converted to entitlement units |
+| Capacity/remaining | Not computed | Derived only under the rules above |
+| Overage prevention | Not enforced by Factorist | Requires `provider_enforced` or host reservation evidence (P12-G) |
+| Token usage | Recorded as measured tokens | Telemetry only; cannot establish entitlement use |
+
+## What still requires external proof
+
+- Whether any real provider exposes entitlement consumption,
+  denominators, windows, or enforcement hooks in any form — and
+  their exact semantics (per-account? per-key? per workspace?).
+- Whether allowance keys/scopes align across reasoning and coding
+  routes, or are independent per route.
+- Any provider-side deduplication, caching, or retry semantics
+  that affect who is charged for a logical attempt.
+
+Until such evidence exists (separately authorized, outside this
+repository's offline scope), every real route's entitlement
+evidence is `unsupported_source` by default.

@@ -136,6 +136,12 @@ tests):
   non-negative value (integer for token metrics) and a method for
   estimates; `unavailable`/`unsupported` require a null value and
   a reason. Bad shapes are rejected, not coerced.
+- **Entitlement measurability comes first**: token counts, charge
+  labels, and billing lines can never establish subscription
+  entitlement consumption. The target contract for when an
+  allowance is measurable at all (denominator, window, coverage,
+  sharing, expiry, overage prevention) is the
+  [entitlement evidence contract](entitlement-evidence.md).
 
 ## Stop rules
 
