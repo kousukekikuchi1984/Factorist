@@ -1,0 +1,416 @@
+{
+  "schema_version": 1,
+  "base": {
+    "required_account": "acct",
+    "binding": {
+      "resource": "A",
+      "agent": "agent1",
+      "model": "m",
+      "selector": "demo/m",
+      "provider": "vendor",
+      "account": "acct",
+      "profile": "isolated"
+    },
+    "catalog_entry": {
+      "launcher_agent": "codex",
+      "adapter_executable": "codex-acp",
+      "adapter_version": "2.13.0",
+      "selector": "demo/m"
+    },
+    "resource": {
+      "agent": "agent1",
+      "model": "m",
+      "selector": "demo/m",
+      "provider": "vendor",
+      "account": "acct",
+      "profile": "isolated",
+      "capabilities": {
+        "exact_selection": true
+      }
+    },
+    "discovery": {
+      "profile": "isolated",
+      "adapter_version": "2.13.0",
+      "selection_supported": true,
+      "advertised": [
+        "demo/m"
+      ],
+      "complete": true
+    },
+    "input_agent": {
+      "adapter_version": "2.13.0"
+    },
+    "resource_key": "A",
+    "catalog_key": "agent1"
+  },
+  "cases": [
+    {
+      "id": "matching",
+      "overrides": {},
+      "expected": {
+        "outcome": "admit_candidate",
+        "reasons": []
+      }
+    },
+    {
+      "id": "approved_account_absent",
+      "overrides": {
+        "required_account": null
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "approved_account_missing"
+        ]
+      }
+    },
+    {
+      "id": "approved_account_blank",
+      "overrides": {
+        "required_account": " "
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "approved_account_missing"
+        ]
+      }
+    },
+    {
+      "id": "account_mismatch",
+      "overrides": {
+        "binding": {
+          "account": "other-acct"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "account_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "provider_mismatch",
+      "overrides": {
+        "binding": {
+          "provider": "other-vendor"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "provider_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "provider_blank",
+      "overrides": {
+        "binding": {
+          "provider": ""
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "binding_field_missing"
+        ]
+      }
+    },
+    {
+      "id": "agent_mismatch",
+      "overrides": {
+        "resource": {
+          "agent": "someone-else"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "resource_identity_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "resource_missing",
+      "overrides": {
+        "resource": null
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "resource_identity_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "model_mismatch",
+      "overrides": {
+        "binding": {
+          "model": "other-model"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "model_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "resource_selector_mismatch",
+      "overrides": {
+        "resource": {
+          "selector": "demo/other"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "resource_selector_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "catalog_selector_mismatch",
+      "overrides": {
+        "binding": {
+          "selector": "demo/other"
+        },
+        "resource": {
+          "selector": "demo/other"
+        },
+        "discovery": {
+          "advertised": [
+            "demo/other"
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selector_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "profile_mismatch_resource",
+      "overrides": {
+        "binding": {
+          "profile": "other-profile"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "profile_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "profile_mismatch_discovery",
+      "overrides": {
+        "discovery": {
+          "profile": "other-profile"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "profile_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "adapter_version_mismatch",
+      "overrides": {
+        "discovery": {
+          "adapter_version": "9.9.9"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "adapter_version_input_mismatch",
+      "overrides": {
+        "input_agent": {
+          "adapter_version": "0.0.1"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "observation_only_capability",
+      "overrides": {
+        "resource": {
+          "capabilities": {
+            "exact_selection": false
+          }
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selection_unenforceable"
+        ]
+      }
+    },
+    {
+      "id": "observation_only_discovery",
+      "overrides": {
+        "discovery": {
+          "selection_supported": false
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selection_unenforceable"
+        ]
+      }
+    },
+    {
+      "id": "selector_not_advertised",
+      "overrides": {
+        "discovery": {
+          "advertised": [
+            "demo/other"
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selector_not_advertised"
+        ]
+      }
+    },
+    {
+      "id": "catalog_missing",
+      "overrides": {
+        "catalog_entry": null
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "unsupported_binding"
+        ]
+      }
+    },
+    {
+      "id": "multi_mismatch",
+      "overrides": {
+        "binding": {
+          "account": "other-acct",
+          "provider": "other-vendor",
+          "model": "other-model"
+        },
+        "discovery": {
+          "adapter_version": "9.9.9"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "account_mismatch",
+          "provider_mismatch",
+          "model_mismatch",
+          "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "resource_key_mismatch",
+      "overrides": {
+        "binding": {
+          "resource": "B"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "resource_identity_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "catalog_key_mismatch",
+      "overrides": {
+        "catalog_key": "nobody"
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "unsupported_binding"
+        ]
+      }
+    },
+    {
+      "id": "resource_account_mismatch",
+      "overrides": {
+        "resource": {
+          "account": "other-acct"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "account_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "adapter_version_missing_discovery",
+      "overrides": {
+        "discovery": {
+          "adapter_version": null
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "advertised_nonlist",
+      "overrides": {
+        "discovery": {
+          "advertised": "demo/m"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selector_not_advertised"
+        ]
+      }
+    },
+    {
+      "id": "discovery_incomplete",
+      "overrides": {
+        "discovery": {
+          "complete": false
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selection_unenforceable"
+        ]
+      }
+    }
+  ]
+}
