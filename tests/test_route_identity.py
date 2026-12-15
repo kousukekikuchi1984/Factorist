@@ -168,7 +168,8 @@ def evaluate(authority):
             reasons.append("adapter_version_mismatch")
 
     if not resource_missing:
-        exact = ((resource or {}).get("capabilities") or {}).get("exact_selection")
+        capabilities = resource.get("capabilities") if resource else None
+        exact = capabilities.get("exact_selection") if isinstance(capabilities, dict) else None
         if (
             exact is not True
             or discovery.get("selection_supported") is not True
@@ -234,6 +235,32 @@ class RouteIdentityTest(unittest.TestCase):
         # document while the model agrees.
         (outcome, reasons), _ = self.run_case("resource_selector_mismatch")
         self.assertEqual(reasons, ["resource_selector_mismatch"])
+
+    def test_map_forms_resolve_by_binding_keys(self):
+        # Real Allocist input shape: resources/catalog keyed maps.
+        authority = copy.deepcopy(self.base)
+        resource = authority.pop("resource")
+        authority.pop("resource_key")
+        authority["resources"] = {"A": resource}
+        catalog = authority.pop("catalog_entry")
+        authority.pop("catalog_key")
+        authority["catalog"] = {"agent1": catalog}
+        outcome, reasons = evaluate(authority)
+        self.assertEqual((outcome, reasons), ("admit_candidate", []))
+        authority["resources"] = {"B": resource}
+        outcome, reasons = evaluate(authority)
+        self.assertEqual(outcome, "deny")
+        self.assertIn("resource_identity_mismatch", reasons)
+        authority["resources"] = {"A": resource}
+        authority["catalog"] = {"nobody": catalog}
+        outcome, reasons = evaluate(authority)
+        self.assertIn("unsupported_binding", reasons)
+        # Non-dict capabilities fail closed, never raise.
+        authority = copy.deepcopy(self.base)
+        authority["resource"]["capabilities"] = "x"
+        outcome, reasons = evaluate(authority)
+        self.assertEqual(outcome, "deny")
+        self.assertIn("selection_unenforceable", reasons)
 
     def test_malformed_containers_fail_closed(self):
         outcome, reasons = evaluate(

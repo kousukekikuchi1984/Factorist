@@ -70,7 +70,8 @@ double-report them.
 3. `unsupported_binding` — catalog entry missing or incomplete
    (`launcher_agent`, `adapter_executable`, `adapter_version`,
    `selector`).
-4. `account_mismatch` — binding account ≠ approved account.
+4. `account_mismatch` — binding account ≠ approved account, or
+   binding account ≠ resource account.
 5. `resource_identity_mismatch` — resource/state missing, or
    resource `agent` ≠ binding `agent`.
 6. `provider_mismatch` — binding provider ≠ resource provider.
