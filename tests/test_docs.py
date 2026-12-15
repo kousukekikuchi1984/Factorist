@@ -445,6 +445,7 @@ class DocsTest(unittest.TestCase):
         for topic in [
             "evaluation time",
             "admission time",
+            "admission_time_invalid",
             "freshness_policy_missing",
             "evaluation_time_invalid",
             "future_evaluation",

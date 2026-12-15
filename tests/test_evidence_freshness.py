@@ -12,12 +12,13 @@ import unittest
 
 
 def _valid_ts(value):
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value >= 0
-    )
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 0
+    if isinstance(value, float):
+        return math.isfinite(value) and value >= 0
+    return False
 
 
 def _valid_policy(value):
@@ -33,7 +34,10 @@ def evaluate(case):
     resource: str}
     """
     reasons = []
-    admission = case["admission_time"]
+    admission = case.get("admission_time")
+    admission_valid = _valid_ts(admission)
+    if not admission_valid:
+        reasons.append("admission_time_invalid")
     evaluation = case.get("evaluation_time")
     eval_valid = _valid_ts(evaluation)
 
@@ -43,7 +47,7 @@ def evaluate(case):
         reasons.append("evaluation_time_invalid")
 
     age = None
-    if eval_valid:
+    if eval_valid and admission_valid:
         if evaluation > admission:
             reasons.append("future_evaluation")
         age = admission - evaluation
@@ -62,13 +66,15 @@ def evaluate(case):
         elif eval_valid:
             if expires <= evaluation:
                 reasons.append(f"{kind}_stale")
-            elif expires <= admission:
+            elif admission_valid and expires <= admission:
                 reasons.append(f"{kind}_expired_by_admission")
         if kind == "availability" and entry.get("value") != "ready":
             reasons.append("availability_unavailable")
 
     operator_list = case.get("operator_list")
-    if operator_list is not None and case.get("resource") not in operator_list:
+    if operator_list is not None and (
+        not isinstance(operator_list, list) or case.get("resource") not in operator_list
+    ):
         reasons.append("resource_unavailable")
 
     outcome = "deny" if reasons else "admit_candidate"
@@ -202,6 +208,49 @@ class FreshnessDenialTest(unittest.TestCase):
     def test_operator_list_miss_denies_even_with_fresh_evidence(self):
         self.assert_denied(
             variant(operator_list=["B"]), ["resource_unavailable"]
+        )
+
+    def test_suppression_cascades(self):
+        # Invalid policy + invalid evaluation: both reported, no
+        # age/expiry comparisons invented from the invalid time.
+        self.assert_denied(
+            variant(max_age=None, evaluation_time=None),
+            ["freshness_policy_missing", "evaluation_time_invalid"],
+        )
+        # Invalid evaluation suppresses expired-by-admission but
+        # not the availability value check.
+        self.assert_denied(
+            variant(evaluation_time=None, availability={"value": "down"}),
+            ["evaluation_time_invalid", "availability_unavailable"],
+        )
+        # Future evaluation plus already-stale expiry: both report.
+        self.assert_denied(
+            variant(evaluation_time=1001, availability={"expires_at": 900}),
+            ["future_evaluation", "availability_stale"],
+        )
+
+    def test_huge_and_invalid_admission_times_deny(self):
+        # Huge ints are finite and classifiable (no float overflow).
+        outcome, reasons = evaluate(variant(evaluation_time=10**400))
+        self.assertEqual(outcome, "deny")
+        self.assertIn("future_evaluation", reasons)
+        # Invalid admission clock fails closed, never admits.
+        for bad in (None, "1000", True, float("nan")):
+            with self.subTest(admission=bad):
+                outcome, reasons = evaluate(variant(admission_time=bad))
+                self.assertEqual(outcome, "deny")
+                self.assertEqual(reasons[0], "admission_time_invalid")
+        # Non-list operator list fails closed instead of substring match.
+        self.assert_denied(variant(operator_list="A"), ["resource_unavailable"])
+
+    def test_operator_list_positive_control_and_availability_expiry_equality(self):
+        # Fresh evidence + listed resource admits (no spurious deny).
+        outcome, reasons = evaluate(variant(operator_list=["A"]))
+        self.assertEqual((outcome, reasons), ("admit_candidate", []))
+        # Availability expiry exactly at admission (after evaluation).
+        self.assert_denied(
+            variant(availability={"expires_at": 1000}),
+            ["availability_expired_by_admission"],
         )
 
     def test_multiple_reasons_reported_in_order(self):
