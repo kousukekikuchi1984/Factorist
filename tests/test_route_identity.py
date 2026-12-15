@@ -49,13 +49,45 @@ def deep_merge(base, overrides):
     return merged
 
 
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def evaluate(authority):
-    """Return (outcome, reasons) per docs/route-identity-checks.md."""
+    """Return (outcome, reasons) per docs/route-identity-checks.md.
+
+    Malformed containers fail closed as missing evidence rather
+    than raising. Resource/catalog resolution is keyed: a
+    `resources` map is looked up by binding.resource and a
+    `catalog` map by binding.agent; the flattened singleton forms
+    carry explicit `resource_key`/`catalog_key` for the same check.
+    """
     reasons = []
-    binding = authority.get("binding") or {}
-    resource = authority.get("resource")
-    catalog = authority.get("catalog_entry")
-    discovery = authority.get("discovery") or {}
+    authority = _as_dict(authority)
+    binding = _as_dict(authority.get("binding"))
+    discovery = _as_dict(authority.get("discovery"))
+    # Resolve resource by key.
+    resources = authority.get("resources")
+    if isinstance(resources, dict):
+        resource = resources.get(binding.get("resource"))
+    else:
+        resource = authority.get("resource")
+        resource_key = authority.get("resource_key", binding.get("resource"))
+        if isinstance(resource, dict) and resource_key != binding.get("resource"):
+            resource = None
+    if not isinstance(resource, dict):
+        resource = None
+    # Resolve catalog entry by agent key.
+    catalog_map = authority.get("catalog")
+    if isinstance(catalog_map, dict):
+        catalog = catalog_map.get(binding.get("agent"))
+    else:
+        catalog = authority.get("catalog_entry")
+        catalog_key = authority.get("catalog_key", binding.get("agent"))
+        if isinstance(catalog, dict) and catalog_key != binding.get("agent"):
+            catalog = None
+    if not isinstance(catalog, dict):
+        catalog = None
 
     approved = authority.get("required_account")
     if not _present(approved):
@@ -71,7 +103,17 @@ def evaluate(authority):
     if not catalog_ok:
         reasons.append("unsupported_binding")
 
-    if _present(approved) and _present(binding.get("account")) and binding["account"] != approved:
+    account_mismatch = (
+        _present(approved)
+        and _present(binding.get("account"))
+        and binding["account"] != approved
+    ) or (
+        resource is not None
+        and _present(binding.get("account"))
+        and _present(resource.get("account"))
+        and binding["account"] != resource["account"]
+    )
+    if account_mismatch:
         reasons.append("account_mismatch")
 
     resource_missing = not isinstance(resource, dict)
@@ -87,37 +129,56 @@ def evaluate(authority):
             reasons.append("model_mismatch")
         if _present(binding.get("selector")) and binding["selector"] != resource.get("selector"):
             reasons.append("resource_selector_mismatch")
-        profiles = {
-            binding.get("profile"),
-            resource.get("profile"),
-            discovery.get("profile"),
-        }
-        if _present(binding.get("profile")) and len([p for p in profiles if _present(p)]) > 0 and len(profiles) > 1:
-            reasons.append("profile_mismatch")
+        if _present(binding.get("profile")):
+            # Missing discovery/resource profile evidence cannot
+            # agree, so it denies as profile_mismatch; present
+            # values must all be equal.
+            present = {
+                p
+                for p in (binding.get("profile"), resource.get("profile"), discovery.get("profile"))
+                if _present(p)
+            }
+            if (
+                len(present) > 1
+                or not _present(resource.get("profile"))
+                or not _present(discovery.get("profile"))
+            ):
+                reasons.append("profile_mismatch")
     elif _present(binding.get("profile")):
         discovery_profile = discovery.get("profile")
-        if _present(discovery_profile) and discovery_profile != binding["profile"]:
+        if not _present(discovery_profile) or discovery_profile != binding["profile"]:
             reasons.append("profile_mismatch")
 
     if catalog_ok and _present(binding.get("selector")) and binding["selector"] != catalog["selector"]:
         reasons.append("selector_mismatch")
 
     if catalog_ok:
-        versions = {catalog.get("adapter_version"), discovery.get("adapter_version")}
-        input_agent = authority.get("input_agent") or {}
-        if "adapter_version" in input_agent:
-            versions.add(input_agent.get("adapter_version"))
-        if len(versions) > 1:
+        # A missing discovery adapter version cannot agree with
+        # the catalog, so it denies; the input-agent version is
+        # compared only when present (per the specification).
+        versions = {
+            v
+            for v in (catalog.get("adapter_version"), discovery.get("adapter_version"))
+            if _present(v)
+        }
+        input_agent = _as_dict(authority.get("input_agent"))
+        if _present(input_agent.get("adapter_version")):
+            versions.add(input_agent["adapter_version"])
+        if len(versions) > 1 or not _present(discovery.get("adapter_version")):
             reasons.append("adapter_version_mismatch")
 
     if not resource_missing:
         exact = ((resource or {}).get("capabilities") or {}).get("exact_selection")
-        if exact is not True or discovery.get("selection_supported") is not True:
+        if (
+            exact is not True
+            or discovery.get("selection_supported") is not True
+            or discovery.get("complete") is not True
+        ):
             reasons.append("selection_unenforceable")
 
     if _present(binding.get("selector")):
-        advertised = discovery.get("advertised") or []
-        if binding["selector"] not in advertised:
+        advertised = discovery.get("advertised")
+        if not isinstance(advertised, list) or binding["selector"] not in advertised:
             reasons.append("selector_not_advertised")
 
     reasons = [r for r in PRECEDENCE if r in reasons]
@@ -174,6 +235,40 @@ class RouteIdentityTest(unittest.TestCase):
         (outcome, reasons), _ = self.run_case("resource_selector_mismatch")
         self.assertEqual(reasons, ["resource_selector_mismatch"])
 
+    def test_malformed_containers_fail_closed(self):
+        outcome, reasons = evaluate(
+            {"required_account": "acct", "binding": "x", "resource": [], "discovery": "y"}
+        )
+        self.assertEqual(outcome, "deny")
+        self.assertIn("binding_field_missing", reasons)
+        self.assertIn("resource_identity_mismatch", reasons)
+
+    def test_target_denies_d3_combined_shape(self):
+        # Mirror of the product D3 characterization: discovery
+        # adapter version AND profile both changed together.
+        authority = deep_merge(
+            self.base,
+            {"discovery": {"adapter_version": "9.9.9", "profile": "other-profile"}},
+        )
+        outcome, reasons = evaluate(authority)
+        self.assertEqual(outcome, "deny")
+        self.assertEqual(reasons, ["profile_mismatch", "adapter_version_mismatch"])
+
+    def test_spec_precedence_matches_evaluator(self):
+        doc = (ROOT / "docs/route-identity-checks.md").read_text(encoding="utf-8")
+        section = doc.split("## Deterministic rejection reasons (target)")[1].split(
+            "On **any** denial"
+        )[0]
+        for reason in PRECEDENCE:
+            self.assertIn(f"`{reason}`", section, reason)
+        ordered = [
+            line.split("`")[1]
+            for line in section.splitlines()
+            if line[:2] in ("1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.")
+            or line.startswith(("10.", "11.", "12.", "13."))
+        ]
+        self.assertEqual(ordered, PRECEDENCE)
+
     def test_target_denies_what_current_admission_characterizes(self):
         # Same shapes the product characterization tests admit
         # today (D1/D2) must deny under the target contract. The
@@ -193,9 +288,10 @@ class RouteIdentityTest(unittest.TestCase):
         outcome, reasons = evaluate(authority)
         self.assertEqual(outcome, "deny")
         self.assertEqual(reasons[0], "approved_account_missing")
-        # account_mismatch itself is suppressed while the approved
-        # account is missing; the other mismatches still report.
-        self.assertNotIn("account_mismatch", reasons)
+        # The approved-account comparison is suppressed while the
+        # approved account is missing, but the resource account
+        # comparison still reports account_mismatch.
+        self.assertIn("account_mismatch", reasons)
         self.assertIn("provider_mismatch", reasons)
         self.assertIn("model_mismatch", reasons)
         self.assertIn("profile_mismatch", reasons)

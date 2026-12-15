@@ -5,8 +5,12 @@ Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 [evidence rules](evidence-rules.md) into a testable target
 contract for future admission changes, against
 `src/factorist/admission.py` today and the pinned Allocist
-contract (schema 0.1, algorithm 1; decision/binding shape as in
-`tests/fixtures/allocist-selected.input.json`). **No runtime
+contract at `891abe31e53b21dc17904e3a9c2707d5ab9d2d12`
+(manifest): schema 0.1, algorithm 1; decision/binding fields per
+the pinned `decision.schema.json` (mirrored by
+`selected_decision()` in `tests/test_product_admission.py`), and
+input/resource/discovery shapes per
+`tests/fixtures/allocist-selected.input.json`. **No runtime
 behavior changes here**: the test-only reference evaluator in
 `tests/test_route_identity.py` implements the target on synthetic
 fixtures only. Passing it proves nothing about production
@@ -35,7 +39,7 @@ not invented.
 
 | Field | Authority | Must agree with | Present in pinned contract / inputs? |
 | --- | --- | --- | --- |
-| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; today optional, D1) | `binding.account` | Factorist payload only |
+| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; today optional, D1) | `binding.account` and `resource.account` | Factorist payload only |
 | Provider | Allocist binding, cross-checked to the resource document's `provider` | `resource.provider` | Both in pinned shapes |
 | Agent | Binding `agent` = resource document `agent` (today), and catalog entry exists for it | `resource.agent`, catalog key | Both |
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
@@ -75,14 +79,27 @@ double-report them.
    selector. (Distinct from the catalog check below.)
 9. `selector_mismatch` — binding selector ≠ catalog selector.
 10. `profile_mismatch` — binding, resource, and discovery
-    profiles do not all agree.
+    profiles do not all agree, or a required discovery/resource
+    profile is missing (missing evidence cannot agree).
 11. `adapter_version_mismatch` — catalog, discovery, and (when
-    present) input-agent adapter versions do not all agree.
+    present) input-agent adapter versions do not all agree, or
+    the discovery adapter version is missing.
 12. `selection_unenforceable` — observation-only selection:
-    `exact_selection` is not `true` or discovery
-    `selection_supported` is not `true`.
+    `exact_selection` is not `true`, discovery
+    `selection_supported` is not `true`, or discovery `complete`
+    is not `true` (incomplete/truncated discovery cannot
+    establish anything).
 13. `selector_not_advertised` — binding selector ∉ discovery
-    advertised list.
+    advertised list, or the advertised value is not a list
+    (fail closed).
+
+Missing authorities suppress dependent checks, mirroring
+admission's cascade: a missing resource reports
+`resource_identity_mismatch` without also reporting
+resource-dependent mismatches, and a missing catalog entry
+suppresses catalog comparisons. Resource and catalog resolution
+are keyed (`binding.resource`, `binding.agent`); an entry under
+the wrong key is missing, not matching.
 
 On **any** denial the expected effect is zero: no reservation, no
 dispatch intent acted on, and no fallback to another candidate
@@ -93,14 +110,20 @@ the primary reason, as today.
 ## Fixtures and cases
 
 `tests/fixtures/route-identity-cases.json` carries one fully
-matching authority document and synthetic single-field mutations:
-absent/blank approved account, account mismatch, provider, agent,
-resource, model, resource-selector, catalog-selector, profile
-(binding-vs-resource and binding-vs-discovery), and adapter-version
-mismatches, observation-only selection (both flags), a missing
-binding field, and one multi-mismatch case (account + provider +
-model + adapter version) whose primary reason is
-`account_mismatch` with all four reasons reported in order.
+matching authority document and synthetic mutations: absent/blank
+approved account, account mismatch (approved and resource),
+provider/agent/resource (+ resource-key)/model mismatch,
+resource-selector and catalog-selector mismatches, catalog-key
+mismatch, profile mismatches (binding-vs-resource and
+binding-vs-discovery), adapter-version mismatches (discovery,
+input-agent, missing discovery), observation-only selection
+(both flags), incomplete discovery, non-list advertised list,
+selector not advertised, missing catalog entry, a blank binding
+field, and one multi-mismatch case (account + provider + model +
+adapter version) whose primary reason is `account_mismatch`
+with all four reasons reported in order. (The catalog-selector
+case necessarily moves selector, resource selector, and
+advertised together to isolate the catalog check.)
 
 ## Existing behavior vs target
 

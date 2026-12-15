@@ -34,11 +34,14 @@
       "selection_supported": true,
       "advertised": [
         "demo/m"
-      ]
+      ],
+      "complete": true
     },
     "input_agent": {
       "adapter_version": "2.13.0"
-    }
+    },
+    "resource_key": "A",
+    "catalog_key": "agent1"
   },
   "cases": [
     {
@@ -118,9 +121,6 @@
     {
       "id": "agent_mismatch",
       "overrides": {
-        "binding": {
-          "agent": "agent1"
-        },
         "resource": {
           "agent": "someone-else"
         }
@@ -327,6 +327,88 @@
           "provider_mismatch",
           "model_mismatch",
           "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "resource_key_mismatch",
+      "overrides": {
+        "binding": {
+          "resource": "B"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "resource_identity_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "catalog_key_mismatch",
+      "overrides": {
+        "catalog_key": "nobody"
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "unsupported_binding"
+        ]
+      }
+    },
+    {
+      "id": "resource_account_mismatch",
+      "overrides": {
+        "resource": {
+          "account": "other-acct"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "account_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "adapter_version_missing_discovery",
+      "overrides": {
+        "discovery": {
+          "adapter_version": null
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "adapter_version_mismatch"
+        ]
+      }
+    },
+    {
+      "id": "advertised_nonlist",
+      "overrides": {
+        "discovery": {
+          "advertised": "demo/m"
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selector_not_advertised"
+        ]
+      }
+    },
+    {
+      "id": "discovery_incomplete",
+      "overrides": {
+        "discovery": {
+          "complete": false
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "selection_unenforceable"
         ]
       }
     }
