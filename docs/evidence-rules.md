@@ -182,7 +182,10 @@ tests):
   compared via the `first_effective_mismatch` flag, not directly
   against the selector. Live readiness requires the fields to be
   present and equal; the product should hold when they are absent
-  or disagree.
+  or disagree. The target verdict contract (insufficient evidence
+  vs confirmed violation, namespace rules) is specified in
+  [model identity verdicts](model-identity-verdict.md); it is not
+  yet product behavior.
 - **D5 — No external launch/billing keys in the schema.**
   Reconciliation to provider records is procedural (operator-kept
   mapping outside Git), not product-enforced.
