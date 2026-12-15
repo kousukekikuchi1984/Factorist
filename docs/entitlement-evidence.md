@@ -117,6 +117,40 @@ The fixture file carries machine-readable versions of:
   capacity reported as-is), and a rolling-window rollover case
   whose decision time falls in the second anchored window.
 
+## Product implementation (P12-L)
+
+`src/factorist/entitlement.py` implements this contract as a
+product decision: `normalize_allowance_policy` binds a
+host-supplied policy to the approved plan budget revision
+(`policy_revision_mismatch` otherwise) and distinguishes
+`windowed` allowances (fixed half-open or rolling windows) from
+`fixed_request_count` policies (a total cap with no window).
+`evaluate_entitlement` applies the taxonomy above to one
+host-supplied evidence observation, with several product-side
+extensions ranked by the module's precedence:
+`evidence_policy_mismatch` (claimed allowance disagrees with
+the normalized policy), `unbounded_fallback`, and
+`evidence_malformed` / `observation_time_invalid` /
+`outside_window` for malformed or mistimed evidence. Only
+`provider_entitlement` source evidence can establish
+consumption (allowlist, not blacklist), and amounts/statuses
+are validated before any arithmetic.
+`AdmissionService.admit` invokes both only when the command
+payload carries an allowance policy: policy/evidence failures
+deny admission before routing with the primary reason, and no
+reservation is created. Without a policy the pre-existing
+admission path is unchanged. The budget digest binds the
+plan's money cap/currency document; allowance terms are
+host-supplied under the run grant and are not separately
+plan-approved, and the policy currency is checked only when
+the payload budget is supplied (the plan view exposes no
+currency). Remaining capacity is computed by the evaluator
+but not yet enforced here — capacity accounting against
+reservations arrives with P12-O/P. No provider semantics are
+claimed; enforcement levels remain asserted labels until the
+P12-G/H reservation and identity work hardens them in the
+product.
+
 ## Existing behavior vs target behavior
 
 | Aspect | Existing product (today) | This target contract |

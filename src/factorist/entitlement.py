@@ -1,0 +1,279 @@
+"""Allowance evidence evaluation bound to an approved plan revision (P12-L).
+
+Implements the product decision described in
+docs/entitlement-evidence.md: a normalized allowance policy is
+tied to the approved plan budget revision digest (which binds
+the plan's money cap/currency document; the allowance terms
+themselves are host-supplied under the run grant and are not
+separately plan-approved), and one host-supplied evidence
+observation is classified as measurable or blocking.
+This module is a pure decision helper — it performs no I/O, knows
+no provider semantics, and never infers consumption from tokens,
+names, or charge labels. AdmissionService invokes it only when
+the host payload carries an allowance policy; Allocist remains
+the recommender and is not consulted here.
+"""
+
+import math
+from datetime import datetime, timezone
+
+PRECEDENCE = [
+    "evidence_policy_mismatch",
+    "unsupported_source",
+    "evidence_malformed",
+    "unbounded_fallback",
+    "stale_evidence",
+    "observation_time_invalid",
+    "outside_window",
+    "incompatible_unit",
+    "missing_denominator",
+    "partial_coverage",
+    "unknown_consumption",
+    "estimated_consumption",
+    "ambiguous_sharing",
+    "unsupported_enforcement",
+]
+
+ENFORCEMENT_LEVELS = {"provider_enforced", "host_reserved", "observation_only", "none"}
+ADMISSIBLE_ENFORCEMENT = {"provider_enforced", "host_reserved"}
+
+
+class AllowancePolicyError(ValueError):
+    """Policy is not bound to the approved revision or is malformed."""
+
+    def __init__(self, reasons):
+        super().__init__(", ".join(reasons))
+        self.reasons = list(reasons)
+
+
+def _present(value):
+    return isinstance(value, str) and value.strip() != ""
+
+
+def _valid_amount(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _to_epoch(value):
+    """Epoch seconds from an int/float or ISO-8601 string, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return float(value) if value >= 0 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and value >= 0 else None
+    if isinstance(value, str) and value.strip():
+        text = value.strip()
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency=None):
+    """Validate and normalize a host-supplied allowance policy.
+
+    The policy is bound to the approved plan budget revision:
+    `budget_revision_digest` must equal the plan's digest. A
+    `windowed` policy measures consumption per fixed/rolling
+    window; a `fixed_request_count` policy caps total requests
+    for the plan and carries no window. Monetary currency, when
+    present, must match the approved plan currency and is kept
+    strictly separate from entitlement units.
+    """
+    reasons = []
+    if not isinstance(raw, dict):
+        raise AllowancePolicyError(["policy_malformed"])
+    if raw.get("budget_revision_digest") != approved_budget_digest:
+        reasons.append("policy_revision_mismatch")
+    mode = raw.get("mode", "windowed")
+    if mode not in ("windowed", "fixed_request_count"):
+        reasons.append("policy_malformed")
+        mode = "windowed"
+    for field in ("allowance_key", "scope_id", "unit"):
+        if not _present(raw.get(field)):
+            reasons.append("policy_field_missing")
+    if raw.get("sharing") not in ("shared", "independent"):
+        reasons.append("policy_field_missing")
+    if raw.get("enforcement") not in ENFORCEMENT_LEVELS:
+        reasons.append("policy_malformed")
+    currency = raw.get("currency")
+    if currency is not None and not _present(currency):
+        reasons.append("policy_malformed")
+    if (
+        currency is not None
+        and approved_currency is not None
+        and currency != approved_currency
+    ):
+        reasons.append("currency_mismatch")
+
+    denominator = raw.get("denominator")
+    if denominator is not None and not _valid_amount(denominator):
+        reasons.append("policy_malformed")
+
+    window = raw.get("window")
+    normalized_window = None
+    if mode == "fixed_request_count":
+        if window is not None:
+            reasons.append("policy_malformed")
+        if denominator is None:
+            reasons.append("policy_field_missing")
+    else:
+        if not isinstance(window, dict):
+            reasons.append("policy_malformed")
+        elif window.get("kind") == "fixed":
+            start = _to_epoch(window.get("start"))
+            end = _to_epoch(window.get("end"))
+            if start is None or end is None or not start < end:
+                reasons.append("policy_malformed")
+            else:
+                normalized_window = {"kind": "fixed", "start": start, "end": end}
+        elif window.get("kind") == "rolling":
+            anchor = _to_epoch(window.get("anchor_at"))
+            duration = window.get("duration_seconds")
+            if anchor is None or not _valid_amount(duration) or duration == 0:
+                reasons.append("policy_malformed")
+            else:
+                normalized_window = {
+                    "kind": "rolling",
+                    "anchor": anchor,
+                    "duration_seconds": duration,
+                }
+        else:
+            reasons.append("policy_malformed")
+
+    if reasons:
+        # Deterministic order, duplicates removed.
+        ordered = [r for r in dict.fromkeys(reasons)]
+        raise AllowancePolicyError(ordered)
+    return {
+        "mode": mode,
+        "allowance_key": raw["allowance_key"],
+        "sharing": raw["sharing"],
+        "scope_id": raw["scope_id"],
+        "unit": raw["unit"],
+        "denominator": denominator,
+        "currency": currency,
+        "enforcement": raw["enforcement"],
+        "budget_revision_digest": raw.get("budget_revision_digest"),
+        "window": normalized_window,
+    }
+
+
+def _window_contains(policy, epoch, observed=None):
+    """True when decision (and observation) fall in the active window."""
+    window = policy.get("window")
+    if policy["mode"] == "fixed_request_count" or window is None:
+        return True
+    if window["kind"] == "fixed":
+        if not (window["start"] <= epoch < window["end"]):
+            return False
+        return observed is None or window["start"] <= observed < window["end"]
+    if epoch < window["anchor"]:
+        return False
+    if observed is None:
+        return True
+    duration = window["duration_seconds"]
+    active_start = window["anchor"] + int((epoch - window["anchor"]) // duration) * duration
+    return active_start <= observed < active_start + duration
+
+
+def evaluate_entitlement(policy, evidence, decided_at):
+    """Classify one evidence observation against a normalized policy.
+
+    Returns {outcome, reasons, remaining_capacity, mode}. Charge
+    fields in the evidence are ignored for entitlement purposes:
+    they are a separate evidence kind and can never establish
+    consumption, remaining capacity, or a measured zero.
+    """
+    reasons = []
+    decided = _to_epoch(decided_at)
+    if decided is None:
+        raise ValueError("decided_at must be a valid timestamp")
+    if not isinstance(evidence, dict):
+        evidence = {}
+
+    claimed = evidence.get("allowance")
+    if isinstance(claimed, dict):
+        mismatched = (
+            claimed.get("allowance_key", policy["allowance_key"]) != policy["allowance_key"]
+            or claimed.get("scope_id", policy["scope_id"]) != policy["scope_id"]
+            or claimed.get("unit", policy["unit"]) != policy["unit"]
+            or claimed.get("denominator") != policy["denominator"]
+            or claimed.get("sharing", policy["sharing"]) != policy["sharing"]
+        )
+        if mismatched:
+            reasons.append("evidence_policy_mismatch")
+
+    if evidence.get("status") == "unsupported" or evidence.get("source_kind") != "provider_entitlement":
+        # Allowlist, not blacklist: only provider entitlement
+        # evidence can establish consumption. Token counts, worker
+        # usage, price labels, and billing lines cannot.
+        reasons.append("unsupported_source")
+    status = evidence.get("status")
+    value = evidence.get("value")
+    if status not in ("measured", "estimated", "unavailable", "unsupported"):
+        reasons.append("evidence_malformed")
+    elif status in ("measured", "estimated") and not _valid_amount(value):
+        reasons.append("evidence_malformed")
+    elif status in ("unavailable", "unsupported") and value is not None:
+        reasons.append("evidence_malformed")
+    if evidence.get("fallback_unbounded") is True:
+        reasons.append("unbounded_fallback")
+
+    expires = _to_epoch(evidence.get("expires_at"))
+    if expires is None or expires <= decided:
+        reasons.append("stale_evidence")
+    observed = _to_epoch(evidence.get("observed_at"))
+    if observed is None or observed > decided:
+        reasons.append("observation_time_invalid")
+    elif not _window_contains(policy, decided, observed):
+        reasons.append("outside_window")
+    elif not _window_contains(policy, decided):
+        reasons.append("outside_window")
+    if evidence.get("unit") != policy["unit"]:
+        reasons.append("incompatible_unit")
+    if policy.get("denominator") is None:
+        reasons.append("missing_denominator")
+    if evidence.get("coverage") != "whole_attempt":
+        reasons.append("partial_coverage")
+    if evidence.get("status") == "unavailable" or (
+        evidence.get("value") is None and evidence.get("status") != "unsupported"
+    ):
+        reasons.append("unknown_consumption")
+    if evidence.get("status") == "estimated":
+        reasons.append("estimated_consumption")
+
+    other = evidence.get("other_consumption")
+    if policy["sharing"] == "shared" and not _valid_amount(other):
+        reasons.append("ambiguous_sharing")
+
+    reasons = [r for r in PRECEDENCE if r in reasons]
+    if reasons:
+        return {
+            "outcome": reasons[0],
+            "reasons": reasons,
+            "remaining_capacity": None,
+            "mode": policy["mode"],
+        }
+    if policy["enforcement"] not in ADMISSIBLE_ENFORCEMENT:
+        return {
+            "outcome": "unsupported_enforcement",
+            "reasons": ["unsupported_enforcement"],
+            "remaining_capacity": None,
+            "mode": policy["mode"],
+        }
+    value = evidence["value"]
+    remaining = policy["denominator"] - value
+    if policy["sharing"] == "shared":
+        remaining -= other
+    return {
+        "outcome": "verified_zero" if value == 0 else "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": remaining,
+        "mode": policy["mode"],
+    }
