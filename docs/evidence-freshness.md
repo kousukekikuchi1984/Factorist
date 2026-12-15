@@ -23,7 +23,8 @@ Two distinct times are involved and must not be conflated:
 Evidence freshness is judged at **both**: stale at evaluation is
 useless, and evidence that expires between evaluation and
 admission must not admit either. The reference model uses one
-fixed synthetic clock per case (integer epoch seconds); real
+fixed synthetic clock per case (integer epoch seconds in the
+fixtures; the evaluator also accepts finite numeric timestamps); real
 deployments must use a single trusted clock source (wall clock
 for epoch admission time, monotonic where elapsed time matters)
 and treat Allocist timestamps as untrusted input.

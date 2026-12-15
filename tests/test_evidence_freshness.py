@@ -239,7 +239,15 @@ class FreshnessDenialTest(unittest.TestCase):
             with self.subTest(admission=bad):
                 outcome, reasons = evaluate(variant(admission_time=bad))
                 self.assertEqual(outcome, "deny")
-                self.assertEqual(reasons[0], "admission_time_invalid")
+                self.assertEqual(reasons, ["admission_time_invalid"])
+        # Entry-level checks still report when the admission clock
+        # is invalid (only dependent comparisons are suppressed).
+        outcome, reasons = evaluate(
+            variant(admission_time=None, availability={"value": "down"})
+        )
+        self.assertEqual(
+            reasons, ["admission_time_invalid", "availability_unavailable"]
+        )
         # Non-list operator list fails closed instead of substring match.
         self.assert_denied(variant(operator_list="A"), ["resource_unavailable"])
 
