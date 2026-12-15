@@ -220,7 +220,10 @@ when any of these occur:
 ### Reconciliation
 
 After every attempt, match these records one-to-one; any unmatched
-item stops the trial:
+item stops the trial. The target join rules (keys per record,
+duplicate/missing/orphan/window/scope/delay handling, reservation
+preservation, idempotent replay) are specified and exercised
+synthetically in [billing reconciliation](billing-reconciliation.md):
 
 1. Allocist input + decision (digests and catalog revision).
 2. Host admission + reservation (logical request, attempt, slot).

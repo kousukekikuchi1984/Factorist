@@ -1,0 +1,118 @@
+# One-to-one attempt and billing reconciliation (target specification, D5)
+
+Basis: managing revision `68f9c96a76bade8c80e801945dbbd2cf39bc40bd`
+(P12-J merged). This specifies how one attempt's seven records
+join one-to-one before any further work, closing divergence D5
+from [evidence rules](evidence-rules.md) as a target contract
+built on the P12-F/G allowance examples and P12-J identity
+verdicts. **No runtime behavior changes here**: the test-only
+evaluator in `tests/test_billing_reconciliation.py` exercises
+synthetic records only. The readiness assessment remains
+**NO-GO**; nothing here authorizes a live trial.
+
+## The seven records and their join keys
+
+| # | Record | Join keys (fictional in fixtures) | Must agree with |
+| --- | --- | --- | --- |
+| 1 | Allocist decision | `decision_id`, snapshot/decision digests, catalog revision | Admission's `decision_id` |
+| 2 | Factorist admission/reservation | `admission_id`, attempt id, reservation id | Decision (above); launch (below) |
+| 3 | Independent external launch evidence | Launch id, attempt id, observed selector/account, interval | Admission selector/account; receipt's launch id |
+| 4 | Delegist receipt + report | Receipt/report digests, launch id, tree digest | Launch id; verdict's artifact digest |
+| 5 | Independent artifact verdict | Attempt id, artifact digest, result | Receipt tree digest; result must be passed |
+| 6 | Contextist record/revision | Attempt id, revision, evidence reference | Verdict attempt; admission's recorded revision |
+| 7 | Provider billing line | Billing id, attempt id, account, model, amount/currency, window, usage scope, reported time | Admission account; binding model; launch interval inside billing window |
+
+References that must stay **outside Git** in any real deployment:
+real external launch IDs, billing-line IDs, provider account
+references, signed decision records, and the operator-kept
+attempt↔external mapping itself (evidence-rules D5). Fixtures
+here use clearly fictional ids (`attempt:synthetic-001`,
+`sha256:synthetic-…`); no real identifier is persisted anywhere
+in this repository.
+
+## Reconciliation rules (target)
+
+For one attempt bundle the evaluator returns
+`matched` only when **all** hold; otherwise `unresolved` with
+deterministic reasons, and unresolved reservations are preserved:
+
+- **Exactly one of each record.** Missing → `missing_record:<kind>`;
+  duplicates → `duplicate_record:<kind>`; non-dict records or a
+  non-list records container → `malformed_record`.
+  Cross-attempt detection spans the whole
+  bundle: more than one distinct attempt reference across *all*
+  records (or versus the bundle attempt itself) →
+  `cross_attempt_reuse`, reported once.
+- **References join**: admission→decision, launch→receipt,
+  verdict→receipt tree digest, contextist→verdict attempt and
+  admission revision (`*_mismatch` reasons per link).
+- **Identity agrees**: launch selector/account vs admission;
+  billing account vs admission, billing model vs the binding
+  model (ID namespace, not the dispatched selector).
+- **Verdict passed**: a failed verdict on a completed receipt is
+  `verdict_not_passed`, and a non-completed receipt is
+  `receipt_not_completed` — a completed receipt is never
+  acceptance by itself.
+- **Orphan charges stop work**: a billing line whose attempt id
+  matches no attempt in the bundle is `orphan_billing`.
+- **Window containment**: the billing window must be a
+  well-formed `[start, end)` interval containing the launch
+  interval (boundaries inclusive); missing/malformed windows or
+  launch intervals (including inverted `started_at > ended_at`)
+  fail closed (`billing_window_malformed` /
+  `launch_interval_invalid`, each reported independently),
+  outside is `window_conflict`. A
+  billing line reported after the reconciliation time is
+  `billing_delayed` (unresolved then, matchable later — delay
+  itself is not a violation once reported and joined).
+- **Counter scopes**: billing usage scope must be exactly
+  `whole_attempt` (missing scope does not count);
+  partial/final-message scopes are
+  `counter_scope_incompatible` (P12-F coverage rules).
+- **Measured amounts**: the billing amount must be a measured
+  non-negative integer (`billing_amount_invalid` /
+  `billing_status_not_measured` otherwise). A measured amount
+  of 0 with whole-attempt scope is a real billing record, not a
+  missing one.
+
+Unresolved (any reason) ⇒ `block_work: true` (the evaluator
+returns the flag): subsequent reservations stay blocked and
+outstanding reservations are **preserved** exactly as-is. An
+already-settled reservation on an unresolved join is itself
+flagged (`settled_reservation_unresolved`) rather than silently
+dropped. Replaying the identical evidence bundle returns
+the identical result: reconciliation is a pure join — it never double-settles,
+never authorizes a retry, and never turns a receipt into acceptance.
+
+## Coverage of D1–D7 (offline examples)
+
+| Divergence | Target specification | Offline reference exercised in | Product today |
+| --- | --- | --- | --- |
+| D1 approved account optional | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits without it |
+| D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits disagreements |
+| D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: unchecked |
+| D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Characterization: completes without proof |
+| D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Operator mapping only; schema has no external keys |
+| D6 snapshot-age bound unset | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Disabled in production callers |
+| D7 freshness/availability optional | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Missing evidence skipped |
+
+Every row is a *target* exercised synthetically. None of them is
+product enforcement today, and the consolidated readiness
+assessment ([readiness assessment](readiness-assessment.md))
+remains **NO-GO** with #39 open and blocked.
+
+## Existing behavior vs target
+
+| Aspect | Today | Target (this spec) |
+| --- | --- | --- |
+| External launch/billing keys | Not in schema; operator-kept mapping | Joined per attempt by the seven checks above |
+| Receipt completion | Execution status; acceptance separate | Retained; verdict record required for a match |
+| Unmatched items | Held attempts block the slot | Unresolved joins preserve reservations and block work |
+| Replay | Duplicate submissions rejected by admission/execution | Reconciliation replay is idempotent, settles nothing twice |
+
+## What offline exercise cannot establish
+
+Real provider launch/billing record shapes, id stability,
+reporting delays, window definitions, and account/model naming —
+all require separately authorized external evidence. The join
+logic here is proven only against the synthetic bundle shapes.

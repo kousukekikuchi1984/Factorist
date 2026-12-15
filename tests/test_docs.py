@@ -20,6 +20,7 @@ DOCS = [
     "docs/route-identity-checks.md",
     "docs/evidence-freshness.md",
     "docs/model-identity-verdict.md",
+    "docs/billing-reconciliation.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -490,6 +491,41 @@ class DocsTest(unittest.TestCase):
             "characterization",
         ]:
             self.assertIn(topic, lowered, topic)
+
+    def test_billing_reconciliation_spec_covers_seven_records_and_d_table(self):
+        text = read("docs/billing-reconciliation.md")
+        lowered = text.lower()
+        for topic in [
+            "seven records",
+            "allocist decision",
+            "external launch",
+            "receipt",
+            "artifact verdict",
+            "contextist",
+            "billing line",
+            "outside git",
+            "orphan",
+            "duplicate",
+            "window_conflict",
+            "counter_scope_incompatible",
+            "billing_delayed",
+            "cross_attempt_reuse",
+            "malformed_record",
+            "receipt_not_completed",
+            "billing_amount_invalid",
+            "settled_reservation_unresolved",
+            "block_work",
+            "measured amount",
+            "preserved",
+            "never double-settles",
+            "never turns a receipt into acceptance",
+            "d1",
+            "d7",
+            "no-go",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        self.assertIn("target specification", lowered)
+        self.assertIn("fictional", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

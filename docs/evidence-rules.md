@@ -188,7 +188,12 @@ tests):
   yet product behavior.
 - **D5 — No external launch/billing keys in the schema.**
   Reconciliation to provider records is procedural (operator-kept
-  mapping outside Git), not product-enforced.
+  mapping outside Git), not product-enforced. The target
+  one-to-one join across all seven records — join keys, orphan/
+  duplicate/window/scope/delay handling, reservation preservation,
+  and the consolidated D1–D7 coverage table — is specified in
+  [billing reconciliation](billing-reconciliation.md); it is not
+  yet product behavior.
 - **D6 — Snapshot-age bound is opt-in and unset by the CLI.**
   `stale_snapshot` only fires when `max_snapshot_age_seconds` is
   configured (and only when age strictly exceeds it); the CLI does
