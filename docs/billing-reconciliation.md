@@ -37,8 +37,11 @@ For one attempt bundle the evaluator returns
 deterministic reasons, and unresolved reservations are preserved:
 
 - **Exactly one of each record.** Missing → `missing_record:<kind>`;
-  duplicates → `duplicate_record:<kind>`. Records naming different
-  attempts inside one bundle → `cross_attempt_reuse`.
+  duplicates → `duplicate_record:<kind>`; non-dict records →
+  `malformed_record`. Cross-attempt detection spans the whole
+  bundle: more than one distinct attempt reference across *all*
+  records (or versus the bundle attempt itself) →
+  `cross_attempt_reuse`, reported once.
 - **References join**: admission→decision, launch→receipt,
   verdict→receipt tree digest, contextist→verdict attempt and
   admission revision (`*_mismatch` reasons per link).
@@ -46,23 +49,35 @@ deterministic reasons, and unresolved reservations are preserved:
   billing account vs admission, billing model vs the binding
   model (ID namespace, not the dispatched selector).
 - **Verdict passed**: a failed verdict on a completed receipt is
-  `verdict_not_passed` — a completed receipt is never acceptance.
+  `verdict_not_passed`, and a non-completed receipt is
+  `receipt_not_completed` — a completed receipt is never
+  acceptance by itself.
 - **Orphan charges stop work**: a billing line whose attempt id
   matches no attempt in the bundle is `orphan_billing`.
-- **Window containment**: the billing window must contain the
-  launch interval; outside is `window_conflict`. A billing line
-  reported after the reconciliation time is `billing_delayed`
-  (unresolved then, matchable later — delay itself is not a
-  violation once reported and joined).
-- **Counter scopes**: billing usage must be `whole_attempt`
-  scope; partial/final-message scopes are
+- **Window containment**: the billing window must be a
+  well-formed `[start, end)` interval containing the launch
+  interval (boundaries inclusive); missing/malformed windows or
+  launch intervals fail closed (`billing_window_malformed` /
+  `launch_interval_invalid`), outside is `window_conflict`. A
+  billing line reported after the reconciliation time is
+  `billing_delayed` (unresolved then, matchable later — delay
+  itself is not a violation once reported and joined).
+- **Counter scopes**: billing usage scope must be exactly
+  `whole_attempt` (missing scope does not count);
+  partial/final-message scopes are
   `counter_scope_incompatible` (P12-F coverage rules).
-- **Measured zero matches**: a measured amount of 0 with whole-
-  attempt scope is a real billing record, not a missing one.
+- **Measured amounts**: the billing amount must be a measured
+  non-negative integer (`billing_amount_invalid` /
+  `billing_status_not_measured` otherwise). A measured amount
+  of 0 with whole-attempt scope is a real billing record, not a
+  missing one.
 
-Unresolved (any reason) ⇒ `block_work`: subsequent reservations
-stay blocked and outstanding reservations are **preserved**
-exactly as-is. Replaying the identical evidence bundle returns
+Unresolved (any reason) ⇒ `block_work: true` (the evaluator
+returns the flag): subsequent reservations stay blocked and
+outstanding reservations are **preserved** exactly as-is. An
+already-settled reservation on an unresolved join is itself
+flagged (`settled_reservation_unresolved`) rather than silently
+dropped. Replaying the identical evidence bundle returns
 the identical result: reconciliation is a pure join — it never double-settles,
 never authorizes a retry, and never turns a receipt into acceptance.
 
@@ -70,13 +85,13 @@ never authorizes a retry, and never turns a receipt into acceptance.
 
 | Divergence | Target specification | Offline reference exercised in | Product today |
 | --- | --- | --- | --- |
-| D1 approved account optional | Route identity checks | `test_route_identity.py` | Characterization: admits without it |
-| D2 binding↔resource consistency | Route identity checks | `test_route_identity.py` | Characterization: admits disagreements |
-| D3 adapter/profile vs discovery | Route identity checks | `test_route_identity.py` | Characterization: unchecked |
-| D4 report presence ≠ identity | Model identity verdicts | `test_model_identity_verdict.py` | Characterization: completes without proof |
-| D5 no external launch/billing keys | **This specification** | `test_billing_reconciliation.py` | Operator mapping only; schema has no external keys |
-| D6 snapshot-age bound unset | Evidence freshness | `test_evidence_freshness.py` | Disabled in production callers |
-| D7 freshness/availability optional | Evidence freshness | `test_evidence_freshness.py` | Missing evidence skipped |
+| D1 approved account optional | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits without it |
+| D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits disagreements |
+| D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: unchecked |
+| D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Characterization: completes without proof |
+| D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Operator mapping only; schema has no external keys |
+| D6 snapshot-age bound unset | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Disabled in production callers |
+| D7 freshness/availability optional | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Missing evidence skipped |
 
 Every row is a *target* exercised synthetically. None of them is
 product enforcement today, and the consolidated readiness

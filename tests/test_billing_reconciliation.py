@@ -97,17 +97,27 @@ def complete_bundle():
     }
 
 
+def _valid_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _by_kind(bundle):
     grouped = {}
-    for record in bundle.get("records", []):
+    malformed = False
+    for record in bundle.get("records", []) or []:
+        if not isinstance(record, dict):
+            malformed = True
+            continue
         grouped.setdefault(record.get("kind"), []).append(record)
-    return grouped
+    return grouped, malformed
 
 
 def reconcile(bundle):
-    """Return {status, reasons, preserved_reservations} for one attempt."""
+    """Return {status, reasons, preserved_reservations, block_work}."""
     reasons = []
-    grouped = _by_kind(bundle)
+    grouped, malformed_records = _by_kind(bundle)
+    if malformed_records:
+        reasons.append("malformed_record")
     attempt_id = bundle.get("attempt_id")
     reconciled_at = bundle.get("reconciled_at")
 
@@ -117,11 +127,19 @@ def reconcile(bundle):
             reasons.append(f"duplicate_record:{kind}")
         if not records:
             reasons.append(f"missing_record:{kind}")
-        attempt_refs = {
-            r.get("attempt_id") for r in records if isinstance(r, dict) and r.get("attempt_id")
-        }
-        if len(attempt_refs) > 1:
-            reasons.append("cross_attempt_reuse")
+
+    # Cross-attempt detection spans every record kind and the
+    # bundle's own attempt id: more than one distinct attempt
+    # reference anywhere is reuse across attempts.
+    all_attempt_refs = set()
+    if attempt_id:
+        all_attempt_refs.add(attempt_id)
+    for records in grouped.values():
+        for record in records:
+            if record.get("attempt_id"):
+                all_attempt_refs.add(record["attempt_id"])
+    if len(all_attempt_refs) > 1:
+        reasons.append("cross_attempt_reuse")
 
     def first(kind):
         records = grouped.get(kind, [])
@@ -145,6 +163,8 @@ def reconcile(bundle):
             reasons.append("launch_account_mismatch")
     if launch and receipt and receipt.get("launch_id") != launch.get("id"):
         reasons.append("receipt_launch_mismatch")
+    if receipt and receipt.get("status") != "completed":
+        reasons.append("receipt_not_completed")
     if receipt and verdict:
         if verdict.get("artifact_digest") != receipt.get("tree_digest"):
             reasons.append("verdict_artifact_mismatch")
@@ -163,23 +183,33 @@ def reconcile(bundle):
             model = (decision.get("binding") or {}).get("model")
             if billing.get("model") != model:
                 reasons.append("billing_model_mismatch")
-        if billing.get("usage_scope") not in (None, "whole_attempt"):
+        if billing.get("usage_scope") != "whole_attempt":
             reasons.append("counter_scope_incompatible")
+        if not _valid_int(billing.get("amount")) or billing.get("amount") < 0:
+            reasons.append("billing_amount_invalid")
+        if billing.get("status") != "measured":
+            reasons.append("billing_status_not_measured")
         if launch is not None:
-            window = billing.get("window") or {}
+            window = billing.get("window")
+            window = window if isinstance(window, dict) else {}
             start, end = window.get("start"), window.get("end")
-            if (
-                isinstance(start, int)
-                and isinstance(end, int)
-                and (launch.get("started_at", 0) < start or launch.get("ended_at", 0) > end)
-            ):
+            started, ended = launch.get("started_at"), launch.get("ended_at")
+            if not (_valid_int(start) and _valid_int(end) and start < end):
+                reasons.append("billing_window_malformed")
+            elif not (_valid_int(started) and _valid_int(ended)):
+                reasons.append("launch_interval_invalid")
+            elif started < start or ended > end:
                 reasons.append("window_conflict")
         reported_at = billing.get("reported_at")
-        if isinstance(reported_at, int) and isinstance(reconciled_at, int) and reported_at > reconciled_at:
+        if _valid_int(reported_at) and _valid_int(reconciled_at) and reported_at > reconciled_at:
             reasons.append("billing_delayed")
 
     status = "matched" if not reasons else "unresolved"
     reservation = bundle.get("reservation") or {}
+    if status == "unresolved" and reservation.get("status") == "settled":
+        # An already-settled reservation on an unresolved join is a
+        # contradiction worth surfacing, not silent preservation.
+        reasons.append("settled_reservation_unresolved")
     preserved = []
     if (
         status == "unresolved"
@@ -187,7 +217,12 @@ def reconcile(bundle):
         and reservation.get("status") not in ("settled", "released")
     ):
         preserved = [reservation["id"]]
-    return {"status": status, "reasons": reasons, "preserved_reservations": preserved}
+    return {
+        "status": status,
+        "reasons": reasons,
+        "preserved_reservations": preserved,
+        "block_work": status != "matched",
+    }
 
 
 def mutated(mutator):
@@ -295,6 +330,100 @@ class BillingReconciliationTest(unittest.TestCase):
         # After reporting time, the same evidence matches.
         delayed["reconciled_at"] = 1600
         self.assertEqual(reconcile(delayed)["status"], "matched")
+
+    def test_cross_attempt_reuse_across_kinds_and_bundle(self):
+        # Admission/launch/verdict/contextist on attempt 002 while
+        # the bundle and billing stay on 001: previously matched.
+        def mutate(bundle):
+            for kind in ("admission", "external_launch", "artifact_verdict", "contextist_record"):
+                record(bundle, kind)["attempt_id"] = "attempt:synthetic-002"
+
+        result = reconcile(mutated(mutate))
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("cross_attempt_reuse", result["reasons"])
+        self.assertTrue(result["block_work"])
+        # Every record on 002 against bundle attempt 001.
+        def mutate_all(bundle):
+            for rec in bundle["records"]:
+                if "attempt_id" in rec:
+                    rec["attempt_id"] = "attempt:synthetic-002"
+
+        result = reconcile(mutated(mutate_all))
+        self.assertIn("cross_attempt_reuse", result["reasons"])
+
+    def test_malformed_records_and_windows_fail_closed(self):
+        def mutate_scalar(bundle):
+            bundle["records"].append("not-a-record")
+
+        result = reconcile(mutated(mutate_scalar))
+        self.assertIn("malformed_record", result["reasons"])
+
+        def mutate_window(bundle):
+            record(bundle, "billing_line").pop("window")
+
+        self.assertIn(
+            "billing_window_malformed", reconcile(mutated(mutate_window))["reasons"]
+        )
+
+        def mutate_interval(bundle):
+            del record(bundle, "external_launch")["ended_at"]
+
+        self.assertIn(
+            "launch_interval_invalid", reconcile(mutated(mutate_interval))["reasons"]
+        )
+
+    def test_billing_amount_and_status_must_be_measured(self):
+        def mutate_amount(bundle):
+            record(bundle, "billing_line")["amount"] = None
+
+        self.assertIn(
+            "billing_amount_invalid", reconcile(mutated(mutate_amount))["reasons"]
+        )
+
+        def mutate_negative(bundle):
+            record(bundle, "billing_line")["amount"] = -5
+
+        self.assertIn(
+            "billing_amount_invalid", reconcile(mutated(mutate_negative))["reasons"]
+        )
+
+        def mutate_status(bundle):
+            record(bundle, "billing_line")["status"] = "estimated"
+
+        self.assertIn(
+            "billing_status_not_measured",
+            reconcile(mutated(mutate_status))["reasons"],
+        )
+        # Missing usage scope is not whole-attempt evidence.
+        def mutate_scope(bundle):
+            del record(bundle, "billing_line")["usage_scope"]
+
+        self.assertIn(
+            "counter_scope_incompatible", reconcile(mutated(mutate_scope))["reasons"]
+        )
+
+    def test_failed_receipt_does_not_match(self):
+        def mutate(bundle):
+            record(bundle, "receipt_report")["status"] = "failed"
+
+        result = reconcile(mutated(mutate))
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("receipt_not_completed", result["reasons"])
+
+    def test_settled_reservation_on_unresolved_join_is_flagged(self):
+        bundle = complete_bundle()
+        bundle["records"] = [r for r in bundle["records"] if r["kind"] != "billing_line"]
+        bundle["reservation"] = {"id": "rsv:synthetic-001", "status": "settled"}
+        result = reconcile(bundle)
+        self.assertIn("settled_reservation_unresolved", result["reasons"])
+        self.assertEqual(result["preserved_reservations"], [])
+        self.assertTrue(result["block_work"])
+
+    def test_window_boundary_containment_matches(self):
+        def mutate(bundle):
+            record(bundle, "billing_line")["window"] = {"start": 1000, "end": 1100}
+
+        self.assertEqual(reconcile(mutated(mutate))["status"], "matched")
 
     def test_receipt_alone_is_not_acceptance(self):
         # Completed receipt but missing verdict: unresolved.
