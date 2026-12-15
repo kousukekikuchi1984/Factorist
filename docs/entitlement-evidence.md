@@ -117,6 +117,24 @@ The fixture file carries machine-readable versions of:
   capacity reported as-is), and a rolling-window rollover case
   whose decision time falls in the second anchored window.
 
+## Product implementation (P12-L)
+
+`src/factorist/entitlement.py` implements this contract as a
+product decision: `normalize_allowance_policy` binds a
+host-supplied policy to the approved plan budget revision
+(`policy_revision_mismatch` otherwise) and distinguishes
+`windowed` allowances (fixed half-open or rolling windows) from
+`fixed_request_count` policies (a total cap with no window).
+`evaluate_entitlement` applies the taxonomy above to one
+host-supplied evidence observation. `AdmissionService.admit`
+invokes both only when the command payload carries an allowance
+policy: policy/evidence failures deny admission before routing
+with the primary reason, and no reservation is created. Without
+a policy the pre-existing admission path is unchanged. No
+provider semantics are claimed; enforcement levels remain
+asserted labels until the P12-G/H reservation and identity work
+hardens them in the product.
+
 ## Existing behavior vs target behavior
 
 | Aspect | Existing product (today) | This target contract |

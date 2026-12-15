@@ -240,6 +240,55 @@ class AdmissionService:
                         reason="budget_mismatch",
                     ),
                 )
+        if payload.get("allowance_policy") is not None:
+            # P12-L: when the host supplies an allowance policy, it
+            # must be bound to this plan's approved budget revision
+            # and the evidence must establish measurable capacity
+            # before any routing/reservation. Absent policy keeps
+            # the pre-existing admission behavior unchanged.
+            from .entitlement import (
+                AllowancePolicyError,
+                evaluate_entitlement,
+                normalize_allowance_policy,
+            )
+
+            approved_currency = None
+            if isinstance(payload.get("budget"), dict):
+                approved_currency = payload["budget"].get("currency")
+            try:
+                policy = normalize_allowance_policy(
+                    payload["allowance_policy"],
+                    approved_budget_digest=plan["budget_digest"],
+                    approved_currency=approved_currency,
+                )
+            except AllowancePolicyError as exc:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance policy is not bound to the approved plan revision: "
+                        + ", ".join(exc.reasons),
+                        reason=exc.reasons[0],
+                    ),
+                ) from exc
+            evidence = payload.get("allowance_evidence")
+            if not isinstance(evidence, dict):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance evidence is required with an allowance policy",
+                        reason="allowance_evidence_missing",
+                    ),
+                )
+            result = evaluate_entitlement(policy, evidence, now)
+            if result["outcome"] not in ("measurable_complete", "verified_zero"):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance evidence does not establish measurable capacity: "
+                        + ", ".join(result["reasons"]),
+                        reason=result["reasons"][0],
+                    ),
+                )
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:
             return {
