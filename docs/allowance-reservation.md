@@ -87,7 +87,16 @@ projected >= W.
 
 Unknown reservation ids return the single reason
 `unknown_reservation` from every transition; state-specific
-reasons apply only to existing reservations.
+reasons apply only to existing reservations. Check ordering for
+every lifecycle transition is: existence (`unknown_reservation`)
+→ actor ownership (`actor_mismatch`) → lifecycle state
+(`already_settled`, `retained_unknown`, `invalid_transition`, …).
+In the reference model the `actor` argument is optional for test
+convenience — omitting it means *unchecked*; the target behavior
+requires presenting the owning actor. `release` on a retained
+reservation denies `unknown_effects_outstanding`;
+`mark_unknown` on a non-outstanding reservation denies
+`invalid_transition`.
 
 Shared allowance, separate grants: capacity is pooled, but every
 reservation keeps its actor grant, per-actor subtotals appear in
@@ -104,7 +113,8 @@ returns the original reservation with its current lifecycle
 status (`outstanding`, `settled`, …) — pause, unknown-effect, and
 threshold gates for *new* work do not apply to it, and it is
 counted exactly once. Any identity change follows the denial
-precedence above and ends in `duplicate_request_conflict`.
+precedence above and may end at an earlier denial (e.g. `paused`
+or `unbounded_fallback`) or in `duplicate_request_conflict`.
 
 ## Rollover
 

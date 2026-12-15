@@ -117,9 +117,10 @@ class ReferenceAllowance:
         )
         if (
             existing is not None
+            and type(max_bound) is int
             and existing["actor"] == actor
             and existing["bound"] == max_bound
-            and existing.get("fallback_unbounded", False) == fallback_unbounded
+            and existing.get("fallback_unbounded", False) == bool(fallback_unbounded)
         ):
             # Identical replay of a global operation id: returns the
             # original reservation (creating nothing, so pause /
@@ -182,6 +183,12 @@ class ReferenceAllowance:
             return self._result(now, "retained_unknown", reservation_id)
         if not _valid_amount(actual):
             return self._result(now, "invalid_actual", reservation_id)
+        return self._apply_settlement(reservation, actual, now)
+
+    def _apply_settlement(self, reservation, actual, now):
+        # Caller has validated state, actor, and amount; the window
+        # lookup happens before any mutation so a bad `now` cannot
+        # leave a reservation half-transitioned.
         index = self.window_index(now)
         self.confirmed_by_window[index] = self.confirmed_by_window.get(index, 0) + actual
         reservation["status"] = "settled"
@@ -189,7 +196,7 @@ class ReferenceAllowance:
         reservation["settled_window"] = index
         reservation["overrun"] = actual > reservation["bound"]
         return self._result(
-            now, "settled", reservation_id,
+            now, "settled", reservation["id"],
             actual=actual, overrun=reservation["overrun"],
         )
 
@@ -206,10 +213,8 @@ class ReferenceAllowance:
             return self._result(now, "not_retained_unknown", reservation_id)
         if not _valid_amount(actual):
             return self._result(now, "invalid_actual", reservation_id)
-        # Bypass settle()'s retained-state guard via its body: call
-        # settle only after clearing through this explicit exit.
-        reservation["status"] = "outstanding"
-        return self.settle(reservation_id, actual, now, actor=actor)
+        # Explicit exit from the retained state, applied atomically.
+        return self._apply_settlement(reservation, actual, now)
 
     def release(self, reservation_id, now, actor=None):
         reservation = self.reservations.get(reservation_id)
@@ -316,6 +321,35 @@ class ThresholdBoundaryTest(unittest.TestCase):
         changed = ledger.reserve("actor-a", "op-1", 11, now=150)
         self.assertEqual(changed["outcome"], "paused")
         self.assertEqual(changed["balances"]["outstanding"], 0)
+
+    def test_more_precedence_combinations(self):
+        # Unbounded fallback outranks retained unknown effects.
+        ledger = ReferenceAllowance(1000, 100, 90, fixed_windows())
+        r = ledger.reserve("actor-a", "op-1", 10, now=100)
+        ledger.mark_unknown(r["reservation_id"], now=110)
+        fallback = ledger.reserve(
+            "actor-b", "op-2", 10, now=120, fallback_unbounded=True
+        )
+        self.assertEqual(fallback["outcome"], "unbounded_fallback")
+        ledger.resolve_unknown(r["reservation_id"], 10, now=130)
+        # Hard limit outranks insufficient capacity (both exceeded).
+        both_over = ledger.reserve("actor-a", "op-3", 2000, now=140)
+        self.assertEqual(both_over["outcome"], "hard_limit_exceeded")
+        # Insufficient capacity outranks pause (H > denominator).
+        roomy = ReferenceAllowance(100, 150, 50, fixed_windows())
+        roomy.set_pause(True, now=90)
+        insufficient = roomy.reserve("actor-a", "op-1", 110, now=100)
+        self.assertEqual(insufficient["outcome"], "insufficient_capacity")
+
+    def test_actor_check_precedes_state_checks(self):
+        # Order: existence -> actor -> lifecycle state.
+        ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
+        r = ledger.reserve("actor-a", "op-1", 10, now=100)
+        ledger.settle(r["reservation_id"], 10, now=110, actor="actor-a")
+        mismatch = ledger.settle(r["reservation_id"], 10, now=120, actor="actor-b")
+        self.assertEqual(mismatch["outcome"], "actor_mismatch")
+        missing = ledger.settle("rsv-nope", 10, now=120, actor="actor-b")
+        self.assertEqual(missing["outcome"], "unknown_reservation")
 
     def test_invalid_policy_rejected(self):
         with self.assertRaises(ValueError):
