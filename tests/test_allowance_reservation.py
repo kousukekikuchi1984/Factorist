@@ -31,9 +31,13 @@ class ReferenceAllowance:
         # or ("rolling", anchor_epoch, duration_seconds).
         if windows[0] == "fixed":
             spans = windows[1]
-            assert spans and all(s < e for s, e in spans)
+            if not spans or not all(s < e for s, e in spans):
+                raise ValueError("fixed windows must be non-empty [start, end) spans")
+        elif windows[0] == "rolling":
+            if not _valid_amount(windows[2]) or windows[2] == 0:
+                raise ValueError("rolling duration must be a positive int")
         else:
-            assert windows[2] > 0
+            raise ValueError(f"unknown window kind {windows[0]!r}")
         self.windows = windows
         self.confirmed_by_window = {}
         self.reservations = {}
@@ -60,12 +64,37 @@ class ReferenceAllowance:
             for r in self.reservations.values()
             if r["status"] in ("outstanding", "retained_unknown")
         )
+        effects_unknown = any(
+            r["status"] == "retained_unknown" for r in self.reservations.values()
+        )
+        per_actor_outstanding = {}
+        for r in self.reservations.values():
+            if r["status"] in ("outstanding", "retained_unknown"):
+                per_actor_outstanding[r["actor"]] = (
+                    per_actor_outstanding.get(r["actor"], 0) + r["bound"]
+                )
+        per_actor_confirmed = {}
+        for r in self.reservations.values():
+            if r["status"] == "settled" and r.get("settled_window") == index:
+                per_actor_confirmed[r["actor"]] = (
+                    per_actor_confirmed.get(r["actor"], 0) + r["actual"]
+                )
         return {
             "window": index,
             "confirmed": confirmed,
             "outstanding": outstanding,
             "safe_remaining": self.denominator - confirmed - outstanding,
-            "headroom": min(self.denominator, self.hard_limit) - confirmed - outstanding,
+            # The proven upper bound is unknown while any effect is
+            # unknown; nominal safe_remaining arithmetic is not a
+            # bound anyone may dispatch against.
+            "headroom": (
+                None
+                if effects_unknown
+                else min(self.denominator, self.hard_limit) - confirmed - outstanding
+            ),
+            "effects_unknown": effects_unknown,
+            "per_actor_outstanding": per_actor_outstanding,
+            "per_actor_confirmed": per_actor_confirmed,
             "paused": self.paused,
         }
 
@@ -86,9 +115,20 @@ class ReferenceAllowance:
             (r for r in self.reservations.values() if r["operation_id"] == operation_id),
             None,
         )
-        if existing is not None and existing["actor"] == actor and existing["bound"] == max_bound:
-            # Identical replay: original reservation, counted once.
-            return self._result(now, "replayed", existing["id"], replayed=True)
+        if (
+            existing is not None
+            and existing["actor"] == actor
+            and existing["bound"] == max_bound
+            and existing.get("fallback_unbounded", False) == fallback_unbounded
+        ):
+            # Identical replay of a global operation id: returns the
+            # original reservation (creating nothing, so pause /
+            # unknown-effects / threshold gates for NEW work do not
+            # apply), whatever its current lifecycle status.
+            return self._result(
+                now, "replayed", existing["id"],
+                replayed=True, reservation_status=existing["status"],
+            )
         balances = self.balances(now)
         if not _valid_amount(max_bound):
             return self._result(now, "unknown_maximum_cost")
@@ -112,6 +152,7 @@ class ReferenceAllowance:
             "actor": actor,
             "operation_id": operation_id,
             "bound": max_bound,
+            "fallback_unbounded": bool(fallback_unbounded),
             "status": "outstanding",
         }
         warning = projected >= self.warning
@@ -120,38 +161,63 @@ class ReferenceAllowance:
             projected=projected, warning=warning,
         )
 
-    def settle(self, reservation_id, actual, now):
+    def _actor_denial(self, reservation, actor):
+        if actor is not None and actor != reservation["actor"]:
+            return "actor_mismatch"
+        return None
+
+    def settle(self, reservation_id, actual, now, actor=None):
         reservation = self.reservations.get(reservation_id)
         if reservation is None:
             return self._result(now, "unknown_reservation")
+        mismatch = self._actor_denial(reservation, actor)
+        if mismatch:
+            return self._result(now, mismatch, reservation_id)
         if reservation["status"] == "settled":
             return self._result(now, "already_settled", reservation_id)
         if reservation["status"] == "released":
             return self._result(now, "reservation_released", reservation_id)
+        if reservation["status"] == "retained_unknown":
+            # resolve_unknown is the only exit from the retained state.
+            return self._result(now, "retained_unknown", reservation_id)
         if not _valid_amount(actual):
             return self._result(now, "invalid_actual", reservation_id)
         index = self.window_index(now)
         self.confirmed_by_window[index] = self.confirmed_by_window.get(index, 0) + actual
         reservation["status"] = "settled"
         reservation["actual"] = actual
+        reservation["settled_window"] = index
         reservation["overrun"] = actual > reservation["bound"]
         return self._result(
             now, "settled", reservation_id,
             actual=actual, overrun=reservation["overrun"],
         )
 
-    def resolve_unknown(self, reservation_id, actual, now):
+    def resolve_unknown(self, reservation_id, actual, now, actor=None):
         reservation = self.reservations.get(reservation_id)
-        if reservation is not None and reservation["status"] == "settled":
+        if reservation is None:
+            return self._result(now, "unknown_reservation", reservation_id)
+        mismatch = self._actor_denial(reservation, actor)
+        if mismatch:
+            return self._result(now, mismatch, reservation_id)
+        if reservation["status"] == "settled":
             return self._result(now, "already_settled", reservation_id)
-        if reservation is None or reservation["status"] != "retained_unknown":
+        if reservation["status"] != "retained_unknown":
             return self._result(now, "not_retained_unknown", reservation_id)
-        return self.settle(reservation_id, actual, now)
+        if not _valid_amount(actual):
+            return self._result(now, "invalid_actual", reservation_id)
+        # Bypass settle()'s retained-state guard via its body: call
+        # settle only after clearing through this explicit exit.
+        reservation["status"] = "outstanding"
+        return self.settle(reservation_id, actual, now, actor=actor)
 
-    def release(self, reservation_id, now):
+    def release(self, reservation_id, now, actor=None):
         reservation = self.reservations.get(reservation_id)
         if reservation is None:
             return self._result(now, "unknown_reservation")
+        mismatch = self._actor_denial(reservation, actor)
+        if mismatch:
+            return self._result(now, mismatch, reservation_id)
         if reservation["status"] == "settled":
             return self._result(now, "already_settled", reservation_id)
         if reservation["status"] == "released":
@@ -161,9 +227,14 @@ class ReferenceAllowance:
         reservation["status"] = "released"
         return self._result(now, "released", reservation_id)
 
-    def mark_unknown(self, reservation_id, now):
+    def mark_unknown(self, reservation_id, now, actor=None):
         reservation = self.reservations.get(reservation_id)
-        if reservation is None or reservation["status"] != "outstanding":
+        if reservation is None:
+            return self._result(now, "unknown_reservation", reservation_id)
+        mismatch = self._actor_denial(reservation, actor)
+        if mismatch:
+            return self._result(now, mismatch, reservation_id)
+        if reservation["status"] != "outstanding":
             return self._result(now, "invalid_transition", reservation_id)
         reservation["status"] = "retained_unknown"
         return self._result(now, "retained_unknown", reservation_id)
@@ -229,6 +300,23 @@ class ThresholdBoundaryTest(unittest.TestCase):
         admitted = ledger.reserve("actor-a", "op-under", 10, now=110)
         self.assertEqual(admitted["outcome"], "reserved")
 
+    def test_denial_precedence_combinations(self):
+        ledger = ReferenceAllowance(1000, 100, 90, fixed_windows())
+        # Unknown maximum cost outranks unbounded fallback.
+        both = ledger.reserve("actor-a", "op-both", None, now=100, fallback_unbounded=True)
+        self.assertEqual(both["outcome"], "unknown_maximum_cost")
+        # Retained unknown effects outrank the hard limit.
+        r = ledger.reserve("actor-a", "op-1", 10, now=100)
+        ledger.mark_unknown(r["reservation_id"], now=110)
+        over_hard = ledger.reserve("actor-b", "op-2", 500, now=120)
+        self.assertEqual(over_hard["outcome"], "unknown_effects_outstanding")
+        ledger.resolve_unknown(r["reservation_id"], 10, now=130)
+        # Pause outranks a changed duplicate replay.
+        ledger.set_pause(True, now=140)
+        changed = ledger.reserve("actor-a", "op-1", 11, now=150)
+        self.assertEqual(changed["outcome"], "paused")
+        self.assertEqual(changed["balances"]["outstanding"], 0)
+
     def test_invalid_policy_rejected(self):
         with self.assertRaises(ValueError):
             ReferenceAllowance(100, 10, 20, fixed_windows())
@@ -248,18 +336,75 @@ class ReservationLifecycleTest(unittest.TestCase):
         self.assertEqual(conflict["outcome"], "duplicate_request_conflict")
         self.assertEqual(ledger.balances(120)["outstanding"], 10)
 
+    def test_replay_identity_scope_and_lifecycle(self):
+        ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
+        first = ledger.reserve("actor-a", "op-x", 10, now=100)
+        # Different actor reusing a global operation id conflicts.
+        other_actor = ledger.reserve("actor-b", "op-x", 10, now=110)
+        self.assertEqual(other_actor["outcome"], "duplicate_request_conflict")
+        # Fallback flag is part of request identity.
+        other_fallback = ledger.reserve(
+            "actor-a", "op-x", 10, now=120, fallback_unbounded=True
+        )
+        self.assertEqual(other_fallback["outcome"], "unbounded_fallback")
+        # Replay while paused creates nothing and is not denied paused.
+        ledger.set_pause(True, now=130)
+        replay = ledger.reserve("actor-a", "op-x", 10, now=140)
+        self.assertEqual(replay["outcome"], "replayed")
+        self.assertEqual(replay["reservation_status"], "outstanding")
+        self.assertEqual(replay["balances"]["outstanding"], 10)
+        ledger.set_pause(False, now=150)
+        ledger.settle(first["reservation_id"], 10, now=160, actor="actor-a")
+        # Replay after settlement reports the settled original.
+        after = ledger.reserve("actor-a", "op-x", 10, now=170)
+        self.assertEqual(after["outcome"], "replayed")
+        self.assertEqual(after["reservation_status"], "settled")
+        self.assertEqual(after["balances"]["outstanding"], 0)
+        self.assertEqual(after["balances"]["confirmed"], 10)
+
+    def test_missing_reservation_ids_share_one_reason(self):
+        ledger = ReferenceAllowance(100, 100, 90, fixed_windows())
+        for outcome in (
+            ledger.settle("rsv-nope", 1, now=100)["outcome"],
+            ledger.release("rsv-nope", now=100)["outcome"],
+            ledger.resolve_unknown("rsv-nope", 1, now=100)["outcome"],
+            ledger.mark_unknown("rsv-nope", now=100)["outcome"],
+        ):
+            self.assertEqual(outcome, "unknown_reservation")
+
+    def test_zero_bound_is_admissible_and_settles_zero(self):
+        ledger = ReferenceAllowance(100, 100, 90, fixed_windows())
+        r = ledger.reserve("actor-a", "op-zero", 0, now=100)
+        self.assertEqual(r["outcome"], "reserved")
+        settled = ledger.settle(r["reservation_id"], 0, now=110, actor="actor-a")
+        self.assertEqual(settled["outcome"], "settled")
+        self.assertEqual(settled["balances"]["confirmed"], 0)
+        self.assertEqual(settled["balances"]["per_actor_confirmed"], {"actor-a": 0})
+
     def test_competing_reservations_shared_allowance_separate_grants(self):
         ledger = ReferenceAllowance(100, 100, 90, fixed_windows())
         a = ledger.reserve("actor-a", "op-a", 60, now=100)
         self.assertEqual(a["outcome"], "reserved")
         b = ledger.reserve("actor-b", "op-b", 60, now=110)
         self.assertEqual(b["outcome"], "hard_limit_exceeded")
+        # Zero partial allocation on denial.
+        self.assertEqual(b["balances"]["confirmed"], 0)
+        self.assertEqual(b["balances"]["outstanding"], 60)
+        self.assertEqual(b["balances"]["per_actor_outstanding"], {"actor-a": 60})
         ledger.settle(a["reservation_id"], 60, now=120)
         b2 = ledger.reserve("actor-b", "op-b2", 40, now=130)
         self.assertEqual(b2["outcome"], "reserved_warning")
         # Grants stay separate: settling A's grant moved only A's.
         self.assertEqual(ledger.reservations[a["reservation_id"]]["actor"], "actor-a")
         self.assertEqual(ledger.reservations[b2["reservation_id"]]["actor"], "actor-b")
+        self.assertEqual(
+            b2["balances"]["per_actor_confirmed"], {"actor-a": 60}
+        )
+        self.assertEqual(b2["balances"]["per_actor_outstanding"], {"actor-b": 40})
+        # Another actor cannot settle/release someone else's grant.
+        mismatch = ledger.settle(b2["reservation_id"], 40, now=140, actor="actor-a")
+        self.assertEqual(mismatch["outcome"], "actor_mismatch")
+        self.assertEqual(mismatch["balances"]["outstanding"], 40)
 
     def test_settlement_exactly_once_with_overrun_accounted(self):
         ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
@@ -277,8 +422,21 @@ class ReservationLifecycleTest(unittest.TestCase):
         r = ledger.reserve("actor-a", "op-1", 50, now=100)
         held = ledger.mark_unknown(r["reservation_id"], now=110)
         self.assertEqual(held["outcome"], "retained_unknown")
+        # While retained, the proven upper bound is unknown.
+        retained_balances = held["balances"]
+        self.assertTrue(retained_balances["effects_unknown"])
+        self.assertIsNone(retained_balances["headroom"])
+        self.assertEqual(retained_balances["outstanding"], 50)
+        self.assertEqual(
+            retained_balances["per_actor_outstanding"], {"actor-a": 50}
+        )
         blocked = ledger.reserve("actor-b", "op-2", 1, now=120)
         self.assertEqual(blocked["outcome"], "unknown_effects_outstanding")
+        self.assertEqual(blocked["balances"]["outstanding"], 50)
+        # Direct settle is not an exit from the retained state.
+        direct = ledger.settle(r["reservation_id"], 45, now=125, actor="actor-a")
+        self.assertEqual(direct["outcome"], "retained_unknown")
+        self.assertEqual(direct["balances"]["confirmed"], 0)
         # Release cannot bypass the unknown state.
         rel = ledger.release(r["reservation_id"], now=130)
         self.assertEqual(rel["outcome"], "unknown_effects_outstanding")
@@ -320,6 +478,21 @@ class RolloverTest(unittest.TestCase):
         settled = ledger.settle(r["reservation_id"], 250, now=160)
         self.assertEqual(settled["balances"]["confirmed"], 250)
         self.assertEqual(settled["balances"]["outstanding"], 100)
+
+    def test_fixed_window_half_open_boundaries(self):
+        windows = ("fixed", [(0, 100), (100, 200)])
+        ledger = ReferenceAllowance(100, 100, 90, windows)
+        self.assertEqual(ledger.window_index(99), 0)
+        self.assertEqual(ledger.window_index(100), 1)
+
+    def test_rolling_rollover_carries_outstanding(self):
+        ledger = ReferenceAllowance(1000, 1000, 900, ("rolling", 0, 100))
+        r = ledger.reserve("actor-a", "op-1", 300, now=50)
+        self.assertEqual(r["balances"]["window"], 0)
+        balances = ledger.balances(150)
+        self.assertEqual(balances["window"], 1)
+        self.assertEqual(balances["confirmed"], 0)
+        self.assertEqual(balances["outstanding"], 300)
 
     def test_rolling_window_index(self):
         ledger = ReferenceAllowance(100, 100, 90, ("rolling", 0, 100))

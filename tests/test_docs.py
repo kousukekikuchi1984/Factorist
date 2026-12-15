@@ -397,6 +397,8 @@ class DocsTest(unittest.TestCase):
             "unknown_effects_outstanding",
             "duplicate_request_conflict",
             "already_settled",
+            "actor_mismatch",
+            "effects_unknown",
             "overrun",
             "rollover",
             "never silently resets",

@@ -28,8 +28,13 @@ containing the decision time:
 - `safe_remaining` — `denominator − confirmed − outstanding`.
 - `headroom` — `min(denominator, hard_limit) − confirmed − outstanding`:
   the proven upper bound any next operation's max bound must fit
-  within. If any reservation's effect is unknown, the upper bound
-  is **unknown** and no new reservation is admissible.
+  within. If any reservation's effect is unknown, balances report
+  `headroom: null` with `effects_unknown: true` (the nominal
+  `safe_remaining` arithmetic is not a dispatchable bound) and no
+  new reservation is admissible.
+- Per-actor subtotals (`per_actor_outstanding`,
+  `per_actor_confirmed` for the current window) are reported in
+  every balance snapshot alongside the pooled totals.
 
 Settlement converts outstanding → confirmed atomically in one
 transition, so projected totals never double-count and never gap:
@@ -45,9 +50,7 @@ before any evaluation). Both compare against `projected`:
 | Projected vs threshold | Outcome |
 | --- | --- |
 | `< W` | Admit, no warning |
-| `== W` | Admit with `warning` (boundary is inclusive) |
-| `W < projected <= H` | Admit with `warning` |
-| `== H` | Admit with `warning` (hard limit is inclusive) |
+| `W <= projected <= H` | Admit with `warning` (both boundaries inclusive) |
 | `> H` | Deny `hard_limit_exceeded` |
 
 A single operation whose bound crosses a threshold is judged on
@@ -77,15 +80,31 @@ projected >= W.
 | Transition | Effect | Exactly-once / error behavior |
 | --- | --- | --- |
 | `reserve(actor, operation_id, max_bound)` | Creates an outstanding reservation under that actor's separate grant, against the shared pool | Identical replay returns the original reservation, no double count; changed-parameter replay ⇒ `duplicate_request_conflict` |
-| `settle(reservation_id, actual)` | outstanding −= bound; confirmed += actual. `actual > bound` settles with an `overrun` flag — the consumption already happened and is accounted, not hidden | Second settle ⇒ `already_settled`, balances unchanged |
-| `release(reservation_id)` | outstanding −= bound; reservation closed unused | Settled/released reservations cannot be released again |
-| `mark_unknown(reservation_id)` | Reservation retained as-is; effect unknown | Blocks every new `reserve` (`unknown_effects_outstanding`) until resolved |
-| `resolve_unknown(reservation_id, actual)` | Settles exactly once (as `settle`) | Only exit from the retained state; never a silent reset |
+| `settle(reservation_id, actual, actor)` | outstanding −= bound; confirmed += actual. `actual > bound` settles with an `overrun` flag — the consumption already happened and is accounted, not hidden. Cannot settle a retained-unknown reservation | Second settle ⇒ `already_settled`, balances unchanged; retained ⇒ `retained_unknown` (use `resolve_unknown`) |
+| `release(reservation_id, actor)` | outstanding −= bound; reservation closed unused | Settled/released reservations cannot be released again |
+| `mark_unknown(reservation_id, actor)` | Reservation retained as-is; effect unknown | Blocks every new `reserve` (`unknown_effects_outstanding`) until resolved |
+| `resolve_unknown(reservation_id, actual, actor)` | Settles exactly once (as `settle`) | Only exit from the retained state; never a silent reset |
+
+Unknown reservation ids return the single reason
+`unknown_reservation` from every transition; state-specific
+reasons apply only to existing reservations.
 
 Shared allowance, separate grants: capacity is pooled, but every
-reservation keeps its actor grant and per-actor subtotals are
-queryable. One actor's reservations never settle or release
-another actor's.
+reservation keeps its actor grant, per-actor subtotals appear in
+every balance snapshot, and `settle`/`release`/`resolve_unknown`/
+`mark_unknown` presented with a non-owning actor are denied
+`actor_mismatch`. One actor's reservations never settle or
+release another actor's.
+
+Request identity and replay: `operation_id` is a **global**
+idempotency key within the allowance (another actor reusing it
+conflicts). Identity is `(actor, operation_id, max_bound,
+fallback_unbounded)`. An identical replay creates nothing and
+returns the original reservation with its current lifecycle
+status (`outstanding`, `settled`, …) — pause, unknown-effect, and
+threshold gates for *new* work do not apply to it, and it is
+counted exactly once. Any identity change follows the denial
+precedence above and ends in `duplicate_request_conflict`.
 
 ## Rollover
 
