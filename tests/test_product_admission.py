@@ -376,6 +376,7 @@ class BindingDenialTest(AdmissionTestCase):
             ("adapter-input", lambda p: p["allocist_input"]["agents"]["agent1"].update(adapter_version="0.0.1"), "adapter_version_mismatch"),
             ("adapter-discovery", lambda p: p["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"].update(adapter_version="9.9.9"), "adapter_version_mismatch"),
             ("adapter-discovery-missing", lambda p: p["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"].pop("adapter_version"), "adapter_version_mismatch"),
+            ("discovery-malformed", lambda p: p["allocist_input"]["state"]["resources"]["A"].update(discovery="broken"), "profile_mismatch"),
         ]
         for label, mutate, reason in cases:
             with self.subTest(case=label):

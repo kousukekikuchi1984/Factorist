@@ -271,7 +271,8 @@ class RouteIdentityTest(unittest.TestCase):
         self.assertIn("resource_identity_mismatch", reasons)
 
     def test_target_denies_d3_combined_shape(self):
-        # Mirror of the product D3 characterization: discovery
+        # Mirror of the former product D3 characterization shape
+        # (now denied by admission since P12-M): discovery
         # adapter version AND profile both changed together.
         authority = deep_merge(
             self.base,
@@ -296,10 +297,10 @@ class RouteIdentityTest(unittest.TestCase):
         ]
         self.assertEqual(ordered, PRECEDENCE)
 
-    def test_target_denies_what_current_admission_characterizes(self):
-        # Same shapes the product characterization tests admit
-        # today (D1/D2) must deny under the target contract. The
-        # product-side evidence stays in test_product_admission.py.
+    def test_target_and_product_deny_d1_d2_shapes(self):
+        # Same shapes admission now denies since P12-M (D1/D2)
+        # must deny under the target contract too. The product
+        # evidence stays in test_product_admission.py.
         authority = deep_merge(
             self.base,
             {

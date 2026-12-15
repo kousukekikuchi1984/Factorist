@@ -2,8 +2,8 @@
 
 Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 (P12-G merged). This turns divergences D1–D3 from
-[evidence rules](evidence-rules.md) into a testable target
-contract for future admission changes, against
+[evidence rules](evidence-rules.md) into a testable contract,
+implemented in admission by P12-M, against
 `src/factorist/admission.py` today and the pinned Allocist
 contract at `891abe31e53b21dc17904e3a9c2707d5ab9d2d12`
 (manifest): schema 0.1, algorithm 1; decision/binding fields per

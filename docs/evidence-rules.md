@@ -75,7 +75,7 @@ rows are blockers, not passes.
 | Binding account ≠ approved, `required_account` **omitted** | Exclude | Denied `approved_account_missing` before routing (D1, since P12-M) | `test_absent_required_account_denied_before_routing` |
 | Binding provider/account/model/profile ≠ resource document | Exclude | Denied `account_mismatch`/`provider_mismatch`/`model_mismatch`/`profile_mismatch` (D2, since P12-M) | `test_binding_mismatches_denied_account_first`, `test_provider_model_profile_resource_account_mismatches_denied` |
 | Resource document selector ≠ binding selector | Exclude | Denied `resource_selector_mismatch` (D2, since P12-M) | `test_resource_selector_mismatch_denied` |
-| Discovery adapter version/profile ≠ catalog/binding | Exclude | Denied `profile_mismatch`/`adapter_version_mismatch` (D3, since P12-M) | `test_discovery_adapter_and_profile_mismatch_denied` |
+| Discovery adapter version/profile ≠ catalog/binding | Exclude | Denied `profile_mismatch`/`adapter_version_mismatch` (D3, since P12-M) | `test_discovery_adapter_and_profile_mismatch_denied`, `test_provider_model_profile_resource_account_mismatches_denied` (adapter subcases) |
 | Report names a different `selected_after` model | Hold; never publish | Held `model_substitution` | `test_model_substitution_held` |
 | Report names a different `selected_before` model only | Hold | **Completes**; `selected_before` is recorded, never compared (D4) | `test_selected_before_mismatch_characterization` |
 | Report flags first effective-model mismatch | Hold | Held `model_substitution` | `test_effective_model_mismatch_held` |
@@ -153,24 +153,24 @@ tests):
 | Substitution or missing identity evidence | Held; publication blocked | Matrix above |
 | Enforcement evidence expires or is withdrawn mid-trial | Route excluded from further admissions | Freshness rows above |
 
-## Blocking divergences for live readiness
+## Divergences for live readiness (D1–D3 closed by P12-M)
 
-- **D1 — Approved account is optional in the payload (implemented in P12-M: now mandatory).** Without
-  `required_account`, admission records whatever account the
-  binding claims. Live procedure must always supply it; stronger:
-  the product should require it before any live dispatch.
-- **D2 — Binding vs resource document (implemented in P12-M).** Provider, account, model,
-  profile, and selector in the binding are not cross-checked
-  against the resource document (only `agent` is; the selector is
-  checked against the catalog and advertised list instead). The
-  admission records `model` from the binding while dispatch uses
-  the selector. Live procedure must verify equality, or the
-  product must check it.
-- **D3 — Adapter version/profile consistency (implemented in P12-M).** Discovery's
-  `adapter_version`/`profile` are not compared with the catalog
-  entry or binding. Live procedure must verify, or the product
-  must check it.
-  The target contract closing D1–D3 (authority map, deterministic
+- **D1 — Approved account was optional in the payload (closed by
+  P12-M).** Admission now requires `required_account` before
+  routing (`approved_account_missing`) and denies binding-account
+  mismatches (`account_mismatch`). The residual trust assumption
+  is documented in route identity checks: the reference is
+  host-supplied under the admit grant.
+- **D2 — Binding vs resource document (closed by P12-M).**
+  Provider, account, model, profile, and selector are now
+  cross-checked against the resource document with
+  field-specific denial reasons. The admission still records
+  `model` from the binding while dispatch uses the selector;
+  both are now checked against their own authorities.
+- **D3 — Adapter version/profile consistency (closed by P12-M).**
+  Discovery's `adapter_version`/`profile` are now compared with
+  the catalog entry and binding.
+  The contract closing D1–D3 (authority map, deterministic
   rejection reasons, model-vs-selector distinction, synthetic
   single-field cases) is specified in
   [route identity checks](route-identity-checks.md); implemented

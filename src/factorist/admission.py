@@ -408,6 +408,7 @@ class AdmissionService:
                 binding.get("resource")
             )
             evaluated_at = allocist_input.get("evaluated_at")
+            input_version = _input_agent_version(allocist_input, binding)
             if resource_doc is None or state is None:
                 deny_reason = "resource_identity_mismatch"
             elif resource_doc.get("agent") != binding.get("agent"):
@@ -430,9 +431,8 @@ class AdmissionService:
                 or _discovery_value(state).get("adapter_version")
                 != entry["adapter_version"]
                 or (
-                    isinstance(_input_agent_version(allocist_input, binding), str)
-                    and _input_agent_version(allocist_input, binding)
-                    != entry["adapter_version"]
+                    input_version is not None
+                    and input_version != entry["adapter_version"]
                 )
             ):
                 deny_reason = "adapter_version_mismatch"
