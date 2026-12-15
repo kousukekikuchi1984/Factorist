@@ -57,8 +57,10 @@ deterministic reasons, and unresolved reservations are preserved:
 - **Window containment**: the billing window must be a
   well-formed `[start, end)` interval containing the launch
   interval (boundaries inclusive); missing/malformed windows or
-  launch intervals fail closed (`billing_window_malformed` /
-  `launch_interval_invalid`), outside is `window_conflict`. A
+  launch intervals (including inverted `started_at > ended_at`)
+  fail closed (`billing_window_malformed` /
+  `launch_interval_invalid`, each reported independently),
+  outside is `window_conflict`. A
   billing line reported after the reconciliation time is
   `billing_delayed` (unresolved then, matchable later — delay
   itself is not a violation once reported and joined).

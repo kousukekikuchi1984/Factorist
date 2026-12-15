@@ -104,7 +104,12 @@ def _valid_int(value):
 def _by_kind(bundle):
     grouped = {}
     malformed = False
-    for record in bundle.get("records", []) or []:
+    raw_records = bundle.get("records")
+    if raw_records is None:
+        raw_records = []
+    elif not isinstance(raw_records, list):
+        return grouped, True
+    for record in raw_records:
         if not isinstance(record, dict):
             malformed = True
             continue
@@ -194,11 +199,13 @@ def reconcile(bundle):
             window = window if isinstance(window, dict) else {}
             start, end = window.get("start"), window.get("end")
             started, ended = launch.get("started_at"), launch.get("ended_at")
-            if not (_valid_int(start) and _valid_int(end) and start < end):
+            window_ok = _valid_int(start) and _valid_int(end) and start < end
+            interval_ok = _valid_int(started) and _valid_int(ended) and started <= ended
+            if not window_ok:
                 reasons.append("billing_window_malformed")
-            elif not (_valid_int(started) and _valid_int(ended)):
+            if not interval_ok:
                 reasons.append("launch_interval_invalid")
-            elif started < start or ended > end:
+            if window_ok and interval_ok and (started < start or ended > end):
                 reasons.append("window_conflict")
         reported_at = billing.get("reported_at")
         if _valid_int(reported_at) and _valid_int(reconciled_at) and reported_at > reconciled_at:
@@ -371,6 +378,32 @@ class BillingReconciliationTest(unittest.TestCase):
         self.assertIn(
             "launch_interval_invalid", reconcile(mutated(mutate_interval))["reasons"]
         )
+
+        # Inverted launch intervals are malformed, not contained.
+        def mutate_inverted(bundle):
+            launch = record(bundle, "external_launch")
+            launch["started_at"], launch["ended_at"] = 1100, 1000
+
+        self.assertIn(
+            "launch_interval_invalid", reconcile(mutated(mutate_inverted))["reasons"]
+        )
+
+        # Both malformations report independently (no elif hiding).
+        def mutate_both(bundle):
+            record(bundle, "billing_line").pop("window")
+            launch = record(bundle, "external_launch")
+            launch["started_at"], launch["ended_at"] = 1100, 1000
+
+        both = reconcile(mutated(mutate_both))["reasons"]
+        self.assertIn("billing_window_malformed", both)
+        self.assertIn("launch_interval_invalid", both)
+
+        # Non-list records container fails closed, never raises.
+        bundle = complete_bundle()
+        bundle["records"] = 5
+        result = reconcile(bundle)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("malformed_record", result["reasons"])
 
     def test_billing_amount_and_status_must_be_measured(self):
         def mutate_amount(bundle):
