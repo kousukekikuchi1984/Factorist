@@ -59,7 +59,7 @@ missing proof):
   selector; `compliance == "violation"`;
   `first_effective_mismatch` is true (or the non-empty string
   form used by product test hosts; other non-boolean forms are
-  malformed); or a present
+  malformed — absent/`None`/`False` count as no flag); or a present
   provider/account observation differs from admission
   (`provider_mismatch` / `account_mismatch`).
 - **`insufficient_evidence`** — no confirmed mismatch, but proof

@@ -26,7 +26,7 @@ def _ident(value, default_namespace="selector"):
         raw = value.get("value")
         if not isinstance(raw, str) or not raw.strip():
             return None
-        return raw, value.get("namespace", default_namespace)
+        return raw, value.get("namespace") or default_namespace
     if isinstance(value, str) and value.strip():
         return value, default_namespace
     return None
@@ -254,6 +254,11 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         # takes the field-native namespace and can confirm.
         report = complete_report()
         report["provider_observation"] = {"value": "vendor"}
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+        # Explicit null namespace falls back to the field default.
+        report = complete_report()
+        report["provider_observation"] = {"value": "vendor", "namespace": None}
         verdict, reasons = self.verdict(report)
         self.assertEqual((verdict, reasons), ("identity_confirmed", []))
 
