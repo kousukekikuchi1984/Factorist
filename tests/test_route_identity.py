@@ -3,9 +3,9 @@
 Reference evaluator for docs/route-identity-checks.md over the
 synthetic authority documents in
 tests/fixtures/route-identity-cases.json. Not imported by the
-product runtime. Current product behavior differs where the
-specification marks D1-D3 gaps; the characterization tests in
-test_product_admission.py pin that current behavior.
+product runtime. Product admission implements D1-D3 since P12-M; the product
+tests in test_product_admission.py pin that behavior, while
+this evaluator remains the standalone specification oracle.
 """
 
 import copy

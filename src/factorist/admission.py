@@ -81,6 +81,29 @@ def _deny(store, actor, command_id, now, exc):
     return store._deny(actor, command_id, now, exc)
 
 
+def _discovery_value(state):
+    """Discovery value dict, or {} for malformed containers (fail closed)."""
+    if not isinstance(state, dict):
+        return {}
+    discovery = state.get("discovery")
+    if not isinstance(discovery, dict):
+        return {}
+    value = discovery.get("value")
+    return value if isinstance(value, dict) else {}
+
+
+def _input_agent_version(allocist_input, binding):
+    """Input-agent adapter_version when present as a string, else None."""
+    agents = allocist_input.get("agents") if isinstance(allocist_input, dict) else None
+    if not isinstance(agents, dict):
+        return None
+    agent = agents.get(binding.get("agent"))
+    if not isinstance(agent, dict):
+        return None
+    version = agent.get("adapter_version")
+    return version if isinstance(version, str) else None
+
+
 class AdmissionService:
     def __init__(self, store, allocist_adapter, catalog, max_snapshot_age_seconds=None):
         self.store = store
@@ -117,8 +140,10 @@ class AdmissionService:
 
         Returns a result dict for Allocist outcomes (selected /
         deferred / rejected / invalid). Raises AdmissionDenied for
-        pause, slot contention, and duplicates; grant problems raise
-        the store's grant errors. Nothing in this step launches.
+        pause, slot contention, duplicates, a missing approved
+        account reference, and allowance-evidence failures; grant
+        problems raise the store's grant errors. Nothing in this
+        step launches.
         """
         if not isinstance(payload, dict):
             raise _deny(
@@ -397,30 +422,18 @@ class AdmissionService:
                 deny_reason = "resource_selector_mismatch"
             elif (
                 binding.get("profile") != resource_doc.get("profile")
-                or ((state.get("discovery") or {}).get("value") or {}).get("profile")
-                != binding.get("profile")
+                or _discovery_value(state).get("profile") != binding.get("profile")
             ):
                 deny_reason = "profile_mismatch"
-            elif not isinstance(
-                ((state.get("discovery") or {}).get("value") or {}).get("adapter_version"),
-                str,
-            ) or ((state.get("discovery") or {}).get("value") or {}).get(
-                "adapter_version"
-            ) != entry["adapter_version"] or (
-                isinstance(
-                    (allocist_input.get("agents") or {}).get(binding.get("agent")),
-                    dict,
-                )
-                and isinstance(
-                    (allocist_input.get("agents") or {}).get(binding.get("agent"), {}).get(
-                        "adapter_version"
-                    ),
-                    str,
-                )
-                and (allocist_input.get("agents") or {}).get(binding.get("agent"), {}).get(
-                    "adapter_version"
-                )
+            elif (
+                not isinstance(_discovery_value(state).get("adapter_version"), str)
+                or _discovery_value(state).get("adapter_version")
                 != entry["adapter_version"]
+                or (
+                    isinstance(_input_agent_version(allocist_input, binding), str)
+                    and _input_agent_version(allocist_input, binding)
+                    != entry["adapter_version"]
+                )
             ):
                 deny_reason = "adapter_version_mismatch"
             else:

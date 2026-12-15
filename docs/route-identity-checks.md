@@ -45,8 +45,8 @@ not invented.
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
 | Model ID | Binding `model` | `resource.model` | Both |
 | Selector | Binding `selector` | `resource.selector`, catalog `selector`, discovery `advertised` list | All present |
-| Profile | Binding `profile` | `resource.profile` and discovery `value.profile` (D3 checks today: neither) | All present in fixture shapes |
-| Adapter version | Operator catalog `adapter_version` | Discovery `value.adapter_version` (D3: unchecked today); the input agent entry's `adapter_version` when present | Catalog is operator config; discovery/input values are in the fixture shapes |
+| Profile | Binding `profile` | `resource.profile` and discovery `value.profile` (checked since P12-M) | All present in fixture shapes |
+| Adapter version | Operator catalog `adapter_version` | Discovery `value.adapter_version` (checked since P12-M); the input agent entry's `adapter_version` when present | Catalog is operator config; discovery/input values are in the fixture shapes |
 | Launcher / adapter executable | Operator catalog only (no binding counterpart) | — (recorded into admission) | Operator config |
 | Exact-selection enforcement | Resource `capabilities.exact_selection` **and** discovery `value.selection_supported` | Both must be `true` | Both present |
 
@@ -65,7 +65,7 @@ first. Missing/blank fields suppress equality checks that would
 double-report them.
 
 1. `approved_account_missing` — approved account absent, blank,
-   or non-string. (D1: today this is only checked when supplied.)
+   or non-string. (D1: mandatory since P12-M; absent denies before routing.)
 2. `binding_field_missing` — any required binding field
    (`resource`, `agent`, `model`, `selector`, `provider`,
    `account`, `profile`) absent, blank, or non-string.
@@ -135,8 +135,14 @@ is mandatory before routing (`approved_account_missing`), and
 the Selected branch now denies `account_mismatch` (approved and
 resource account), `provider_mismatch`, `model_mismatch`,
 `resource_selector_mismatch`, `profile_mismatch`, and
-`adapter_version_mismatch` in the precedence above, with zero
-reservations on denial. The earlier characterization tests
+`adapter_version_mismatch`, with zero reservations on denial.
+Product check order is: approved-account presence (pre-routing),
+catalog completeness, catalog selector, approved account,
+resource identity, resource account, provider, model, resource
+selector, profile, adapter version, then the pre-existing
+freshness/selection/advertised checks — every denial reserves
+nothing and falls back to nothing, so overlapping mismatches
+deny under the first applicable product reason. The earlier characterization tests
 were updated in the same change to assert these denials
 (`test_absent_required_account_denied_before_routing`,
 `test_binding_mismatches_denied_account_first`,
