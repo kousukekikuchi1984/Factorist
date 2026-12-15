@@ -24,6 +24,7 @@ PRECEDENCE = [
     "missing_denominator",
     "partial_coverage",
     "unknown_consumption",
+    "estimated_consumption",
     "ambiguous_sharing",
     "unsupported_enforcement",
 ]
@@ -51,8 +52,14 @@ def classify(case, decided_at):
         reasons.append("missing_denominator")
     if obs["coverage"] != "whole_attempt":
         reasons.append("partial_coverage")
-    if obs["status"] == "unavailable":
+    if obs["status"] == "unavailable" or (
+        obs.get("value") is None and obs["status"] != "unsupported"
+    ):
         reasons.append("unknown_consumption")
+    if obs["status"] == "estimated":
+        # An estimate is never a verified measurement: it cannot
+        # yield verified_zero or support capacity claims.
+        reasons.append("estimated_consumption")
     if allowance["sharing"] == "shared" and case.get("other_consumption") is None:
         reasons.append("ambiguous_sharing")
     reasons = [r for r in PRECEDENCE if r in reasons]
@@ -82,11 +89,19 @@ def validate_case(case, decided_at):
         assert start < end
         assert start <= decided_at < end, case["id"]
     elif window["kind"] == "rolling":
-        assert window["duration_seconds"] > 0
+        duration = window["duration_seconds"]
+        assert isinstance(duration, int) and duration > 0
         anchor = parse_ts(window["anchor_at"])
-        # Decision time falls inside some anchored rolling window.
         elapsed = (decided_at - anchor).total_seconds()
-        assert elapsed >= 0 and elapsed % window["duration_seconds"] >= 0
+        assert elapsed >= 0, case["id"]
+        # The derived active window must contain both the decision
+        # time and the observation time.
+        from datetime import timedelta
+
+        start = anchor + timedelta(seconds=(int(elapsed) // duration) * duration)
+        end = start + timedelta(seconds=duration)
+        assert start <= decided_at < end, case["id"]
+        assert start <= parse_ts(obs["observed_at"]) < end, case["id"]
     else:  # pragma: no cover - fixture guard
         raise AssertionError(window["kind"])
     if allowance.get("denominator") is not None:
@@ -96,6 +111,10 @@ def validate_case(case, decided_at):
         assert isinstance(obs["value"], int) and obs["value"] >= 0, case["id"]
     else:
         assert obs["value"] is None and obs.get("reason"), case["id"]
+    other = case.get("other_consumption")
+    assert other is None or (
+        isinstance(other, int) and not isinstance(other, bool) and other >= 0
+    ), case["id"]
     assert parse_ts(obs["observed_at"]) <= decided_at, case["id"]
     if obs.get("expires_at") is not None:
         assert parse_ts(obs["expires_at"]) > parse_ts(obs["observed_at"]), case["id"]
@@ -114,16 +133,22 @@ class EntitlementEvidenceTest(unittest.TestCase):
         cls.decided_at = parse_ts(cls.doc["decided_at"])
         cls.cases = {c["id"]: c for c in cls.doc["cases"]}
 
+    def decided_for(self, case):
+        return parse_ts(case.get("decided_at", self.doc["decided_at"]))
+
     def test_fixture_shape_is_valid(self):
         self.assertEqual(self.doc["schema_version"], 1)
-        self.assertGreaterEqual(len(self.cases), 12)
+        self.assertGreaterEqual(len(self.doc["cases"]), 12)
+        self.assertEqual(
+            len(self.doc["cases"]), len(self.cases), "duplicate case ids"
+        )
         for case in self.cases.values():
-            validate_case(case, self.decided_at)
+            validate_case(case, self.decided_for(case))
 
     def test_every_case_classifies_as_expected(self):
         for case_id, case in self.cases.items():
             with self.subTest(case=case_id):
-                outcome, reasons, remaining = classify(case, self.decided_at)
+                outcome, reasons, remaining = classify(case, self.decided_for(case))
                 expected = case["expected"]
                 self.assertEqual(outcome, expected["outcome"])
                 self.assertEqual(reasons, expected["reasons"])
@@ -141,8 +166,13 @@ class EntitlementEvidenceTest(unittest.TestCase):
             "incompatible_unit",
             "missing_denominator",
             "unsupported_enforcement",
+            "estimated_consumption",
         ]:
             self.assertIn(outcome, outcomes, outcome)
+        self.assertEqual(
+            self.cases["shared_two_actors_complete"]["actors"],
+            ["synthetic-actor-a", "synthetic-actor-b"],
+        )
         # partial_coverage is a collected reason (its fixture case
         # also carries unsupported_source, which outranks it).
         all_reasons = {
@@ -165,6 +195,24 @@ class EntitlementEvidenceTest(unittest.TestCase):
             outcome, _, remaining = classify(case, self.decided_at)
             self.assertEqual(outcome, "unsupported_source", case_id)
             self.assertIsNone(remaining, case_id)
+
+    def test_estimated_zero_is_not_verified_zero(self):
+        case = self.cases["estimated_zero"]
+        self.assertEqual(case["observation"]["value"], 0)
+        outcome, reasons, remaining = classify(case, self.decided_for(case))
+        self.assertEqual(outcome, "estimated_consumption")
+        self.assertEqual(reasons, ["estimated_consumption"])
+        self.assertIsNone(remaining)
+
+    def test_measured_without_value_classifies_unknown_not_crash(self):
+        import copy
+
+        case = copy.deepcopy(self.cases["independent_complete"])
+        case["observation"]["value"] = None
+        outcome, reasons, remaining = classify(case, self.decided_at)
+        self.assertEqual(outcome, "unknown_consumption")
+        self.assertIn("unknown_consumption", reasons)
+        self.assertIsNone(remaining)
 
     def test_token_count_never_establishes_entitlement(self):
         case = self.cases["token_count_only"]

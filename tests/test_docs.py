@@ -15,6 +15,7 @@ DOCS = [
     "docs/operator-walkthrough.md",
     "docs/readiness-assessment.md",
     "docs/entitlement-evidence.md",
+    "docs/product/trial.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -368,6 +369,7 @@ class DocsTest(unittest.TestCase):
             "incompatible_unit",
             "missing_denominator",
             "unsupported_enforcement",
+            "estimated_consumption",
             "remaining_capacity",
             "never establish",
             "shared",

@@ -44,14 +44,14 @@ One entitlement observation is a record with these fields
 | `denominator` | Total allowance in `unit` per window, or `null` | Integer ≥ 0 when present; `null` ⇒ no capacity claim is possible |
 | `window` | `fixed` or `rolling` | Fixed: half-open `[start, end)`, canonical UTC, `end > start`. Rolling: `anchor_at` + positive `duration_seconds`; the active window containing the decision time is derived arithmetically |
 | `observed_at` | When consumption was observed | Canonical UTC timestamp; not after the decision time |
-| `expires_at` | When this observation stops being usable evidence | Required; `expires_at <= decided_at` (or missing) makes the observation stale |
+| `expires_at` | When this observation stops being usable evidence | Must be present for fresh evidence; `expires_at <= decided_at` (or missing) makes the observation stale |
 | `status` | `measured`, `estimated`, `unavailable`, `unsupported` | Same semantics as the measurement contract: unavailable = expected but absent (null value + reason); unsupported = source cannot supply it (null value + reason); measured zero is a real measurement |
-| `value` | Consumed amount in `unit`, or `null` | Integer ≥ 0 iff measured/estimated; `null` iff unavailable/unsupported |
+| `value` | **This attempt's own** consumed amount in `unit`, or `null` | Integer ≥ 0 iff measured/estimated; `null` iff unavailable/unsupported. For shared allowances this excludes other actors (see `other_consumption`); a provider window total must be split before use, never subtracted again |
 | `coverage` | `whole_attempt` or a partial scope label | Only `whole_attempt` can support attempt-level capacity claims; final-message and prompt-only scopes are partial |
 | `source_kind` | Evidence origin | `provider_entitlement` is the only kind that can establish entitlement consumption; `worker_usage`, `final_message`, `token_count`, `price_label`, and `billing_line` cannot (the last is charge evidence) |
-| `other_consumption` | Consumption by other actors in the same shared allowance/window, or `null` | Required-known (integer) for shared capacity arithmetic; unknown ⇒ attribution is ambiguous |
-| `enforcement` | Overage-prevention evidence level | `provider_enforced`, `host_reserved` (to be specified in P12-G), `observation_only`, or `none`. Only the first two can support a measurable-admit outcome |
-| `charge` | Separate charge observation, if any | Recorded alongside, never merged: `{value, currency, status}` with its own source/window |
+| `other_consumption` | Consumption by **everyone else** in the same shared allowance/window/scope, or `null` | Required-known (integer ≥ 0) for shared capacity arithmetic; unknown ⇒ attribution is ambiguous. In the fixture file this observation field sits at case level next to `allowance`/`observation` |
+| `enforcement` | Overage-prevention evidence level | `provider_enforced`, `host_reserved` (specified in P12-G), `observation_only`, or `none`. Only the first two can support a `verified_zero`/`measurable_complete` outcome. The enum names the claimed level; real admissibility additionally requires its evidence record — a provider-side limit observation for `provider_enforced`, live reservation records for `host_reserved` — an asserted label alone is not evidence |
+| `charge` | Separate charge observation, if any | Recorded alongside, never merged: `{value, currency, status}`; its source and window are recorded with any real charge observation |
 
 ## Outcome and reason taxonomy
 
@@ -67,15 +67,19 @@ the first applicable reason in this precedence order:
 3. `incompatible_unit` — observation unit ≠ allowance unit.
 4. `missing_denominator` — denominator absent; capacity undefined.
 5. `partial_coverage` — coverage is not `whole_attempt`.
-6. `unknown_consumption` — status `unavailable` or value absent.
-7. `ambiguous_sharing` — shared allowance with unknown
+6. `unknown_consumption` — status `unavailable`, or a
+   measured/estimated status carrying no value.
+7. `estimated_consumption` — status `estimated`: an estimate is
+   never a verified measurement (in particular an estimated 0 is
+   **not** `verified_zero`) and cannot support capacity claims.
+8. `ambiguous_sharing` — shared allowance with unknown
    `other_consumption`; consumption cannot be attributed.
-8. `unsupported_enforcement` — complete evidence but enforcement
+9. `unsupported_enforcement` — complete evidence but enforcement
    is `observation_only` or `none`: measurable, yet overage cannot
    be prevented, so the route is not admissible on this evidence.
 
 If no reason applies, the outcome is `verified_zero` when the
-measured value is exactly 0, else `measurable_complete`.
+**measured** value is exactly 0, else `measurable_complete`.
 `verified_zero` has the same evidential strength as any other
 complete measurement — it is never conflated with `unknown`.
 
@@ -93,10 +97,11 @@ as-is (over-consumed), never clamped silently.
 
 The fixture file carries machine-readable versions of:
 
-- **Shared allowance, two fictional actors** (`synthetic-actor-a`,
-  `synthetic-actor-b`): denominator 100 requests per fixed
-  monthly window; actor A measured 30 whole-attempt, actor B
-  known 20 ⇒ `measurable_complete`, remaining 50.
+- **Shared allowance, two fictional actors** (`synthetic-actor-a`
+  is the measured attempt; `synthetic-actor-b` is the other
+  consumer named in the fixture's `actors` list): denominator
+  100 requests per fixed monthly window; actor A measured 30
+  whole-attempt, B known 20 ⇒ `measurable_complete`, remaining 50.
 - **Independent allowance**: denominator 10 000 tokens, measured
   4 000 ⇒ `measurable_complete`, remaining 6 000.
 - **Rolling window**: anchor + 30-day duration containing the
@@ -105,8 +110,11 @@ The fixture file carries machine-readable versions of:
 - One case per failure reason (unsupported source via token count
   and via price label/billing line, stale, missing expiry,
   incompatible unit, missing denominator, partial final-message
-  coverage, unknown consumption, ambiguous sharing, and
-  observation-only enforcement), plus a measured-zero case.
+  coverage, unknown consumption, estimated consumption, ambiguous
+  sharing, observation-only and absent enforcement), plus a
+  measured-zero case, an over-consumed case (negative remaining
+  capacity reported as-is), and a rolling-window rollover case
+  whose decision time falls in the second anchored window.
 
 ## Existing behavior vs target behavior
 

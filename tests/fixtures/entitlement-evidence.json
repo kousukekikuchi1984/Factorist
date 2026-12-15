@@ -10,17 +10,37 @@
         "scope_id": "scope:synthetic-org",
         "unit": "request",
         "denominator": 100,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 30, "unit": "request",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 30,
+        "unit": "request",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": 20,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "measurable_complete", "reasons": [], "remaining_capacity": 50}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": 50
+      },
+      "actors": [
+        "synthetic-actor-a",
+        "synthetic-actor-b"
+      ]
     },
     {
       "id": "independent_complete",
@@ -30,17 +50,33 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 4000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": 12, "currency": "USD", "status": "measured"},
-      "expected": {"outcome": "measurable_complete", "reasons": [], "remaining_capacity": 6000}
+      "charge": {
+        "value": 12,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": 6000
+      }
     },
     {
       "id": "rolling_window_complete",
@@ -50,17 +86,33 @@
         "scope_id": "scope:synthetic-actor-b",
         "unit": "credit",
         "denominator": 500,
-        "window": {"kind": "rolling", "anchor_at": "2025-12-20T00:00:00Z", "duration_seconds": 2592000},
+        "window": {
+          "kind": "rolling",
+          "anchor_at": "2025-12-20T00:00:00Z",
+          "duration_seconds": 2592000
+        },
         "enforcement": "host_reserved"
       },
       "observation": {
-        "status": "measured", "value": 125, "unit": "credit",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 125,
+        "unit": "credit",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "measurable_complete", "reasons": [], "remaining_capacity": 375}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": 375
+      }
     },
     {
       "id": "verified_zero",
@@ -70,17 +122,33 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 0, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 0,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": 0, "currency": "USD", "status": "measured"},
-      "expected": {"outcome": "verified_zero", "reasons": [], "remaining_capacity": 10000}
+      "charge": {
+        "value": 0,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "verified_zero",
+        "reasons": [],
+        "remaining_capacity": 10000
+      }
     },
     {
       "id": "ambiguous_sharing",
@@ -90,17 +158,35 @@
         "scope_id": "scope:synthetic-org",
         "unit": "request",
         "denominator": 100,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "host_reserved"
       },
       "observation": {
-        "status": "measured", "value": 30, "unit": "request",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 30,
+        "unit": "request",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "ambiguous_sharing", "reasons": ["ambiguous_sharing"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "ambiguous_sharing",
+        "reasons": [
+          "ambiguous_sharing"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "incompatible_unit",
@@ -110,17 +196,35 @@
         "scope_id": "scope:synthetic-org",
         "unit": "request",
         "denominator": 100,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 30000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 30000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": 20,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "incompatible_unit", "reasons": ["incompatible_unit"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "incompatible_unit",
+        "reasons": [
+          "incompatible_unit"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "missing_denominator",
@@ -130,17 +234,35 @@
         "scope_id": "scope:synthetic-org",
         "unit": "request",
         "denominator": null,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 30, "unit": "request",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 30,
+        "unit": "request",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": 20,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "missing_denominator", "reasons": ["missing_denominator"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "missing_denominator",
+        "reasons": [
+          "missing_denominator"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "unsupported_enforcement",
@@ -150,17 +272,35 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "observation_only"
       },
       "observation": {
-        "status": "measured", "value": 4000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "unsupported_enforcement", "reasons": ["unsupported_enforcement"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "unsupported_enforcement",
+        "reasons": [
+          "unsupported_enforcement"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "unknown_consumption",
@@ -170,17 +310,36 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "unavailable", "value": null, "unit": "token", "reason": "not_reported",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "unavailable",
+        "value": null,
+        "unit": "token",
+        "reason": "not_reported",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "unknown_consumption", "reasons": ["unknown_consumption"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "unknown_consumption",
+        "reasons": [
+          "unknown_consumption"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "stale_evidence",
@@ -190,17 +349,35 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 4000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-14T00:00:00Z"
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-14T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "stale_evidence", "reasons": ["stale_evidence"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "stale_evidence",
+        "reasons": [
+          "stale_evidence"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "missing_expiry",
@@ -210,17 +387,35 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 4000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": null
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": null
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "stale_evidence", "reasons": ["stale_evidence"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "stale_evidence",
+        "reasons": [
+          "stale_evidence"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "partial_final_message",
@@ -230,17 +425,36 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 900, "unit": "token",
-        "coverage": "partial_final_message", "source_kind": "final_message",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 900,
+        "unit": "token",
+        "coverage": "partial_final_message",
+        "source_kind": "final_message",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "unsupported_source", "reasons": ["unsupported_source", "partial_coverage"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "unsupported_source",
+        "reasons": [
+          "unsupported_source",
+          "partial_coverage"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "token_count_only",
@@ -250,17 +464,35 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "measured", "value": 4000, "unit": "token",
-        "coverage": "whole_attempt", "source_kind": "token_count",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "token_count",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": null, "currency": "USD", "status": "unsupported"},
-      "expected": {"outcome": "unsupported_source", "reasons": ["unsupported_source"], "remaining_capacity": null}
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "unsupported_source",
+        "reasons": [
+          "unsupported_source"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "price_label_only",
@@ -270,17 +502,36 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "unsupported", "value": null, "unit": "token", "reason": "not_in_price_label",
-        "coverage": "whole_attempt", "source_kind": "price_label",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "unsupported",
+        "value": null,
+        "unit": "token",
+        "reason": "not_in_price_label",
+        "coverage": "whole_attempt",
+        "source_kind": "price_label",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": 3, "currency": "USD", "status": "measured"},
-      "expected": {"outcome": "unsupported_source", "reasons": ["unsupported_source"], "remaining_capacity": null}
+      "charge": {
+        "value": 3,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "unsupported_source",
+        "reasons": [
+          "unsupported_source"
+        ],
+        "remaining_capacity": null
+      }
     },
     {
       "id": "billing_line_is_charge_only",
@@ -290,17 +541,185 @@
         "scope_id": "scope:synthetic-actor-a",
         "unit": "token",
         "denominator": 10000,
-        "window": {"kind": "fixed", "start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"},
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
         "enforcement": "provider_enforced"
       },
       "observation": {
-        "status": "unsupported", "value": null, "unit": "token", "reason": "charge_not_entitlement",
-        "coverage": "whole_attempt", "source_kind": "billing_line",
-        "observed_at": "2026-01-10T00:00:00Z", "expires_at": "2026-01-20T00:00:00Z"
+        "status": "unsupported",
+        "value": null,
+        "unit": "token",
+        "reason": "charge_not_entitlement",
+        "coverage": "whole_attempt",
+        "source_kind": "billing_line",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
       },
       "other_consumption": null,
-      "charge": {"value": 3, "currency": "USD", "status": "measured"},
-      "expected": {"outcome": "unsupported_source", "reasons": ["unsupported_source"], "remaining_capacity": null}
+      "charge": {
+        "value": 3,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "unsupported_source",
+        "reasons": [
+          "unsupported_source"
+        ],
+        "remaining_capacity": null
+      }
+    },
+    {
+      "id": "estimated_zero",
+      "allowance": {
+        "key": "allowance:synthetic-independent-001",
+        "sharing": "independent",
+        "scope_id": "scope:synthetic-actor-a",
+        "unit": "token",
+        "denominator": 10000,
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
+        "enforcement": "provider_enforced"
+      },
+      "observation": {
+        "status": "estimated",
+        "value": 0,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
+      },
+      "other_consumption": null,
+      "charge": {
+        "value": 12,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "estimated_consumption",
+        "reasons": [
+          "estimated_consumption"
+        ],
+        "remaining_capacity": null
+      }
+    },
+    {
+      "id": "enforcement_none",
+      "allowance": {
+        "key": "allowance:synthetic-independent-001",
+        "sharing": "independent",
+        "scope_id": "scope:synthetic-actor-a",
+        "unit": "token",
+        "denominator": 10000,
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
+        "enforcement": "none"
+      },
+      "observation": {
+        "status": "measured",
+        "value": 4000,
+        "unit": "token",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
+      },
+      "other_consumption": null,
+      "charge": {
+        "value": 12,
+        "currency": "USD",
+        "status": "measured"
+      },
+      "expected": {
+        "outcome": "unsupported_enforcement",
+        "reasons": [
+          "unsupported_enforcement"
+        ],
+        "remaining_capacity": null
+      }
+    },
+    {
+      "id": "over_consumed_negative_remaining",
+      "allowance": {
+        "key": "allowance:synthetic-independent-002",
+        "sharing": "independent",
+        "scope_id": "scope:synthetic-actor-a",
+        "unit": "request",
+        "denominator": 100,
+        "window": {
+          "kind": "fixed",
+          "start": "2026-01-01T00:00:00Z",
+          "end": "2026-02-01T00:00:00Z"
+        },
+        "enforcement": "provider_enforced"
+      },
+      "observation": {
+        "status": "measured",
+        "value": 130,
+        "unit": "request",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-01-10T00:00:00Z",
+        "expires_at": "2026-01-20T00:00:00Z"
+      },
+      "other_consumption": null,
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": -30
+      }
+    },
+    {
+      "id": "rolling_window_rollover",
+      "allowance": {
+        "key": "allowance:synthetic-rolling-001",
+        "sharing": "independent",
+        "scope_id": "scope:synthetic-actor-b",
+        "unit": "credit",
+        "denominator": 500,
+        "window": {
+          "kind": "rolling",
+          "anchor_at": "2025-12-20T00:00:00Z",
+          "duration_seconds": 2592000
+        },
+        "enforcement": "host_reserved"
+      },
+      "observation": {
+        "status": "measured",
+        "value": 200,
+        "unit": "credit",
+        "coverage": "whole_attempt",
+        "source_kind": "provider_entitlement",
+        "observed_at": "2026-02-01T00:00:00Z",
+        "expires_at": "2026-02-10T00:00:00Z"
+      },
+      "other_consumption": null,
+      "charge": {
+        "value": null,
+        "currency": "USD",
+        "status": "unsupported"
+      },
+      "expected": {
+        "outcome": "measurable_complete",
+        "reasons": [],
+        "remaining_capacity": 300
+      },
+      "decided_at": "2026-02-05T00:00:00Z"
     }
   ]
 }
