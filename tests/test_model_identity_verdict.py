@@ -6,7 +6,6 @@ runtime. Current execution.py behavior differs at D4 (see the
 characterization tests in test_product_execution.py).
 """
 
-import copy
 import unittest
 
 
@@ -14,17 +13,22 @@ SELECTOR = "demo/m"
 ADMISSION = {"selector": SELECTOR, "provider": "vendor", "account": "acct"}
 
 
-def _ident(value):
-    """Normalize an identifier to (value, namespace) or None if absent."""
+def _ident(value, default_namespace="selector"):
+    """Normalize an identifier to (value, namespace) or None if absent.
+
+    Bare strings take the field's native namespace (selector for
+    model-selection fields, provider/account for observations);
+    dicts carry an explicit namespace, defaulting to the field's.
+    """
     if value is None:
         return None
     if isinstance(value, dict):
         raw = value.get("value")
         if not isinstance(raw, str) or not raw.strip():
             return None
-        return raw, value.get("namespace", "selector")
+        return raw, value.get("namespace", default_namespace)
     if isinstance(value, str) and value.strip():
-        return value, "selector"
+        return value, default_namespace
     return None
 
 
@@ -47,7 +51,7 @@ def evaluate(admission, report, receipt_status="completed"):
 
     def compare(field_label, raw_value, expected, expected_namespace="selector"):
         nonlocal namespace_mismatch_seen
-        ident = _ident(raw_value)
+        ident = _ident(raw_value, default_namespace=expected_namespace)
         if ident is None:
             missing.append(f"{field_label}_missing")
             return
@@ -74,19 +78,26 @@ def evaluate(admission, report, receipt_status="completed"):
 
     if model_selection.get("compliance") == "violation":
         violations.append("compliance_violation")
-    if model_selection.get("first_effective_mismatch") is True:
+    flag = model_selection.get("first_effective_mismatch")
+    if flag is True or (isinstance(flag, str) and flag.strip()):
+        # Boolean true, or a non-empty model-string form as used by
+        # the product test hosts, is positive mismatch proof.
         violations.append("first_effective_mismatch")
+    elif flag is not None and flag is not False:
+        missing.append("malformed_report")
 
     usage = report.get("worker_usage")
-    if isinstance(usage, dict) and usage.get("requested_model") is not None:
+    if usage is not None and not isinstance(usage, dict):
+        missing.append("malformed_report")
+    elif isinstance(usage, dict) and usage.get("requested_model") is not None:
         compare("usage_requested_model", usage.get("requested_model"), selector)
 
     for field, key in (("provider", "provider_observation"), ("account", "account_observation")):
         raw = report.get(key)
-        if raw is None:
+        if raw is None or _ident(raw, default_namespace=field) is None:
             missing.append(f"{field}_observation_missing")
         else:
-            compare(field, raw, admission[field], expected_namespace=field if isinstance(raw, dict) else "selector")
+            compare(field, raw, admission[field], expected_namespace=field)
 
     if violations:
         return "identity_violation", violations
@@ -126,8 +137,17 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         # Today this completes (D4 characterization); target holds.
         verdict, reasons = self.verdict({"exit_code": 0})
         self.assertEqual(verdict, "insufficient_evidence")
-        self.assertIn("selected_after_missing", reasons)
-        self.assertIn("effective_missing", reasons)
+        self.assertEqual(
+            reasons,
+            [
+                "requested_missing",
+                "selected_before_missing",
+                "selected_after_missing",
+                "effective_missing",
+                "provider_observation_missing",
+                "account_observation_missing",
+            ],
+        )
 
     def test_missing_report_is_insufficient_not_violation(self):
         verdict, reasons = self.verdict(None)
@@ -214,6 +234,29 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         self.assertEqual(verdict, "insufficient_evidence")
         self.assertEqual(reasons, ["incompatible_namespace"])
 
+    def test_flag_forms_and_malformed_usage(self):
+        # String-form flag is violation proof; other truthy
+        # non-boolean forms are malformed, never silently ignored.
+        report = complete_report()
+        report["model_selection"]["first_effective_mismatch"] = "demo/other"
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("identity_violation", ["first_effective_mismatch"]))
+        report = complete_report()
+        report["model_selection"]["first_effective_mismatch"] = 1
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("insufficient_evidence", ["malformed_report"]))
+        # Malformed worker_usage container is malformed, not absent.
+        report = complete_report()
+        report["worker_usage"] = "not-a-dict"
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("insufficient_evidence", ["malformed_report"]))
+        # Dict provider observation without explicit namespace
+        # takes the field-native namespace and can confirm.
+        report = complete_report()
+        report["provider_observation"] = {"value": "vendor"}
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+
     def test_contradictory_and_malformed_reports_are_insufficient(self):
         report = complete_report()
         report["status"] = "failed"
@@ -222,7 +265,23 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         self.assertEqual(reasons, ["contradictory_report"])
         verdict, reasons = self.verdict({"model_selection": "not-a-dict"})
         self.assertEqual(verdict, "insufficient_evidence")
-        self.assertIn("malformed_report", reasons)
+        self.assertEqual(
+            reasons,
+            [
+                "malformed_report",
+                "requested_missing",
+                "selected_before_missing",
+                "selected_after_missing",
+                "effective_missing",
+                "provider_observation_missing",
+                "account_observation_missing",
+            ],
+        )
+        # Top-level non-dict report.
+        verdict, reasons = self.verdict("not-a-report")
+        self.assertEqual(
+            (verdict, reasons), ("insufficient_evidence", ["malformed_report"])
+        )
 
     def test_violation_outranks_missing_proof(self):
         report = complete_report()

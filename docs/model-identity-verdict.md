@@ -36,6 +36,9 @@ never compared, and a report without `model_selection` completes
 
 Every compared identifier carries a namespace (in the synthetic
 fixtures: `selector` vs `model_id` vs provider-native forms).
+Bare strings take the field's native namespace (`selector` for
+model-selection fields, `provider`/`account` for observations);
+dicts carry an explicit namespace defaulting to the field's.
 String equality across **different namespaces proves nothing**:
 the same characters in two namespaces can denote different
 models, and different strings can denote the same model. Such
@@ -45,23 +48,28 @@ produce `identity_violation`.
 
 ## Verdict taxonomy (target)
 
-The evaluator collects violations and missing proof independently:
+The evaluator collects violations and missing proof independently
+and returns the winning bucket's reasons (violation outranks
+missing proof):
 
 - **`identity_violation`** — at least one confirmed mismatch:
   any present same-namespace identity (`requested`,
   `selected_before`, `selected_after`, `effective`,
   `worker_usage.requested_model`) differs from the requested
   selector; `compliance == "violation"`;
-  `first_effective_mismatch` is true; or a present
+  `first_effective_mismatch` is true (or the non-empty string
+  form used by product test hosts; other non-boolean forms are
+  malformed); or a present
   provider/account observation differs from admission
   (`provider_mismatch` / `account_mismatch`).
 - **`insufficient_evidence`** — no confirmed mismatch, but proof
   is incomplete: report missing/unparseable
   (`report_missing`/`malformed_report`), receipt/report status
   contradiction (`contradictory_report`), any required identity
-  field missing (`selected_before`, `selected_after`, or
-  `effective` absent — an absent `model_selection` object is all
-  of these), a present field in an incompatible namespace
+  field missing (`requested`, `selected_before`,
+  `selected_after`, or `effective` absent — an absent
+  `model_selection` object is all of these), a present field in
+  an incompatible namespace
   (`incompatible_namespace`), or a missing provider/account
   observation (`provider_observation_missing` /
   `account_observation_missing`).
@@ -73,7 +81,10 @@ The evaluator collects violations and missing proof independently:
   observations present and matching admission.
 
 Precedence: `identity_violation` > `insufficient_evidence` >
-`identity_confirmed` (a confirmed mismatch outranks gaps).
+`identity_confirmed` (a confirmed mismatch outranks gaps). A
+report carrying no status field cannot contradict the receipt
+(only present-and-differing statuses contradict); identity fields
+are still judged independently.
 **Both** non-confirmed verdicts block progress in the target
 contract: the attempt is held, publication/acceptance cannot
 proceed, and no retry is implied. Missing proof is not a
@@ -97,7 +108,7 @@ missing report. Each asserts the exact verdict and reason list.
 | Aspect | Today (`execution.py`) | Target (this spec) |
 | --- | --- | --- |
 | Report present, no `model_selection` | Completes, identity `present` (D4) | `insufficient_evidence`, held |
-| `selected_before` mismatch | Recorded, never compared; completes | `identity_violation`, held |
+| `selected_before` mismatch | Never compared; recorded only as the worker observation's `selected_model` fallback when `selected_after` is absent, otherwise only in the retained report; completes | `identity_violation`, held |
 | `effective` mismatch, flag clear | Not compared; completes | `identity_violation`, held |
 | Mismatch flag set | Violation (held) | Retained as violation proof |
 | Requested / selected-after / compliance / usage mismatch | Violation (held) | Retained |
