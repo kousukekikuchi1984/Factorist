@@ -16,6 +16,11 @@ import os
 import subprocess
 
 from .approvals import ApprovalService
+from .entitlement import (
+    AllowancePolicyError,
+    evaluate_entitlement,
+    normalize_allowance_policy,
+)
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -246,12 +251,6 @@ class AdmissionService:
             # and the evidence must establish measurable capacity
             # before any routing/reservation. Absent policy keeps
             # the pre-existing admission behavior unchanged.
-            from .entitlement import (
-                AllowancePolicyError,
-                evaluate_entitlement,
-                normalize_allowance_policy,
-            )
-
             approved_currency = None
             if isinstance(payload.get("budget"), dict):
                 approved_currency = payload["budget"].get("currency")

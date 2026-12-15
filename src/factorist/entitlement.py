@@ -2,8 +2,11 @@
 
 Implements the product decision described in
 docs/entitlement-evidence.md: a normalized allowance policy is
-bound to the approved plan budget revision, and one host-supplied
-evidence observation is classified as measurable or blocking.
+tied to the approved plan budget revision digest (which binds
+the plan's money cap/currency document; the allowance terms
+themselves are host-supplied under the run grant and are not
+separately plan-approved), and one host-supplied evidence
+observation is classified as measurable or blocking.
 This module is a pure decision helper — it performs no I/O, knows
 no provider semantics, and never infers consumption from tokens,
 names, or charge labels. AdmissionService invokes it only when
@@ -17,8 +20,10 @@ from datetime import datetime, timezone
 PRECEDENCE = [
     "evidence_policy_mismatch",
     "unsupported_source",
+    "evidence_malformed",
     "unbounded_fallback",
     "stale_evidence",
+    "observation_time_invalid",
     "outside_window",
     "incompatible_unit",
     "missing_denominator",
@@ -166,14 +171,22 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
     }
 
 
-def _window_contains(policy, epoch):
-    """True when the decision time falls in the policy window."""
+def _window_contains(policy, epoch, observed=None):
+    """True when decision (and observation) fall in the active window."""
     window = policy.get("window")
     if policy["mode"] == "fixed_request_count" or window is None:
         return True
     if window["kind"] == "fixed":
-        return window["start"] <= epoch < window["end"]
-    return epoch >= window["anchor"]
+        if not (window["start"] <= epoch < window["end"]):
+            return False
+        return observed is None or window["start"] <= observed < window["end"]
+    if epoch < window["anchor"]:
+        return False
+    if observed is None:
+        return True
+    duration = window["duration_seconds"]
+    active_start = window["anchor"] + int((epoch - window["anchor"]) // duration) * duration
+    return active_start <= observed < active_start + duration
 
 
 def evaluate_entitlement(policy, evidence, decided_at):
@@ -203,15 +216,31 @@ def evaluate_entitlement(policy, evidence, decided_at):
         if mismatched:
             reasons.append("evidence_policy_mismatch")
 
-    if evidence.get("status") == "unsupported" or evidence.get("source_kind") in NON_ENTITLEMENT_SOURCES:
+    if evidence.get("status") == "unsupported" or evidence.get("source_kind") != "provider_entitlement":
+        # Allowlist, not blacklist: only provider entitlement
+        # evidence can establish consumption. Token counts, worker
+        # usage, price labels, and billing lines cannot.
         reasons.append("unsupported_source")
+    status = evidence.get("status")
+    value = evidence.get("value")
+    if status not in ("measured", "estimated", "unavailable", "unsupported"):
+        reasons.append("evidence_malformed")
+    elif status in ("measured", "estimated") and not _valid_amount(value):
+        reasons.append("evidence_malformed")
+    elif status in ("unavailable", "unsupported") and value is not None:
+        reasons.append("evidence_malformed")
     if evidence.get("fallback_unbounded") is True:
         reasons.append("unbounded_fallback")
 
     expires = _to_epoch(evidence.get("expires_at"))
     if expires is None or expires <= decided:
         reasons.append("stale_evidence")
-    if not _window_contains(policy, decided):
+    observed = _to_epoch(evidence.get("observed_at"))
+    if observed is None or observed > decided:
+        reasons.append("observation_time_invalid")
+    elif not _window_contains(policy, decided, observed):
+        reasons.append("outside_window")
+    elif not _window_contains(policy, decided):
         reasons.append("outside_window")
     if evidence.get("unit") != policy["unit"]:
         reasons.append("incompatible_unit")

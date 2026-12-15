@@ -21,6 +21,7 @@ from factorist.entitlement import (  # noqa: E402
     normalize_allowance_policy,
 )
 from factorist.measurements import normalize_worker_usage  # noqa: E402
+from factorist.store import AdmissionDenied  # noqa: E402
 from test_product_admission import NOW, AdmissionTestCase  # noqa: E402
 
 APPROVED_DIGEST = "synthetic-approved-budget-digest"
@@ -59,7 +60,9 @@ class EntitlementFixtureTest(unittest.TestCase):
                     "other_consumption": case.get("other_consumption"),
                     "charge": case.get("charge"),
                 }
-                result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+                result = evaluate_entitlement(
+                    policy, evidence, case.get("decided_at", self.doc["decided_at"])
+                )
                 expected = case["expected"]
                 self.assertEqual(result["outcome"], expected["outcome"])
                 self.assertEqual(result["reasons"], expected["reasons"])
@@ -144,6 +147,44 @@ class EntitlementFixtureTest(unittest.TestCase):
         result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
         self.assertEqual(result["outcome"], "evidence_policy_mismatch")
 
+    def test_source_allowlist_and_value_validation(self):
+        case = copy.deepcopy(self.doc["cases"][1])  # independent_complete
+        policy = normalize_allowance_policy(
+            policy_from_case(case), approved_budget_digest=APPROVED_DIGEST
+        )
+        base_evidence = {
+            **case["observation"],
+            "other_consumption": None,
+        }
+        # worker_usage is not an entitlement source (allowlist).
+        evidence = {**base_evidence, "source_kind": "worker_usage"}
+        result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+        self.assertEqual(result["outcome"], "unsupported_source")
+        # Malformed values fail closed with a reason, never crash
+        # or produce arithmetic.
+        for bad_value in (-5, True, 1.5, "3"):
+            with self.subTest(value=bad_value):
+                evidence = {**base_evidence, "value": bad_value}
+                result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+                self.assertEqual(result["outcome"], "evidence_malformed")
+                self.assertIsNone(result["remaining_capacity"])
+        # Future-dated observations are invalid evidence.
+        evidence = {**base_evidence, "observed_at": "2026-03-01T00:00:00Z"}
+        result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+        self.assertEqual(result["outcome"], "observation_time_invalid")
+
+    def test_claimed_allowance_key_mismatch(self):
+        case = copy.deepcopy(self.doc["cases"][1])
+        policy = normalize_allowance_policy(
+            policy_from_case(case), approved_budget_digest=APPROVED_DIGEST
+        )
+        evidence = {
+            **case["observation"],
+            "allowance": {"allowance_key": "allowance:synthetic-other"},
+        }
+        result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+        self.assertEqual(result["outcome"], "evidence_policy_mismatch")
+
     def test_worker_usage_entitlement_stays_unsupported(self):
         metrics, _ = normalize_worker_usage(
             {"completeness": "reported", "prompt_usage": {"counts": {}}},
@@ -199,6 +240,10 @@ class AllowanceAdmissionTest(AdmissionTestCase):
         )
         outcome = self.service.admit(self.actor(), "cmd-allow-zero", payload, NOW)
         self.assertTrue(outcome["admitted"])
+        self.assertEqual(self.fake.calls, 1)
+        self.assertIsNotNone(
+            self.store.find_admission_by_work(self.plan["plan_id"], "W2")
+        )
 
     def test_policy_revision_mismatch_denies_before_routing(self):
         payload = self.admit_payload(
@@ -206,7 +251,7 @@ class AllowanceAdmissionTest(AdmissionTestCase):
                 policy_mutator=lambda p: p.update(budget_revision_digest="stale-revision")
             )
         )
-        with self.assertRaises(Exception) as ctx:
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.service.admit(self.actor(), "cmd-allow-rev", payload, NOW)
         self.assertEqual(ctx.exception.fields["reason"], "policy_revision_mismatch")
         self.assertEqual(self.fake.calls, 0)
@@ -218,17 +263,70 @@ class AllowanceAdmissionTest(AdmissionTestCase):
                 evidence_mutator=lambda e: e.update(expires_at="2025-12-01T00:00:00Z")
             )
         )
-        with self.assertRaises(Exception) as ctx:
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.service.admit(self.actor(), "cmd-allow-stale", payload, NOW)
         self.assertEqual(ctx.exception.fields["reason"], "stale_evidence")
         self.assertEqual(self.fake.calls, 0)
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_missing_evidence_denies(self):
         extra = self.allowance_payload()
         payload = self.admit_payload(allowance_policy=extra["allowance_policy"])
-        with self.assertRaises(Exception) as ctx:
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.service.admit(self.actor(), "cmd-allow-missing", payload, NOW)
         self.assertEqual(ctx.exception.fields["reason"], "allowance_evidence_missing")
+        self.assertEqual(self.fake.calls, 0)
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
+
+    def test_fixed_request_count_and_currency_and_fallback_paths(self):
+        # Fixed-count policy admits through the same gate.
+        def fixed(policy):
+            policy["mode"] = "fixed_request_count"
+            policy["window"] = None
+
+        payload = self.admit_payload(
+            **self.allowance_payload(policy_mutator=fixed)
+        )
+        outcome = self.service.admit(self.actor(), "cmd-allow-fixed", payload, NOW)
+        self.assertTrue(outcome["admitted"])
+
+    def test_currency_mismatch_denies_before_routing(self):
+        payload = self.admit_payload(
+            budget={"cap": "25", "currency": "USD"},
+            **self.allowance_payload(
+                policy_mutator=lambda p: p.update(currency="EUR")
+            ),
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.admit(self.actor(), "cmd-allow-currency", payload, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "currency_mismatch")
+        self.assertEqual(self.fake.calls, 0)
+
+    def test_unbounded_fallback_and_outside_window_deny(self):
+        payload = self.admit_payload(
+            **self.allowance_payload(
+                evidence_mutator=lambda e: e.update(fallback_unbounded=True)
+            )
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.admit(self.actor(), "cmd-allow-fallback", payload, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "unbounded_fallback")
+        self.assertEqual(self.fake.calls, 0)
+
+        def past_window(policy):
+            policy["window"] = {
+                "kind": "fixed",
+                "start": "2020-01-01T00:00:00Z",
+                "end": "2021-01-01T00:00:00Z",
+            }
+
+        payload = self.admit_payload(
+            **self.allowance_payload(policy_mutator=past_window)
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.admit(self.actor(), "cmd-allow-outside", payload, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "outside_window")
+        self.assertEqual(self.fake.calls, 0)
 
 
 if __name__ == "__main__":
