@@ -18,6 +18,7 @@ DOCS = [
     "docs/product/trial.md",
     "docs/allowance-reservation.md",
     "docs/route-identity-checks.md",
+    "docs/evidence-freshness.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -437,6 +438,35 @@ class DocsTest(unittest.TestCase):
             self.assertIn(topic, lowered, topic)
         self.assertIn("target specification", lowered)
         self.assertIn("**not** an allocist contract field", lowered)
+
+    def test_freshness_spec_covers_clocks_boundaries_and_reasons(self):
+        text = read("docs/evidence-freshness.md")
+        lowered = text.lower()
+        for topic in [
+            "evaluation time",
+            "admission time",
+            "admission_time_invalid",
+            "freshness_policy_missing",
+            "evaluation_time_invalid",
+            "future_evaluation",
+            "stale_snapshot",
+            "availability_evidence_missing",
+            "availability_expiry_missing",
+            "availability_stale",
+            "availability_expired_by_admission",
+            "availability_unavailable",
+            "discovery_evidence_missing",
+            "discovery_expiry_missing",
+            "discovery_stale",
+            "discovery_expired_by_admission",
+            "resource_unavailable",
+            "exactly at the bound",
+            "can never substitute for underlying evidence",
+            "characterization",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        self.assertIn("target specification", lowered)
+        self.assertIn("no value is endorsed here", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

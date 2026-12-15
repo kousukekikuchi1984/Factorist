@@ -197,7 +197,11 @@ tests):
   checked (only an operator-supplied `available_resources` list
   is). Live procedure must
   require present, in-bounds expiry evidence and a ready value,
-  or the product must deny when evidence is missing.
+  or the product must deny when evidence is missing. The target
+  contract for D6–D7 (clocks, policy source, exact boundaries,
+  per-kind missing/stale/expired-by-admission reasons) is
+  specified in [evidence freshness](evidence-freshness.md); it is
+  not yet product behavior.
 
 ## Offline validation procedure
 
