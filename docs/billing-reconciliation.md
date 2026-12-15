@@ -63,9 +63,8 @@ deterministic reasons, and unresolved reservations are preserved:
 Unresolved (any reason) ⇒ `block_work`: subsequent reservations
 stay blocked and outstanding reservations are **preserved**
 exactly as-is. Replaying the identical evidence bundle returns
-the identical result: reconciliation is a pure join — it
-never double-settles, never authorizes a retry, and never turns
-a receipt into acceptance.
+the identical result: reconciliation is a pure join — it never double-settles,
+never authorizes a retry, and never turns a receipt into acceptance.
 
 ## Coverage of D1–D7 (offline examples)
 
