@@ -173,8 +173,8 @@ tests):
   The target contract closing D1–D3 (authority map, deterministic
   rejection reasons, model-vs-selector distinction, synthetic
   single-field cases) is specified in
-  [route identity checks](route-identity-checks.md); it is not
-  yet product behavior.
+  [route identity checks](route-identity-checks.md); implemented
+  in admission since P12-M.
 - **D4 — Report presence ≠ identity.** A report without
   `model_selection` currently completes with
   `identity_evidence: present`; `selected_before` is recorded but

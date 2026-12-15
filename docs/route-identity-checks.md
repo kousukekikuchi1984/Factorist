@@ -39,7 +39,7 @@ not invented.
 
 | Field | Authority | Must agree with | Present in pinned contract / inputs? |
 | --- | --- | --- | --- |
-| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; today optional, D1) | `binding.account` and `resource.account` | Factorist payload only |
+| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; mandatory since P12-M, D1) | `binding.account` and `resource.account` | Factorist payload only |
 | Provider | Allocist binding, cross-checked to the resource document's `provider` | `resource.provider` | Both in pinned shapes |
 | Agent | Binding `agent` = resource document `agent` (today), and catalog entry exists for it | `resource.agent`, catalog key | Both |
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
@@ -128,26 +128,24 @@ with all four reasons reported in order. (The catalog-selector
 case necessarily moves selector, resource selector, and
 advertised together to isolate the catalog check.)
 
-## Existing behavior vs target
+## Product implementation (P12-M) vs prior behavior
 
-| Check | Today (`admission.py`) | Target (this spec) |
-| --- | --- | --- |
-| Approved account | Checked only if `required_account` supplied (D1 characterization test admits otherwise) | Mandatory; absent/blank denies |
-| Provider/model/profile vs resource | Not cross-checked (D2 characterization admits) | Deny with field-specific reasons |
-| Resource selector vs binding | Not compared (selector checked vs catalog/advertised) | Deny `resource_selector_mismatch` |
-| Discovery profile/adapter version | Not compared (D3) | Deny `profile_mismatch` / `adapter_version_mismatch` |
-| Agent vs resource, catalog selector, advertised, exact-selection | Checked | Retained with same reasons where they exist |
-| Denial side effects | Evaluation persisted, nothing reserved/launched, no fallback | Retained |
+Implemented in `AdmissionService.admit`: the approved account
+is mandatory before routing (`approved_account_missing`), and
+the Selected branch now denies `account_mismatch` (approved and
+resource account), `provider_mismatch`, `model_mismatch`,
+`resource_selector_mismatch`, `profile_mismatch`, and
+`adapter_version_mismatch` in the precedence above, with zero
+reservations on denial. The earlier characterization tests
+were updated in the same change to assert these denials
+(`test_absent_required_account_denied_before_routing`,
+`test_binding_mismatches_denied_account_first`,
+`test_provider_model_profile_resource_account_mismatches_denied`,
+`test_resource_selector_mismatch_denied`,
+`test_discovery_adapter_and_profile_mismatch_denied`); the
+test-only reference evaluator remains the specification oracle
+and is not imported by the product.
 
-Existing characterization tests
-(`test_binding_account_unchecked_without_required_account_characterization`,
-`test_resource_selector_not_crosschecked_characterization`,
-`test_discovery_adapter_version_mismatch_admitted_characterization`)
-remain as evidence of the current gaps; the reference evaluator
-asserts the opposite target outcome for the same shapes. When a
-future implementation closes D1–D3, those characterization tests
-must be updated in the same change — they pin current behavior,
-not desired behavior.
 
 ## Still unverified
 

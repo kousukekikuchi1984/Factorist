@@ -88,9 +88,9 @@ never authorizes a retry, and never turns a receipt into acceptance.
 
 | Divergence | Target specification | Offline reference exercised in | Product today |
 | --- | --- | --- | --- |
-| D1 approved account optional | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits without it |
-| D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: admits disagreements |
-| D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Characterization: unchecked |
+| D1 approved account optional | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (mandatory approved account) |
+| D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (provider/model/selector/account vs resource) |
+| D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (profile/adapter vs discovery) |
 | D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Characterization: completes without proof |
 | D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Operator mapping only; schema has no external keys |
 | D6 snapshot-age bound unset | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Disabled in production callers |

@@ -337,6 +337,7 @@ def main(argv):
                 "work_id": "W2",
                 "product_id": "factorist",
                 "allocist_input": fixture,
+                "required_account": "acct",
             },
             NOW,
         )
@@ -547,6 +548,7 @@ def main(argv):
                     "work_id": "W1",
                     "product_id": "factorist",
                     "allocist_input": fixture,
+                    "required_account": "acct",
                 },
                 NOW,
             )
@@ -579,6 +581,7 @@ def main(argv):
                 "work_id": "W1",
                 "product_id": "factorist",
                 "allocist_input": fixture,
+                "required_account": "acct",
             },
             NOW,
         )

@@ -245,6 +245,19 @@ class AdmissionService:
                         reason="budget_mismatch",
                     ),
                 )
+        # P12-M (D1): the approved account reference is mandatory
+        # and comes from the trusted host payload under the admit
+        # grant. Absent/blank/non-string denies before routing;
+        # binding-account equality is rechecked after selection.
+        required_account = payload.get("required_account")
+        if not (isinstance(required_account, str) and required_account.strip()):
+            raise _deny(
+                self.store, actor, command_id, now,
+                AdmissionDenied(
+                    "approved account reference is required for admission",
+                    reason="approved_account_missing",
+                ),
+            )
         if payload.get("allowance_policy") is not None:
             # P12-L: when the host supplies an allowance policy, it
             # must be bound to this plan's approved budget revision
@@ -361,6 +374,8 @@ class AdmissionService:
             deny_reason = "unsupported_binding"
         elif binding.get("selector") != entry["selector"]:
             deny_reason = "selector_mismatch"
+        elif binding.get("account") != required_account:
+            deny_reason = "account_mismatch"
         else:
             resources = allocist_input.get("resources") or {}
             resource_doc = resources.get(binding.get("resource"))
@@ -372,6 +387,42 @@ class AdmissionService:
                 deny_reason = "resource_identity_mismatch"
             elif resource_doc.get("agent") != binding.get("agent"):
                 deny_reason = "resource_identity_mismatch"
+            elif binding.get("account") != resource_doc.get("account"):
+                deny_reason = "account_mismatch"
+            elif binding.get("provider") != resource_doc.get("provider"):
+                deny_reason = "provider_mismatch"
+            elif binding.get("model") != resource_doc.get("model"):
+                deny_reason = "model_mismatch"
+            elif binding.get("selector") != resource_doc.get("selector"):
+                deny_reason = "resource_selector_mismatch"
+            elif (
+                binding.get("profile") != resource_doc.get("profile")
+                or ((state.get("discovery") or {}).get("value") or {}).get("profile")
+                != binding.get("profile")
+            ):
+                deny_reason = "profile_mismatch"
+            elif not isinstance(
+                ((state.get("discovery") or {}).get("value") or {}).get("adapter_version"),
+                str,
+            ) or ((state.get("discovery") or {}).get("value") or {}).get(
+                "adapter_version"
+            ) != entry["adapter_version"] or (
+                isinstance(
+                    (allocist_input.get("agents") or {}).get(binding.get("agent")),
+                    dict,
+                )
+                and isinstance(
+                    (allocist_input.get("agents") or {}).get(binding.get("agent"), {}).get(
+                        "adapter_version"
+                    ),
+                    str,
+                )
+                and (allocist_input.get("agents") or {}).get(binding.get("agent"), {}).get(
+                    "adapter_version"
+                )
+                != entry["adapter_version"]
+            ):
+                deny_reason = "adapter_version_mismatch"
             else:
                 for evidence_kind in ("availability", "discovery"):
                     expires_at = (state.get(evidence_kind) or {}).get("expires_at")
@@ -395,9 +446,6 @@ class AdmissionService:
                     discovery = (state.get("discovery") or {}).get("value") or {}
                     if exact is not True or discovery.get("selection_supported") is not True:
                         deny_reason = "selection_unenforceable"
-                if deny_reason is None and payload.get("required_account") is not None:
-                    if binding.get("account") != payload["required_account"]:
-                        deny_reason = "account_mismatch"
                 if deny_reason is None:
                     advertised = (
                         ((state.get("discovery") or {}).get("value") or {}).get(

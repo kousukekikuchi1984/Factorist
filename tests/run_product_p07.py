@@ -214,6 +214,7 @@ def main(argv):
                         "work_id": work_id,
                         "product_id": "factorist",
                         "allocist_input": fixture,
+                        "required_account": "acct",
                     },
                     NOW,
                 )
@@ -256,6 +257,7 @@ def main(argv):
             actor(), "cmd-admit-w1", {
                 "request_id": "R1", "plan_id": plan["plan_id"], "work_id": "W1",
                 "product_id": "factorist", "allocist_input": fixture,
+                "required_account": "acct",
             }, NOW,
         )
         outcome = service.execute(
@@ -287,6 +289,7 @@ def main(argv):
             actor(), "cmd-admit-w2", {
                 "request_id": "R1", "plan_id": plan["plan_id"], "work_id": "W2",
                 "product_id": "factorist", "allocist_input": fixture,
+                "required_account": "acct",
             }, NOW,
         )
         assert follow_up["admitted"], follow_up
@@ -301,6 +304,7 @@ def main(argv):
             actor(), "cmd-admit-w1", {
                 "request_id": "R1", "plan_id": plan["plan_id"], "work_id": "W1",
                 "product_id": "factorist", "allocist_input": fixture,
+                "required_account": "acct",
             }, NOW,
         )
         outcome = service.execute(
