@@ -396,6 +396,36 @@ class ReservationLifecycleTest(unittest.TestCase):
         self.assertEqual(after["balances"]["outstanding"], 0)
         self.assertEqual(after["balances"]["confirmed"], 10)
 
+    def test_failed_resolution_leaves_reservation_retained(self):
+        ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
+        r = ledger.reserve("actor-a", "op-1", 50, now=100)
+        ledger.mark_unknown(r["reservation_id"], now=110, actor="actor-a")
+        invalid = ledger.resolve_unknown(r["reservation_id"], -1, now=120, actor="actor-a")
+        self.assertEqual(invalid["outcome"], "invalid_actual")
+        self.assertEqual(ledger.reservations[r["reservation_id"]]["status"], "retained_unknown")
+        with self.assertRaises(ValueError):
+            ledger.resolve_unknown(r["reservation_id"], 10, now=5000, actor="actor-a")
+        self.assertEqual(ledger.reservations[r["reservation_id"]]["status"], "retained_unknown")
+        self.assertEqual(ledger.balances(130)["confirmed"], 0)
+
+    def test_bool_and_float_bounds_do_not_replay_as_ints(self):
+        ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
+        ledger.reserve("actor-a", "op-1", 1, now=100)
+        as_bool = ledger.reserve("actor-a", "op-1", True, now=110)
+        self.assertEqual(as_bool["outcome"], "unknown_maximum_cost")
+        as_float = ledger.reserve("actor-a", "op-1", 1.0, now=120)
+        self.assertEqual(as_float["outcome"], "unknown_maximum_cost")
+        self.assertEqual(ledger.balances(130)["outstanding"], 1)
+
+    def test_actor_ordering_applies_to_release_and_mark_unknown(self):
+        ledger = ReferenceAllowance(1000, 1000, 900, fixed_windows())
+        r = ledger.reserve("actor-a", "op-1", 10, now=100)
+        ledger.settle(r["reservation_id"], 10, now=110, actor="actor-a")
+        rel = ledger.release(r["reservation_id"], now=120, actor="actor-b")
+        self.assertEqual(rel["outcome"], "actor_mismatch")
+        mark = ledger.mark_unknown(r["reservation_id"], now=130, actor="actor-b")
+        self.assertEqual(mark["outcome"], "actor_mismatch")
+
     def test_missing_reservation_ids_share_one_reason(self):
         ledger = ReferenceAllowance(100, 100, 90, fixed_windows())
         for outcome in (

@@ -108,7 +108,8 @@ release another actor's.
 Request identity and replay: `operation_id` is a **global**
 idempotency key within the allowance (another actor reusing it
 conflicts). Identity is `(actor, operation_id, max_bound,
-fallback_unbounded)`. An identical replay creates nothing and
+fallback_unbounded)` with exact types — amounts must be true
+integers, so `True`/`1.0` never replay as `1`. An identical replay creates nothing and
 returns the original reservation with its current lifecycle
 status (`outstanding`, `settled`, …) — pause, unknown-effect, and
 threshold gates for *new* work do not apply to it, and it is
