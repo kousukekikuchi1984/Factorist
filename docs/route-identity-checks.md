@@ -51,7 +51,9 @@ not invented.
 | Exact-selection enforcement | Resource `capabilities.exact_selection` **and** discovery `value.selection_supported` | Both must be `true` | Both present |
 
 Freshness of the underlying evidence (expiry, snapshot age,
-availability) is P12-I's scope and is not re-specified here; this
+availability) is specified in
+[evidence freshness](evidence-freshness.md) and is not
+re-specified here; this
 contract's `admit_candidate` means identity checks pass, with
 freshness checked separately.
 
