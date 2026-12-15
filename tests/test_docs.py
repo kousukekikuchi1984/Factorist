@@ -14,6 +14,8 @@ DOCS = [
     "docs/evidence-rules.md",
     "docs/operator-walkthrough.md",
     "docs/readiness-assessment.md",
+    "docs/entitlement-evidence.md",
+    "docs/product/trial.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -349,6 +351,34 @@ class DocsTest(unittest.TestCase):
             "decisions reserved for humans",
         ]:
             self.assertIn(topic, lowered, topic)
+
+    def test_entitlement_contract_covers_fields_outcomes_and_limits(self):
+        text = read("docs/entitlement-evidence.md")
+        lowered = text.lower()
+        for topic in [
+            "allowance_key",
+            "denominator",
+            "rolling",
+            "whole_attempt",
+            "verified_zero",
+            "unknown_consumption",
+            "unsupported_source",
+            "stale_evidence",
+            "partial_coverage",
+            "ambiguous_sharing",
+            "incompatible_unit",
+            "missing_denominator",
+            "unsupported_enforcement",
+            "estimated_consumption",
+            "remaining_capacity",
+            "never establish",
+            "shared",
+            "independent",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        self.assertIn("target specification", lowered)
+        self.assertIn("charge", lowered)
+        self.assertIn("requires external proof", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
