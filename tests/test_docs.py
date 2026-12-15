@@ -19,6 +19,7 @@ DOCS = [
     "docs/allowance-reservation.md",
     "docs/route-identity-checks.md",
     "docs/evidence-freshness.md",
+    "docs/model-identity-verdict.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -467,6 +468,28 @@ class DocsTest(unittest.TestCase):
             self.assertIn(topic, lowered, topic)
         self.assertIn("target specification", lowered)
         self.assertIn("no value is endorsed here", lowered)
+
+    def test_model_identity_spec_covers_sources_and_verdicts(self):
+        text = read("docs/model-identity-verdict.md")
+        lowered = text.lower()
+        for topic in [
+            "identity_confirmed",
+            "identity_violation",
+            "insufficient_evidence",
+            "selected_before",
+            "selected_after",
+            "effective",
+            "first_effective_mismatch",
+            "incompatible_namespace",
+            "report_missing",
+            "malformed_report",
+            "contradictory_report",
+            "provider_mismatch",
+            "account_mismatch",
+            "never implies independent acceptance",
+            "characterization",
+        ]:
+            self.assertIn(topic, lowered, topic)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
