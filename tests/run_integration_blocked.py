@@ -143,10 +143,15 @@ def main(argv):
             allocist,
             mutated(lambda d: d.update(evaluated_at="100")),
         )
+        def stale_facts(d):
+            d.update(evaluated_at=120)
+            for kind in ("availability", "discovery"):
+                d["state"]["resources"]["A"][kind]["expires_at"] = 110
+
         blocked_case(
             "stale-facts",
             allocist,
-            mutated(lambda d: d.update(evaluated_at=120)),
+            mutated(stale_facts),
         )
         blocked_case(
             "unenforceable-discovery",
