@@ -406,7 +406,8 @@ class BillingReconciliationTest(unittest.TestCase):
         self.assertEqual(
             result["reasons"],
             ["malformed_record"]
-            + [f"missing_record:{kind}" for kind in KINDS],
+            + [f"missing_record:{kind}" for kind in KINDS]
+            + ["settled_reservation_unresolved"],
         )
 
     def test_billing_amount_and_status_must_be_measured(self):
