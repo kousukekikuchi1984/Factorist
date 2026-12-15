@@ -185,6 +185,25 @@ class EntitlementFixtureTest(unittest.TestCase):
         result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
         self.assertEqual(result["outcome"], "evidence_policy_mismatch")
 
+    def test_rolling_outside_active_window_and_unavailable_with_value(self):
+        case = copy.deepcopy(self.doc["cases"][2])  # rolling_window_complete
+        policy = normalize_allowance_policy(
+            policy_from_case(case), approved_budget_digest=APPROVED_DIGEST
+        )
+        # Observation from the previous rolling cycle (Dec) judged
+        # in February: outside the active window.
+        evidence = {
+            **case["observation"],
+            "observed_at": "2025-12-25T00:00:00Z",
+            "expires_at": "2026-03-01T00:00:00Z",
+        }
+        result = evaluate_entitlement(policy, evidence, "2026-02-05T00:00:00Z")
+        self.assertEqual(result["outcome"], "outside_window")
+        # Unavailable carrying a non-null value is malformed.
+        evidence = {**case["observation"], "status": "unavailable", "value": 5}
+        result = evaluate_entitlement(policy, evidence, self.doc["decided_at"])
+        self.assertEqual(result["outcome"], "evidence_malformed")
+
     def test_worker_usage_entitlement_stays_unsupported(self):
         metrics, _ = normalize_worker_usage(
             {"completeness": "reported", "prompt_usage": {"counts": {}}},
@@ -278,7 +297,7 @@ class AllowanceAdmissionTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
         self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
-    def test_fixed_request_count_and_currency_and_fallback_paths(self):
+    def test_fixed_request_count_admits_via_admission(self):
         # Fixed-count policy admits through the same gate.
         def fixed(policy):
             policy["mode"] = "fixed_request_count"

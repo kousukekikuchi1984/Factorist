@@ -34,13 +34,6 @@ PRECEDENCE = [
     "unsupported_enforcement",
 ]
 
-NON_ENTITLEMENT_SOURCES = {
-    "token_count",
-    "price_label",
-    "billing_line",
-    "final_message",
-}
-
 ENFORCEMENT_LEVELS = {"provider_enforced", "host_reserved", "observation_only", "none"}
 ADMISSIBLE_ENFORCEMENT = {"provider_enforced", "host_reserved"}
 

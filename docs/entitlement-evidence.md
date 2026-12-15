@@ -126,7 +126,7 @@ host-supplied policy to the approved plan budget revision
 `windowed` allowances (fixed half-open or rolling windows) from
 `fixed_request_count` policies (a total cap with no window).
 `evaluate_entitlement` applies the taxonomy above to one
-host-supplied evidence observation, with three product-side
+host-supplied evidence observation, with several product-side
 extensions ranked by the module's precedence:
 `evidence_policy_mismatch` (claimed allowance disagrees with
 the normalized policy), `unbounded_fallback`, and
