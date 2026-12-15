@@ -278,6 +278,7 @@ class ExecutionTestCase(unittest.TestCase):
                 "work_id": "W1",
                 "product_id": "factorist",
                 "allocist_input": FIXTURE,
+                "required_account": "acct",
             },
             NOW,
         )

@@ -3,9 +3,9 @@
 Reference evaluator for docs/route-identity-checks.md over the
 synthetic authority documents in
 tests/fixtures/route-identity-cases.json. Not imported by the
-product runtime. Current product behavior differs where the
-specification marks D1-D3 gaps; the characterization tests in
-test_product_admission.py pin that current behavior.
+product runtime. Product admission implements D1-D3 since P12-M; the product
+tests in test_product_admission.py pin that behavior, while
+this evaluator remains the standalone specification oracle.
 """
 
 import copy
@@ -271,7 +271,8 @@ class RouteIdentityTest(unittest.TestCase):
         self.assertIn("resource_identity_mismatch", reasons)
 
     def test_target_denies_d3_combined_shape(self):
-        # Mirror of the product D3 characterization: discovery
+        # Mirror of the former product D3 characterization shape
+        # (now denied by admission since P12-M): discovery
         # adapter version AND profile both changed together.
         authority = deep_merge(
             self.base,
@@ -296,10 +297,10 @@ class RouteIdentityTest(unittest.TestCase):
         ]
         self.assertEqual(ordered, PRECEDENCE)
 
-    def test_target_denies_what_current_admission_characterizes(self):
-        # Same shapes the product characterization tests admit
-        # today (D1/D2) must deny under the target contract. The
-        # product-side evidence stays in test_product_admission.py.
+    def test_target_and_product_deny_d1_d2_shapes(self):
+        # Same shapes admission now denies since P12-M (D1/D2)
+        # must deny under the target contract too. The product
+        # evidence stays in test_product_admission.py.
         authority = deep_merge(
             self.base,
             {

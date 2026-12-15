@@ -176,6 +176,7 @@ def main(argv):
                 "plan_id": plan["plan_id"],
                 "work_id": work_id,
                 "product_id": "factorist",
+                "required_account": "acct",
                 "allocist_input": allocist_input
                 or json.loads(
                     (ROOT / "tests/fixtures/allocist-selected.input.json").read_text(

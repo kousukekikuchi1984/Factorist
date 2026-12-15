@@ -176,6 +176,7 @@ class AdmissionTestCase(unittest.TestCase):
             "work_id": work_id,
             "product_id": "factorist",
             "allocist_input": copy.deepcopy(FIXTURE),
+            "required_account": "acct",
         }
         payload.update(overrides)
         return payload
@@ -337,13 +338,19 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertFalse(outcome["admitted"])
         self.assertEqual(outcome["reason"], "stale_snapshot")
 
-    def test_binding_account_unchecked_without_required_account_characterization(self):
-        # DIVERGENCE D1/D2 (docs/evidence-rules.md): without an
-        # operator-supplied required_account, admission records
-        # whatever provider/account/model/profile the binding
-        # claims, even when they differ from the resource document.
-        # This characterizes current behavior; readiness rules
-        # require exclusion, so this is a documented blocker.
+    def test_absent_required_account_denied_before_routing(self):
+        # P12-M/D1: the approved account reference is mandatory;
+        # omitting it denies before any Allocist call or reservation.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit(required_account=None)
+        self.assertEqual(ctx.exception.fields["reason"], "approved_account_missing")
+        self.assertEqual(self.fake.calls, 0)
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
+
+    def test_binding_mismatches_denied_account_first(self):
+        # P12-M/D1-D2: with the approved account present, a binding
+        # claiming another account/provider/model/profile denies
+        # (primary reason account_mismatch by precedence).
         self.fake.response = (
             0,
             selected_decision(
@@ -355,12 +362,34 @@ class BindingDenialTest(AdmissionTestCase):
             "",
         )
         outcome = self.admit()
-        self.assertTrue(outcome["admitted"])
-        admission = self.store.get_admission(
-            self.actor(), outcome["admission_id"], NOW
-        )
-        self.assertEqual(admission["account"], "other-acct")
-        self.assertEqual(admission["provider"], "other-vendor")
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "account_mismatch")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
+
+    def test_provider_model_profile_resource_account_mismatches_denied(self):
+        cases = [
+            ("provider", lambda p: p["allocist_input"]["resources"]["A"].update(provider="other-vendor"), "provider_mismatch"),
+            ("model", lambda p: p["allocist_input"]["resources"]["A"].update(model="other-model"), "model_mismatch"),
+            ("profile-resource", lambda p: p["allocist_input"]["resources"]["A"].update(profile="other-profile"), "profile_mismatch"),
+            ("profile-discovery", lambda p: p["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"].update(profile="other-profile"), "profile_mismatch"),
+            ("resource-account", lambda p: p["allocist_input"]["resources"]["A"].update(account="other-acct"), "account_mismatch"),
+            ("adapter-input", lambda p: p["allocist_input"]["agents"]["agent1"].update(adapter_version="0.0.1"), "adapter_version_mismatch"),
+            ("adapter-discovery", lambda p: p["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"].update(adapter_version="9.9.9"), "adapter_version_mismatch"),
+            ("adapter-discovery-missing", lambda p: p["allocist_input"]["state"]["resources"]["A"]["discovery"]["value"].pop("adapter_version"), "adapter_version_mismatch"),
+            ("discovery-malformed", lambda p: p["allocist_input"]["state"]["resources"]["A"].update(discovery="broken"), "profile_mismatch"),
+        ]
+        for label, mutate, reason in cases:
+            with self.subTest(case=label):
+                payload = self.admit_payload()
+                mutate(payload)
+                outcome = self.service.admit(
+                    self.actor(), f"cmd-ident-{label}", payload, NOW
+                )
+                self.assertFalse(outcome["admitted"], label)
+                self.assertEqual(outcome["reason"], reason, label)
+                self.assertIsNone(
+                    self.store.find_admission_by_work(self.plan["plan_id"], "W2"), label
+                )
 
     def test_missing_selection_supported_denied(self):
         payload = self.admit_payload()
@@ -393,18 +422,19 @@ class BindingDenialTest(AdmissionTestCase):
         outcome = self.service.admit(self.actor(), "cmd-availval", payload, NOW)
         self.assertTrue(outcome["admitted"])
 
-    def test_resource_selector_not_crosschecked_characterization(self):
-        # DIVERGENCE D2: the resource document's selector is not
-        # compared with the binding selector (catalog/advertised
-        # are), so a disagreeing resource document still admits.
+    def test_resource_selector_mismatch_denied(self):
+        # P12-M/D2: the resource document's selector must equal
+        # the binding selector (in addition to catalog/advertised).
         payload = self.admit_payload()
         payload["allocist_input"]["resources"]["A"]["selector"] = "demo/other"
         outcome = self.service.admit(self.actor(), "cmd-resourcessel", payload, NOW)
-        self.assertTrue(outcome["admitted"])
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "resource_selector_mismatch")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
-    def test_discovery_adapter_version_mismatch_admitted_characterization(self):
-        # DIVERGENCE D3: discovery adapter_version/profile are not
-        # compared with the catalog entry or binding profile.
+    def test_discovery_adapter_and_profile_mismatch_denied(self):
+        # P12-M/D3: discovery adapter_version/profile must agree
+        # with the catalog entry and binding profile.
         payload = self.admit_payload()
         value = payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
             "value"
@@ -412,7 +442,9 @@ class BindingDenialTest(AdmissionTestCase):
         value["adapter_version"] = "9.9.9"
         value["profile"] = "other-profile"
         outcome = self.service.admit(self.actor(), "cmd-discver", payload, NOW)
-        self.assertTrue(outcome["admitted"])
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "profile_mismatch")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_snapshot_age_exactly_at_bound_admitted(self):
         # Boundary: age == bound is not stale (denial requires >).

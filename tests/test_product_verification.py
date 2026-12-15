@@ -267,6 +267,7 @@ class VerificationTestCase(unittest.TestCase):
                 "work_id": "W1",
                 "product_id": "factorist",
                 "allocist_input": FIXTURE,
+                "required_account": "acct",
             },
             NOW,
         )
@@ -383,6 +384,7 @@ class HappyPathTest(VerificationTestCase):
                 "work_id": "W2",
                 "product_id": "factorist",
                 "allocist_input": FIXTURE,
+                "required_account": "acct",
             },
             NOW,
         )

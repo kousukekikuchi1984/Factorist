@@ -81,6 +81,29 @@ def _deny(store, actor, command_id, now, exc):
     return store._deny(actor, command_id, now, exc)
 
 
+def _discovery_value(state):
+    """Discovery value dict, or {} for malformed containers (fail closed)."""
+    if not isinstance(state, dict):
+        return {}
+    discovery = state.get("discovery")
+    if not isinstance(discovery, dict):
+        return {}
+    value = discovery.get("value")
+    return value if isinstance(value, dict) else {}
+
+
+def _input_agent_version(allocist_input, binding):
+    """Input-agent adapter_version when present as a string, else None."""
+    agents = allocist_input.get("agents") if isinstance(allocist_input, dict) else None
+    if not isinstance(agents, dict):
+        return None
+    agent = agents.get(binding.get("agent"))
+    if not isinstance(agent, dict):
+        return None
+    version = agent.get("adapter_version")
+    return version if isinstance(version, str) else None
+
+
 class AdmissionService:
     def __init__(self, store, allocist_adapter, catalog, max_snapshot_age_seconds=None):
         self.store = store
@@ -117,8 +140,10 @@ class AdmissionService:
 
         Returns a result dict for Allocist outcomes (selected /
         deferred / rejected / invalid). Raises AdmissionDenied for
-        pause, slot contention, and duplicates; grant problems raise
-        the store's grant errors. Nothing in this step launches.
+        pause, slot contention, duplicates, a missing approved
+        account reference, and allowance-evidence failures; grant
+        problems raise the store's grant errors. Nothing in this
+        step launches.
         """
         if not isinstance(payload, dict):
             raise _deny(
@@ -245,6 +270,19 @@ class AdmissionService:
                         reason="budget_mismatch",
                     ),
                 )
+        # P12-M (D1): the approved account reference is mandatory
+        # and comes from the trusted host payload under the admit
+        # grant. Absent/blank/non-string denies before routing;
+        # binding-account equality is rechecked after selection.
+        required_account = payload.get("required_account")
+        if not (isinstance(required_account, str) and required_account.strip()):
+            raise _deny(
+                self.store, actor, command_id, now,
+                AdmissionDenied(
+                    "approved account reference is required for admission",
+                    reason="approved_account_missing",
+                ),
+            )
         if payload.get("allowance_policy") is not None:
             # P12-L: when the host supplies an allowance policy, it
             # must be bound to this plan's approved budget revision
@@ -361,6 +399,8 @@ class AdmissionService:
             deny_reason = "unsupported_binding"
         elif binding.get("selector") != entry["selector"]:
             deny_reason = "selector_mismatch"
+        elif binding.get("account") != required_account:
+            deny_reason = "account_mismatch"
         else:
             resources = allocist_input.get("resources") or {}
             resource_doc = resources.get(binding.get("resource"))
@@ -368,10 +408,34 @@ class AdmissionService:
                 binding.get("resource")
             )
             evaluated_at = allocist_input.get("evaluated_at")
+            input_version = _input_agent_version(allocist_input, binding)
             if resource_doc is None or state is None:
                 deny_reason = "resource_identity_mismatch"
             elif resource_doc.get("agent") != binding.get("agent"):
                 deny_reason = "resource_identity_mismatch"
+            elif binding.get("account") != resource_doc.get("account"):
+                deny_reason = "account_mismatch"
+            elif binding.get("provider") != resource_doc.get("provider"):
+                deny_reason = "provider_mismatch"
+            elif binding.get("model") != resource_doc.get("model"):
+                deny_reason = "model_mismatch"
+            elif binding.get("selector") != resource_doc.get("selector"):
+                deny_reason = "resource_selector_mismatch"
+            elif (
+                binding.get("profile") != resource_doc.get("profile")
+                or _discovery_value(state).get("profile") != binding.get("profile")
+            ):
+                deny_reason = "profile_mismatch"
+            elif (
+                not isinstance(_discovery_value(state).get("adapter_version"), str)
+                or _discovery_value(state).get("adapter_version")
+                != entry["adapter_version"]
+                or (
+                    input_version is not None
+                    and input_version != entry["adapter_version"]
+                )
+            ):
+                deny_reason = "adapter_version_mismatch"
             else:
                 for evidence_kind in ("availability", "discovery"):
                     expires_at = (state.get(evidence_kind) or {}).get("expires_at")
@@ -395,9 +459,6 @@ class AdmissionService:
                     discovery = (state.get("discovery") or {}).get("value") or {}
                     if exact is not True or discovery.get("selection_supported") is not True:
                         deny_reason = "selection_unenforceable"
-                if deny_reason is None and payload.get("required_account") is not None:
-                    if binding.get("account") != payload["required_account"]:
-                        deny_reason = "account_mismatch"
                 if deny_reason is None:
                     advertised = (
                         ((state.get("discovery") or {}).get("value") or {}).get(

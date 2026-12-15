@@ -2,8 +2,8 @@
 
 Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 (P12-G merged). This turns divergences D1–D3 from
-[evidence rules](evidence-rules.md) into a testable target
-contract for future admission changes, against
+[evidence rules](evidence-rules.md) into a testable contract,
+implemented in admission by P12-M, against
 `src/factorist/admission.py` today and the pinned Allocist
 contract at `891abe31e53b21dc17904e3a9c2707d5ab9d2d12`
 (manifest): schema 0.1, algorithm 1; decision/binding fields per
@@ -39,14 +39,14 @@ not invented.
 
 | Field | Authority | Must agree with | Present in pinned contract / inputs? |
 | --- | --- | --- | --- |
-| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; today optional, D1) | `binding.account` and `resource.account` | Factorist payload only |
+| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; mandatory since P12-M, D1) | `binding.account` and `resource.account` | Factorist payload only |
 | Provider | Allocist binding, cross-checked to the resource document's `provider` | `resource.provider` | Both in pinned shapes |
 | Agent | Binding `agent` = resource document `agent` (today), and catalog entry exists for it | `resource.agent`, catalog key | Both |
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
 | Model ID | Binding `model` | `resource.model` | Both |
 | Selector | Binding `selector` | `resource.selector`, catalog `selector`, discovery `advertised` list | All present |
-| Profile | Binding `profile` | `resource.profile` and discovery `value.profile` (D3 checks today: neither) | All present in fixture shapes |
-| Adapter version | Operator catalog `adapter_version` | Discovery `value.adapter_version` (D3: unchecked today); the input agent entry's `adapter_version` when present | Catalog is operator config; discovery/input values are in the fixture shapes |
+| Profile | Binding `profile` | `resource.profile` and discovery `value.profile` (checked since P12-M) | All present in fixture shapes |
+| Adapter version | Operator catalog `adapter_version` | Discovery `value.adapter_version` (checked since P12-M); the input agent entry's `adapter_version` when present | Catalog is operator config; discovery/input values are in the fixture shapes |
 | Launcher / adapter executable | Operator catalog only (no binding counterpart) | — (recorded into admission) | Operator config |
 | Exact-selection enforcement | Resource `capabilities.exact_selection` **and** discovery `value.selection_supported` | Both must be `true` | Both present |
 
@@ -65,7 +65,7 @@ first. Missing/blank fields suppress equality checks that would
 double-report them.
 
 1. `approved_account_missing` — approved account absent, blank,
-   or non-string. (D1: today this is only checked when supplied.)
+   or non-string. (D1: mandatory since P12-M; absent denies before routing.)
 2. `binding_field_missing` — any required binding field
    (`resource`, `agent`, `model`, `selector`, `provider`,
    `account`, `profile`) absent, blank, or non-string.
@@ -128,26 +128,30 @@ with all four reasons reported in order. (The catalog-selector
 case necessarily moves selector, resource selector, and
 advertised together to isolate the catalog check.)
 
-## Existing behavior vs target
+## Product implementation (P12-M) vs prior behavior
 
-| Check | Today (`admission.py`) | Target (this spec) |
-| --- | --- | --- |
-| Approved account | Checked only if `required_account` supplied (D1 characterization test admits otherwise) | Mandatory; absent/blank denies |
-| Provider/model/profile vs resource | Not cross-checked (D2 characterization admits) | Deny with field-specific reasons |
-| Resource selector vs binding | Not compared (selector checked vs catalog/advertised) | Deny `resource_selector_mismatch` |
-| Discovery profile/adapter version | Not compared (D3) | Deny `profile_mismatch` / `adapter_version_mismatch` |
-| Agent vs resource, catalog selector, advertised, exact-selection | Checked | Retained with same reasons where they exist |
-| Denial side effects | Evaluation persisted, nothing reserved/launched, no fallback | Retained |
+Implemented in `AdmissionService.admit`: the approved account
+is mandatory before routing (`approved_account_missing`), and
+the Selected branch now denies `account_mismatch` (approved and
+resource account), `provider_mismatch`, `model_mismatch`,
+`resource_selector_mismatch`, `profile_mismatch`, and
+`adapter_version_mismatch`, with zero reservations on denial.
+Product check order is: approved-account presence (pre-routing),
+catalog completeness, catalog selector, approved account,
+resource identity, resource account, provider, model, resource
+selector, profile, adapter version, then the pre-existing
+freshness/selection/advertised checks — every denial reserves
+nothing and falls back to nothing, so overlapping mismatches
+deny under the first applicable product reason. The earlier characterization tests
+were updated in the same change to assert these denials
+(`test_absent_required_account_denied_before_routing`,
+`test_binding_mismatches_denied_account_first`,
+`test_provider_model_profile_resource_account_mismatches_denied`,
+`test_resource_selector_mismatch_denied`,
+`test_discovery_adapter_and_profile_mismatch_denied`); the
+test-only reference evaluator remains the specification oracle
+and is not imported by the product.
 
-Existing characterization tests
-(`test_binding_account_unchecked_without_required_account_characterization`,
-`test_resource_selector_not_crosschecked_characterization`,
-`test_discovery_adapter_version_mismatch_admitted_characterization`)
-remain as evidence of the current gaps; the reference evaluator
-asserts the opposite target outcome for the same shapes. When a
-future implementation closes D1–D3, those characterization tests
-must be updated in the same change — they pin current behavior,
-not desired behavior.
 
 ## Still unverified
 

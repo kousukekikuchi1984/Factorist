@@ -190,6 +190,7 @@ class ReconcileTestCase(unittest.TestCase):
                 "work_id": work_id,
                 "product_id": "factorist",
                 "allocist_input": FIXTURE,
+                "required_account": "acct",
             },
             NOW,
         )
@@ -367,6 +368,7 @@ class HeldReconcileTest(ReconcileTestCase):
                     "work_id": "W2",
                     "product_id": "factorist",
                     "allocist_input": FIXTURE,
+                    "required_account": "acct",
                 },
                 later,
             )
@@ -392,6 +394,7 @@ class HeldReconcileTest(ReconcileTestCase):
                     "work_id": "W2",
                     "product_id": "factorist",
                     "allocist_input": FIXTURE,
+                    "required_account": "acct",
                 },
                 later,
             )
@@ -422,6 +425,7 @@ class HeldReconcileTest(ReconcileTestCase):
                 "work_id": "W2",
                 "product_id": "factorist",
                 "allocist_input": FIXTURE,
+                "required_account": "acct",
             },
             later,
         )

@@ -94,12 +94,18 @@ class OperationsTest(VerificationTestCase):
                 "plan_id": plan["plan_id"],
                 "work_id": "W1",
                 "product_id": "factorist",
+                "required_account": "acct",
                 "allocist_input": {
                     "catalog_revision": "r1",
                     "evaluated_at": 100,
                     "resources": {
                         "A": {
                             "agent": "agent1",
+                            "provider": "vendor",
+                            "account": "acct",
+                            "model": "m",
+                            "selector": "demo/m",
+                            "profile": "isolated",
                             "capabilities": {"exact_selection": True},
                         }
                     },
@@ -110,6 +116,8 @@ class OperationsTest(VerificationTestCase):
                                 "discovery": {
                                     "expires_at": 110,
                                     "value": {
+                                        "profile": "isolated",
+                                        "adapter_version": "2.13.0",
                                         "selection_supported": True,
                                         "advertised": ["demo/m"],
                                     },

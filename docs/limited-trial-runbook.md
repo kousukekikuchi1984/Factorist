@@ -139,8 +139,9 @@ code.
 
 The offline evidence rules — mandatory enforcement evidence, the
 expected-vs-observed matrix, reconciliation mapping, usage-counter
-rules, stop rules, and the blocking divergences D1–D7 between the
-readiness rules and current product behavior — are defined in
+rules, stop rules, and the divergences between the readiness rules
+and current product behavior (D1–D3 implemented in admission by
+P12-M; D4–D7 still blocking) — are defined in
 [evidence rules](evidence-rules.md). The D1–D3 target contract
 (authority map, deterministic rejection reasons, model-vs-selector
 distinction) is specified in
