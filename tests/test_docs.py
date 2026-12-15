@@ -17,6 +17,7 @@ DOCS = [
     "docs/entitlement-evidence.md",
     "docs/product/trial.md",
     "docs/allowance-reservation.md",
+    "docs/route-identity-checks.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -408,6 +409,34 @@ class DocsTest(unittest.TestCase):
             self.assertIn(topic, lowered, topic)
         self.assertIn("target specification", lowered)
         self.assertIn("invented", lowered)
+
+    def test_route_identity_spec_covers_authorities_and_reasons(self):
+        text = read("docs/route-identity-checks.md")
+        lowered = text.lower()
+        for topic in [
+            "approved_account_missing",
+            "binding_field_missing",
+            "unsupported_binding",
+            "account_mismatch",
+            "resource_identity_mismatch",
+            "provider_mismatch",
+            "model_mismatch",
+            "resource_selector_mismatch",
+            "selector_mismatch",
+            "profile_mismatch",
+            "adapter_version_mismatch",
+            "selection_unenforceable",
+            "selector_not_advertised",
+            "model id",
+            "selector",
+            "no reservation",
+            "dispatch intent acted on",
+            "no fallback",
+            "characterization",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        self.assertIn("target specification", lowered)
+        self.assertIn("**not** an allocist contract field", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

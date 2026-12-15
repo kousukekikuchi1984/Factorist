@@ -170,6 +170,11 @@ tests):
   `adapter_version`/`profile` are not compared with the catalog
   entry or binding. Live procedure must verify, or the product
   must check it.
+  The target contract closing D1–D3 (authority map, deterministic
+  rejection reasons, model-vs-selector distinction, synthetic
+  single-field cases) is specified in
+  [route identity checks](route-identity-checks.md); it is not
+  yet product behavior.
 - **D4 — Report presence ≠ identity.** A report without
   `model_selection` currently completes with
   `identity_evidence: present`; `selected_before` is recorded but
