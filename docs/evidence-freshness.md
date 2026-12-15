@@ -102,7 +102,24 @@ dispatch, no fallback — the same posture as identity denials.
 | evaluation_time == admission_time | Not future; age 0 |
 | evaluation_time > admission_time | `future_evaluation` |
 
-## Existing behavior vs target
+## Product implementation (P12-N) vs prior behavior
+
+Implemented in `AdmissionService.admit` (required configured
+bound; per-kind evaluation at admission), `ExecutionService`
+(pre-dispatch revalidation when a bound is configured or
+freshness evidence is supplied; denial before workspace
+creation, launches stay 0, intent stays prepared for the
+never-started path), and the CLI (`--max-snapshot-age-seconds`
+on `admit`/`execute-attempt`; omitting it denies admission
+with `freshness_policy_missing`). The characterization tests
+were updated in the same change
+(`test_missing_expiry_evidence_denied`,
+`test_availability_value_not_ready_denied_despite_list`,
+`test_missing_policy_future_and_between_expiry_denied`,
+`test_cli_admit_requires_age_bound`,
+`test_freshness_expired_by_dispatch_denied_no_launch`).
+
+## Existing behavior (pre-P12-N) vs target
 
 | Check | Today (`admission.py`) | Target (this spec) |
 | --- | --- | --- |

@@ -151,7 +151,7 @@ def main(argv):
             approvals = ApprovalService(store)
             admission_service = AdmissionService(
                 store, AllocistAdapter(binaries["allocist"]), CATALOG
-            )
+            , max_snapshot_age_seconds=3600)
             store.create_request(
                 actor("os:carol"),
                 "cmd-create-r1",

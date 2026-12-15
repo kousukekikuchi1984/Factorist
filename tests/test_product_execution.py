@@ -200,7 +200,7 @@ class ExecutionTestCase(unittest.TestCase):
         self.store = RequestStore(self.db)
         self.addCleanup(self.store.close)
         self.approvals = ApprovalService(self.store)
-        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG)
+        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600)
         self.adapter_path = root / "codex-acp"
         self.adapter_path.write_text("#!/bin/sh\n", encoding="utf-8")
         self.adapter_path.chmod(0o755)
@@ -208,7 +208,8 @@ class ExecutionTestCase(unittest.TestCase):
             self.adapter_path, root / "launches.log"
         )
         self.service = ExecutionService(
-            self.store, self.fake, self.target, self.adapter_path, root / "workspaces"
+            self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
+            max_snapshot_age_seconds=3600,
         )
         self.prepare_plan_admission()
 
@@ -293,6 +294,11 @@ class ExecutionTestCase(unittest.TestCase):
             "expected_base_commit": self.base_commit,
             "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
             "allowed_paths": ["scripts/validate_manifest.py"],
+            "freshness_evidence": {
+                "evaluated_at": FIXTURE["evaluated_at"],
+                "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+            },
         }
         payload.update(overrides)
         return payload
@@ -471,6 +477,36 @@ class ExecutionTestCase(unittest.TestCase):
         self.assertIn("unknown_outcome", outcome["hold_reasons"])
         self.assertEqual(outcome["dispatcher_exit"], 2)
         self.assertIsNone(outcome["adapter_exit"])
+
+    def test_freshness_expired_by_dispatch_denied_no_launch(self):
+        # P12-N: evidence fresh at admission but expired by the
+        # later dispatch time denies before launch; the prepared
+        # intent remains for the never-started path, no attempt.
+        # Exactly at fixture expiry (age == bound, so not stale):
+        # expiry-at-admission is the isolating reason.
+        later = "2026-01-01T00:50:00Z"
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.execute(
+                self.actor(), "cmd-exec-stale-dispatch", self.execute_payload(), later
+            )
+        self.assertEqual(
+            ctx.exception.fields["reason"], "availability_expired_by_admission"
+        )
+        self.assertEqual(self.launches(), 0)
+        self.assertIsNone(self.store.find_attempt_by_work(self.plan_id, "W1"))
+
+    def test_missing_freshness_evidence_denied_when_bound_configured(self):
+        payload = self.execute_payload()
+        del payload["freshness_evidence"]
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.execute(
+                self.actor(), "cmd-exec-nofresh", payload, NOW
+            )
+        self.assertEqual(
+            ctx.exception.fields["reason"], "freshness_evidence_missing"
+        )
+        self.assertEqual(self.launches(), 0)
+        self.assertIsNone(self.store.find_attempt_by_work(self.plan_id, "W1"))
 
     def test_paused_denied_before_launch(self):
         self.admission.set_pause(self.actor(), "cmd-pause", "factorist", True, NOW)

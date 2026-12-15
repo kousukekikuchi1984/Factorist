@@ -184,6 +184,7 @@ def main(argv=None):
     admit_parser.add_argument("--command-id", required=True)
     admit_parser.add_argument("--payload-file", required=True)
     admit_parser.add_argument("--reason", default=None)
+    admit_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
     for flag in ("--allocist-bin", "--catalog-file"):
         admit_parser.add_argument(flag, default=argparse.SUPPRESS)
     for name in ("pause-product", "resume-product"):
@@ -224,6 +225,7 @@ def main(argv=None):
     execute_parser.add_argument("--command-id", required=True)
     execute_parser.add_argument("--payload-file", required=True)
     execute_parser.add_argument("--reason", default=None)
+    execute_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
     for flag in ("--delegist-bin", "--target-root", "--adapter-executable", "--workspaces-root"):
         execute_parser.add_argument(flag, default=argparse.SUPPRESS)
     show_attempt = sub.add_parser("show-attempt", help="show one attempt record")
@@ -446,7 +448,8 @@ def main(argv=None):
                 catalog = _load_payload_file(args.catalog_file)
                 _validate_catalog(catalog)
                 service = AdmissionService(
-                    store, AllocistAdapter(args.allocist_bin), catalog
+                    store, AllocistAdapter(args.allocist_bin), catalog,
+                    max_snapshot_age_seconds=args.max_snapshot_age_seconds,
                 )
                 admit_payload = _load_payload_file(args.payload_file)
                 outcome = service.admit(
@@ -471,6 +474,7 @@ def main(argv=None):
                 args.target_root,
                 args.adapter_executable,
                 args.workspaces_root,
+                max_snapshot_age_seconds=args.max_snapshot_age_seconds,
             )
             outcome = service.execute(
                 actor, args.command_id, _load_payload_file(args.payload_file), now,

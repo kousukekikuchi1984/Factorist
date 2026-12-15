@@ -50,6 +50,8 @@ class BlockedAdmissionTest(unittest.TestCase):
     def test_stale_facts_rejected(self):
         data = load_input()
         data["evaluated_at"] = 120  # evidence expires at 110
+        for kind in ("availability", "discovery"):
+            data["state"]["resources"]["A"][kind]["expires_at"] = 110
         with self.assertRaisesRegex(host.HostError, "stale facts"):
             host.admit(selected_decision(), data)
 

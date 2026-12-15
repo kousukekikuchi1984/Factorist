@@ -236,7 +236,7 @@ def main(argv):
         approvals = ApprovalService(store)
         admission_service = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         conversation = ConversationService(store, context)
         operations = OperationsService(store)
 
@@ -537,7 +537,7 @@ def main(argv):
         mapping_path.write_text(json.dumps(principals), encoding="utf-8")
         admission_service2 = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         try:
             admission_service2.admit(
                 actor("os:olga"),

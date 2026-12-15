@@ -194,22 +194,18 @@ tests):
   and the consolidated D1–D7 coverage table — is specified in
   [billing reconciliation](billing-reconciliation.md); it is not
   yet product behavior.
-- **D6 — Snapshot-age bound is opt-in and unset by the CLI.**
-  `stale_snapshot` only fires when `max_snapshot_age_seconds` is
-  configured (and only when age strictly exceeds it); the CLI does
-  not configure it. Live procedure must set and enforce a bound,
-  or the product must default one.
-- **D7 — Freshness/availability evidence is optional.** Missing
-  or non-numeric `expires_at` (or `evaluated_at`) timestamps skip
-  the stale check entirely, and the availability `value` is never
-  checked (only an operator-supplied `available_resources` list
-  is). Live procedure must
-  require present, in-bounds expiry evidence and a ready value,
-  or the product must deny when evidence is missing. The target
-  contract for D6–D7 (clocks, policy source, exact boundaries,
-  per-kind missing/stale/expired-by-admission reasons) is
-  specified in [evidence freshness](evidence-freshness.md); it is
-  not yet product behavior.
+- **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N).**
+  Admission now requires a configured finite bound
+  (`freshness_policy_missing` otherwise, CLI flag
+  `--max-snapshot-age-seconds`), judged strictly `>` as before.
+- **D7 — Freshness/availability evidence was optional (closed by P12-N).**
+  Missing/non-numeric expiry or evaluation timestamps now deny
+  per kind, availability must be `ready`, and expiry is judged
+  at admission (and again before dispatch) — an operator list
+  never substitutes. The contract for D6–D7 (clocks, policy
+  source, exact boundaries, per-kind reasons) is specified in
+  [evidence freshness](evidence-freshness.md); implemented in
+  admission/execution since P12-N.
 
 ## Offline validation procedure
 

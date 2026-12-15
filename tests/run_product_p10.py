@@ -159,7 +159,7 @@ def main(argv):
         approvals = ApprovalService(store)
         admission_service = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         policy_path = tmp / "contextist-policy.json"
         policy_path.write_text(
             json.dumps(

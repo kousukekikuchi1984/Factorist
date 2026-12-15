@@ -123,7 +123,7 @@ def main(argv):
 
         store = RequestStore(tmp / "requests.sqlite")
         approvals = ApprovalService(store)
-        service = AdmissionService(store, AllocistAdapter(binary), CATALOG)
+        service = AdmissionService(store, AllocistAdapter(binary), CATALOG, max_snapshot_age_seconds=3600)
         store.create_request(
             actor("os:carol"),
             "cmd-create-r1",
@@ -238,6 +238,8 @@ def main(argv):
 
         def stale(d):
             d.update(evaluated_at=120)
+            for kind in ("availability", "discovery"):
+                d["state"]["resources"]["A"][kind]["expires_at"] = 110
 
         stale_outcome = service.admit(
             olga, "cmd-stale", payload(allocist_input=mutated(stale)), NOW
@@ -274,7 +276,7 @@ def main(argv):
 
         store.close()
         reopened = RequestStore(tmp / "requests.sqlite")
-        service2 = AdmissionService(reopened, AllocistAdapter(binary), CATALOG)
+        service2 = AdmissionService(reopened, AllocistAdapter(binary), CATALOG, max_snapshot_age_seconds=3600)
         try:
             service2.admit(olga, "cmd-dup-after-restart", payload(), NOW)
             raise AssertionError("duplicate after restart admitted")
