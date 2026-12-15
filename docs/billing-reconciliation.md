@@ -37,8 +37,9 @@ For one attempt bundle the evaluator returns
 deterministic reasons, and unresolved reservations are preserved:
 
 - **Exactly one of each record.** Missing → `missing_record:<kind>`;
-  duplicates → `duplicate_record:<kind>`; non-dict records →
-  `malformed_record`. Cross-attempt detection spans the whole
+  duplicates → `duplicate_record:<kind>`; non-dict records or a
+  non-list records container → `malformed_record`.
+  Cross-attempt detection spans the whole
   bundle: more than one distinct attempt reference across *all*
   records (or versus the bundle attempt itself) →
   `cross_attempt_reuse`, reported once.

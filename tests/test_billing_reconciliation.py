@@ -403,7 +403,11 @@ class BillingReconciliationTest(unittest.TestCase):
         bundle["records"] = 5
         result = reconcile(bundle)
         self.assertEqual(result["status"], "unresolved")
-        self.assertIn("malformed_record", result["reasons"])
+        self.assertEqual(
+            result["reasons"],
+            ["malformed_record"]
+            + [f"missing_record:{kind}" for kind in KINDS],
+        )
 
     def test_billing_amount_and_status_must_be_measured(self):
         def mutate_amount(bundle):
