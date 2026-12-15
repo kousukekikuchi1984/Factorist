@@ -16,6 +16,7 @@ DOCS = [
     "docs/readiness-assessment.md",
     "docs/entitlement-evidence.md",
     "docs/product/trial.md",
+    "docs/allowance-reservation.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -379,6 +380,34 @@ class DocsTest(unittest.TestCase):
         self.assertIn("target specification", lowered)
         self.assertIn("charge", lowered)
         self.assertIn("requires external proof", lowered)
+
+    def test_allowance_reservation_spec_covers_model_and_boundaries(self):
+        text = read("docs/allowance-reservation.md")
+        lowered = text.lower()
+        for topic in [
+            "confirmed",
+            "outstanding",
+            "safe_remaining",
+            "headroom",
+            "warning threshold",
+            "hard_limit_exceeded",
+            "unknown_maximum_cost",
+            "unbounded_fallback",
+            "insufficient_capacity",
+            "unknown_effects_outstanding",
+            "duplicate_request_conflict",
+            "already_settled",
+            "actor_mismatch",
+            "effects_unknown",
+            "overrun",
+            "rollover",
+            "never silently resets",
+            "allocist remains",
+            "no production ledger",
+        ]:
+            self.assertIn(topic, lowered, topic)
+        self.assertIn("target specification", lowered)
+        self.assertIn("invented", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:

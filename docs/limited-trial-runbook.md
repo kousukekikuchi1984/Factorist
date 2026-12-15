@@ -114,6 +114,13 @@ code.
   a fresh written approval, never a silent retry.
 - Reconciliation cadence: after every attempt (see
   [Reconciliation](#reconciliation)), not only at trial end.
+- How a bounded operation would be sized against a shared
+  allowance — confirmed vs outstanding amounts, warning/hard
+  thresholds with exact boundaries, duplicate/contention handling,
+  unknown-effect retention, rollover, and exactly-once settlement
+  — is specified as an offline reference model in
+  [allowance reservation](allowance-reservation.md). No production
+  ledger enforces it today.
 
 ### Destinations
 
