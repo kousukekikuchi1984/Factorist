@@ -26,7 +26,8 @@ def _ident(value, default_namespace="selector"):
         raw = value.get("value")
         if not isinstance(raw, str) or not raw.strip():
             return None
-        return raw, value.get("namespace") or default_namespace
+        namespace = value.get("namespace")
+        return raw, default_namespace if namespace is None else namespace
     if isinstance(value, str) and value.strip():
         return value, default_namespace
     return None
@@ -261,6 +262,14 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         report["provider_observation"] = {"value": "vendor", "namespace": None}
         verdict, reasons = self.verdict(report)
         self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+        # Other falsy namespaces are explicit (malformed) namespaces,
+        # not absent ones: they classify incompatible, not defaulted.
+        report = complete_report()
+        report["provider_observation"] = {"value": "vendor", "namespace": ""}
+        verdict, reasons = self.verdict(report)
+        self.assertEqual(
+            (verdict, reasons), ("insufficient_evidence", ["incompatible_namespace"])
+        )
 
     def test_contradictory_and_malformed_reports_are_insufficient(self):
         report = complete_report()
