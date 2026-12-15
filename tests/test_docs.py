@@ -465,7 +465,7 @@ class DocsTest(unittest.TestCase):
         ]:
             self.assertIn(topic, lowered, topic)
         self.assertIn("target specification", lowered)
-        self.assertIn("no real policy value is specified", lowered)
+        self.assertIn("no value is endorsed here", lowered)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
