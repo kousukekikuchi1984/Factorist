@@ -7,7 +7,7 @@ model discovery, or provider probe is involved, and provider
 enforcement remains unverified.** These rules state what evidence
 would justify admitting a route in a future, separately authorized
 trial, and what the product actually checks today. Differences
-not yet implemented are named **blockers** (D4–D7 below; D1–D3
+not yet implemented are named **blockers** (D4–D5 below; D1–D3
 were implemented in admission by P12-M) for live readiness —
 existing product checks are not weakened to make the matrix pass.
 

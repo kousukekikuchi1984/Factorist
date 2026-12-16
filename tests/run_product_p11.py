@@ -360,6 +360,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["scripts/validate_manifest.py", "greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Implement the manifest summary feature.\n",
             },
             NOW,
@@ -604,6 +609,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Write the greeting file.\n",
                 "timeout_seconds": 3,
             },

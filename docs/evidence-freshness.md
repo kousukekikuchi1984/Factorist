@@ -38,9 +38,9 @@ and treat Allocist timestamps as untrusted input.
 - Target: the policy is **required** and must be a true
   `int` ≥ 0 (booleans and floats — even integral ones — are
   rejected). Missing/invalid configuration denies
-  `freshness_policy_missing` (fail closed). Today no production
-  caller configures it (neither the CLI nor the operations
-  service passes the bound) and the check is disabled (D6).
+  `freshness_policy_missing` (fail closed). Before P12-N no production
+  caller configured it (neither the CLI nor the operations
+  service passed the bound) and the check was disabled (D6).
 - Age is `admission_time − evaluation_time`. Deny
   `stale_snapshot` iff `age > max_age`: exactly at the bound
   (`age == max_age`) is admissible, matching today's strict
@@ -60,7 +60,7 @@ availability `value` still report).
 3. `evaluation_time_invalid` — evaluation time missing,
    non-numeric, boolean, non-finite, or negative.
 4. `future_evaluation` — evaluation time > admission time.
-   (Today unchecked: negative age silently passes.)
+   (Before P12-N unchecked: negative age silently passed.)
 5. `stale_snapshot` — age > max_age.
 6. `availability_evidence_missing` — availability entry absent
    or malformed.

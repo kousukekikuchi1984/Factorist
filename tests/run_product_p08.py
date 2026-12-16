@@ -338,6 +338,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": allowed,
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Implement the manifest summary feature.\n",
             }
             return store, service, verifier, actor, payload, launch_log, real_adapter
