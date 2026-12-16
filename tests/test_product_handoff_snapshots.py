@@ -212,7 +212,7 @@ class HandoffSnapshotTest(VerificationTestCase):
             "sha256:new-tree",
         )
 
-    def test_cross_product_create_replay_is_uniform_not_found(self):
+    def test_cross_product_create_digest_mismatch_denied(self):
         self._accepted_w1()
         snapshot = self.build()
         # A principal scoped to another product (same read op)

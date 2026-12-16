@@ -360,6 +360,7 @@ class HandoffService:
             "execution": content["execution"],
             "verification": content["verification"],
             "acceptance": content["acceptance"],
+            "observations": content["observations"],
             "sources": content["sources"],
             "artifact_status": content["artifact_status"],
             "checkpoint": content["checkpoint"],

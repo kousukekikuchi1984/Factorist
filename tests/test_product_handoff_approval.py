@@ -198,7 +198,9 @@ class HandoffApprovalTest(VerificationTestCase):
             if entry["external_id"] == "os:owner":
                 entry["revoked"] = True
         self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
-        with self.assertRaises(Exception):
+        from factorist.store import GrantRevoked
+
+        with self.assertRaises(GrantRevoked):
             self._decide(snapshot)
 
     def test_reason_required(self):

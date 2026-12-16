@@ -1780,9 +1780,7 @@ class RequestStore:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
             raise self._deny(actor, f"snapshot:{str(digest)[:16]}", now, exc) from exc
-        import hashlib as _hashlib
-
-        recomputed = _hashlib.sha256(
+        recomputed = hashlib.sha256(
             json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         ).hexdigest()
         if recomputed != digest:
@@ -1863,6 +1861,12 @@ class RequestStore:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
             raise self._deny(actor, f"snapshot:{snapshot_id}", now, exc) from exc
+        snapshot = self._conn.execute(
+            "SELECT product_id FROM handoff_snapshots WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+        if snapshot is None or snapshot["product_id"] not in actor.products:
+            return None
         row = self._conn.execute(
             "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"
             " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
