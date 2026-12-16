@@ -56,8 +56,29 @@ upstream changes never rewrite history. Full revision ids
 (64-hex Delegist pins, plan revisions, source revisions,
 Contextist head) are preserved verbatim.
 
-Schema v16 adds only the `handoff_snapshots` table (additive
-migration); pre-existing rows and held attempts are untouched.
+Schema v16 adds the `handoff_snapshots` table and v17 the
+`handoff_approvals` table (both additive migrations);
+pre-existing rows and held attempts are untouched.
+
+## Read grants (P12-U, schema v18)
+
+`issue_handoff_grant` creates a scoped, expiring read grant
+only under a current approved decision for the exact
+digest/recipient; `revoke_handoff_grant` ends it explicitly.
+Every granted read revalidates, in order: the reader's own
+grant status, recipient/digest binding, revocation, the
+configured expiry instant (exact expiry denies), and parent
+authority (the grant's approval must still be the latest
+decision). Evaluation completion — an acceptance for the
+snapshot's work — also ends access. There is no automatic
+renewal: regranting after expiry/revocation requires a newer
+owner decision than the one the dead grant was issued under.
+Allowed reads append a minimal-metadata fact (snapshot +
+recipient digest only, never content); denials are audit-only
+and indistinguishable (missing, foreign, and ungranted
+snapshots all read as access denied). Retention of the
+snapshot row is independent of reader access. Transport and
+identity binding for external readers belong to P12-V.
 
 ## Owner approval (P12-T, schema v17)
 

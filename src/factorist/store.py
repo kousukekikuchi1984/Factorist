@@ -722,6 +722,24 @@ CREATE TRIGGER IF NOT EXISTS handoff_approvals_no_update BEFORE UPDATE ON handof
 BEGIN SELECT RAISE(ABORT, 'handoff approvals are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS handoff_approvals_no_delete BEFORE DELETE ON handoff_approvals
 BEGIN SELECT RAISE(ABORT, 'handoff approvals are immutable'); END;
+CREATE TABLE IF NOT EXISTS handoff_grants (
+    grant_row_id TEXT PRIMARY KEY,
+    snapshot_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    recipient_principal_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL,
+    issued_by TEXT NOT NULL,
+    issuer_kind TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -759,9 +777,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 17:
+        if existing_version > 18:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 17"
+                f"store schema version {existing_version} is newer than supported version 18"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -774,8 +792,8 @@ class RequestStore:
         self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 17:
-            self._conn.execute("PRAGMA user_version=17")
+        if version < 18:
+            self._conn.execute("PRAGMA user_version=18")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -1072,6 +1090,12 @@ class RequestStore:
                 "request_id", "product_id", "recipient_principal_id",
                 "decision", "expected_version", "approver_id",
                 "approver_kind", "reason", "grant_id", "created_at",
+            },
+            "handoff_grants": {
+                "grant_row_id", "snapshot_id", "digest", "work_id", "plan_id",
+                "request_id", "product_id", "recipient_principal_id",
+                "approval_id", "issued_by", "issuer_kind", "expires_at",
+                "revoked_at", "revoke_reason", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -2058,6 +2082,386 @@ class RequestStore:
                 "expected_version": expected,
                 "approver_id": actor.principal_id,
                 "replayed": False,
+            }
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    # -- Handoff read grants (P12-U) ------------------------------------
+    # A grant is scoped to (snapshot digest, product, work,
+    # recipient) and parented on one specific approval row. It
+    # expires at the earliest of its configured lifetime, explicit
+    # revocation, supersession/rejection of the parent approval,
+    # or completion of the underlying evaluation (an acceptance
+    # for the work). There is no automatic renewal: regranting
+    # after expiry/revocation requires a newer owner decision.
+
+    def _handoff_participants(self, conn, snapshot):
+        participants = {snapshot["created_by"]}
+        plan_row = conn.execute(
+            "SELECT created_by FROM plans WHERE plan_id = ?", (snapshot["plan_id"],)
+        ).fetchone()
+        if plan_row is not None:
+            participants.add(plan_row["created_by"])
+        for row in conn.execute(
+            "SELECT DISTINCT launched_by AS pid FROM attempts"
+            " WHERE plan_id = ? AND work_id = ?"
+            " UNION SELECT DISTINCT verified_by FROM verifications v"
+            " JOIN attempts a ON a.attempt_id = v.attempt_id"
+            " WHERE a.plan_id = ? AND a.work_id = ?"
+            " UNION SELECT DISTINCT accepted_by FROM acceptances ac"
+            " JOIN attempts a ON a.attempt_id = ac.attempt_id"
+            " WHERE a.plan_id = ? AND a.work_id = ?",
+            (
+                snapshot["plan_id"], snapshot["work_id"],
+                snapshot["plan_id"], snapshot["work_id"],
+                snapshot["plan_id"], snapshot["work_id"],
+            ),
+        ).fetchall():
+            if row["pid"]:
+                participants.add(row["pid"])
+        return participants
+
+    def issue_handoff_grant(self, actor, command_id, payload, now, reason=None):
+        def _deny_now(exc):
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
+
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("grant payload must be an object")
+            snapshot_id = payload.get("snapshot_id")
+            recipient_raw = payload.get("recipient_principal_id")
+            recipient = recipient_raw.strip() if isinstance(recipient_raw, str) else None
+            if not (isinstance(snapshot_id, str) and snapshot_id.strip()):
+                raise InvalidPayload("payload.snapshot_id is required")
+            if not recipient or len(recipient) > 256 or any(c.isspace() for c in recipient):
+                raise AdmissionDenied(
+                    "handoff recipient must be a canonical principal id",
+                    reason="handoff_recipient_missing",
+                )
+            expires_epoch = parse_time(payload.get("expires_at")).timestamp() if payload.get("expires_at") else None
+            if expires_epoch is None or expires_epoch <= parse_time(now).timestamp():
+                raise AdmissionDenied(
+                    "handoff grant expiry must be in the future",
+                    reason="handoff_expiry_invalid",
+                )
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                grant_id = f"hgrant-{seen['outcome_sequence']}"
+                row = conn.execute(
+                    "SELECT * FROM handoff_grants WHERE grant_row_id = ?", (grant_id,)
+                ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(NotFound(f"handoff grant {grant_id} not found"))
+                conn.execute("COMMIT")
+                return {**dict(row), "replayed": True}
+            snapshot = conn.execute(
+                "SELECT * FROM handoff_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()
+            if snapshot is None or snapshot["product_id"] not in actor.products:
+                conn.execute("ROLLBACK")
+                raise _deny_now(NotFound(f"handoff snapshot {snapshot_id} not found"))
+            try:
+                authorize(actor, "approve_handoff", snapshot["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise _deny_now(exc) from exc
+            if payload.get("digest") != snapshot["digest"]:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "grant digest does not match the snapshot",
+                        reason="handoff_digest_mismatch",
+                    )
+                )
+            if actor.principal_id in self._handoff_participants(conn, snapshot) or recipient == actor.principal_id:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "a work participant cannot issue a handoff grant",
+                        reason="self_approval",
+                    )
+                )
+            latest = conn.execute(
+                "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"
+                " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
+                (snapshot_id,),
+            ).fetchone()
+            if (
+                latest is None
+                or latest["decision"] != "approved"
+                or latest["recipient_principal_id"] != recipient
+                or latest["digest"] != snapshot["digest"]
+            ):
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "no current approved handoff decision for this recipient",
+                        reason="handoff_not_approved",
+                    )
+                )
+            active = conn.execute(
+                "SELECT grant_row_id FROM handoff_grants WHERE snapshot_id = ?"
+                " AND recipient_principal_id = ? AND revoked_at IS NULL"
+                " AND expires_at > ?",
+                (snapshot_id, recipient, now_s),
+            ).fetchone()
+            if active is not None:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "an active handoff grant already exists for this recipient",
+                        reason="handoff_grant_active",
+                    )
+                )
+            prior = conn.execute(
+                "SELECT approval_id FROM handoff_grants WHERE snapshot_id = ?"
+                " AND recipient_principal_id = ?"
+                " ORDER BY CAST(substr(grant_row_id, 8) AS INTEGER) DESC LIMIT 1",
+                (snapshot_id, recipient),
+            ).fetchone()
+            if prior is not None and prior["approval_id"] == latest["approval_id"]:
+                # Regrant after expiry/revocation needs a *newer*
+                # owner decision than the one the dead grant used.
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "regrant requires a fresh owner authorization",
+                        reason="fresh_authorization_required",
+                    )
+                )
+            sequence = self._next_fact_seq(conn)
+            grant_row_id = f"hgrant-{sequence}"
+            conn.execute(
+                "INSERT INTO handoff_grants (grant_row_id, snapshot_id, digest,"
+                " work_id, plan_id, request_id, product_id, recipient_principal_id,"
+                " approval_id, issued_by, issuer_kind, expires_at, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    grant_row_id, snapshot_id, snapshot["digest"],
+                    snapshot["work_id"], snapshot["plan_id"], snapshot["request_id"],
+                    snapshot["product_id"], recipient, latest["approval_id"],
+                    actor.principal_id, actor.kind, format_time(payload["expires_at"]),
+                    actor.grant_id, now_s,
+                ),
+            )
+            fact_sequence = self._append_fact(
+                conn, request_id=snapshot["request_id"], kind="handoff_grant_issued",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=grant_row_id,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal handoff grant sequence mismatch")
+            self._ledger_insert(
+                conn, actor, command_id, digest, snapshot["request_id"], 1, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {
+                "grant_row_id": grant_row_id,
+                "snapshot_id": snapshot_id,
+                "digest": snapshot["digest"],
+                "recipient_principal_id": recipient,
+                "approval_id": latest["approval_id"],
+                "expires_at": format_time(payload["expires_at"]),
+                "replayed": False,
+            }
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    def revoke_handoff_grant(self, actor, command_id, payload, now, reason=None):
+        def _deny_now(exc):
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
+
+        try:
+            self._validate_command_id(command_id)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("revoke payload must be an object")
+            grant_row_id = payload.get("grant_row_id")
+            if not (isinstance(grant_row_id, str) and grant_row_id.strip()):
+                raise InvalidPayload("payload.grant_row_id is required")
+            if not (isinstance(reason, str) and reason.strip()):
+                raise AdmissionDenied(
+                    "revocation requires an auditable reason",
+                    reason="handoff_reason_missing",
+                )
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                row = conn.execute(
+                    "SELECT * FROM handoff_grants WHERE grant_row_id = ?",
+                    (grant_row_id,),
+                ).fetchone()
+                conn.execute("COMMIT")
+                return {**(dict(row) if row else {}), "replayed": True}
+            row = conn.execute(
+                "SELECT * FROM handoff_grants WHERE grant_row_id = ?",
+                (grant_row_id,),
+            ).fetchone()
+            if row is None or row["product_id"] not in actor.products:
+                conn.execute("ROLLBACK")
+                raise _deny_now(NotFound(f"handoff grant {grant_row_id} not found"))
+            try:
+                authorize(actor, "approve_handoff", row["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise _deny_now(exc) from exc
+            if row["revoked_at"] is None:
+                conn.execute(
+                    "UPDATE handoff_grants SET revoked_at = ?, revoke_reason = ?"
+                    " WHERE grant_row_id = ?",
+                    (now_s, reason, grant_row_id),
+                )
+            sequence = self._next_fact_seq(conn)
+            fact_sequence = self._append_fact(
+                conn, request_id=row["request_id"], kind="handoff_grant_revoked",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=grant_row_id,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal handoff revoke sequence mismatch")
+            self._ledger_insert(
+                conn, actor, command_id, digest, row["request_id"], 2, sequence
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            updated = conn.execute(
+                "SELECT * FROM handoff_grants WHERE grant_row_id = ?", (grant_row_id,)
+            ).fetchone()
+            return {**dict(updated), "replayed": False}
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    def read_handoff_snapshot_granted(self, actor, snapshot_id, now, offset=0, limit=None):
+        """Authorized snapshot read for the grant recipient only.
+
+        Every call revalidates the actor's own grant status, the
+        grant row (recipient, digest, expiry, revocation), the
+        parent approval (still the latest decision), and that the
+        underlying evaluation has not completed (no acceptance
+        for the snapshot's attempts yet). Allowed reads append a
+        minimal-metadata fact; denied reads are audit-only. No
+        snapshot content is returned on denial, and foreign
+        snapshots are indistinguishable from missing ones.
+        """
+        def _deny_now(exc):
+            return self._deny(actor, f"handoff-read:{snapshot_id}", now, exc)
+
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        if not (isinstance(offset, int) and not isinstance(offset, bool) and offset >= 0):
+            raise _deny_now(InvalidPayload("offset must be a non-negative integer"))
+        if limit is not None and not (
+            isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
+        ):
+            raise _deny_now(InvalidPayload("limit must be a positive integer"))
+        now_epoch = parse_time(now).timestamp()
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            snapshot = conn.execute(
+                "SELECT * FROM handoff_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()
+            def _refuse(reason):
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied("handoff access denied", reason=reason)
+                )
+
+            if snapshot is None or snapshot["product_id"] not in actor.products:
+                _refuse("handoff_access_denied")
+            grant = conn.execute(
+                "SELECT * FROM handoff_grants WHERE snapshot_id = ?"
+                " AND recipient_principal_id = ?"
+                " ORDER BY CAST(substr(grant_row_id, 8) AS INTEGER) DESC LIMIT 1",
+                (snapshot_id, actor.principal_id),
+            ).fetchone()
+            if grant is None:
+                _refuse("handoff_access_denied")
+            if grant["revoked_at"] is not None:
+                _refuse("grant_revoked")
+            if now_epoch >= parse_time(grant["expires_at"]).timestamp():
+                _refuse("grant_expired")
+            latest = conn.execute(
+                "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"
+                " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
+                (snapshot_id,),
+            ).fetchone()
+            if (
+                latest is None
+                or latest["approval_id"] != grant["approval_id"]
+                or latest["decision"] != "approved"
+                or latest["recipient_principal_id"] != actor.principal_id
+                or latest["digest"] != snapshot["digest"]
+                or grant["digest"] != snapshot["digest"]
+            ):
+                _refuse("parent_authority_lost")
+            accepted = conn.execute(
+                "SELECT acceptance_id FROM acceptances ac"
+                " JOIN attempts a ON a.attempt_id = ac.attempt_id"
+                " WHERE a.plan_id = ? AND a.work_id = ? LIMIT 1",
+                (snapshot["plan_id"], snapshot["work_id"]),
+            ).fetchone()
+            if accepted is not None:
+                _refuse("evaluation_complete")
+            content = json.loads(snapshot["content_json"])
+            if limit is not None:
+                page = content["execution"][offset:offset + limit]
+                total = len(content["execution"])
+                content = {**content, "execution": page}
+            else:
+                total = len(content["execution"])
+            sequence = self._next_fact_seq(conn)
+            self._append_fact(
+                conn, request_id=snapshot["request_id"], kind="handoff_access_granted",
+                actor=actor, command_id=f"handoff-read:{snapshot_id}",
+                digest=payload_digest({"snapshot_id": snapshot_id, "recipient": actor.principal_id}, 0),
+                before=0, after=0, reason=None, now_s=format_time(now),
+                entity_id=grant["grant_row_id"],
+            )
+            conn.execute("COMMIT")
+            return {
+                "snapshot_id": snapshot_id,
+                "digest": snapshot["digest"],
+                "content": content,
+                "grant_row_id": grant["grant_row_id"],
+                "page": {"offset": offset, "limit": limit, "total": total},
             }
         except BaseException:
             if conn.in_transaction:

@@ -1,0 +1,287 @@
+"""P12-U: expiring, revocable handoff read grants (offline tests)."""
+
+import hashlib
+import json
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.handoff import HandoffService  # noqa: E402
+from factorist.store import AdmissionDenied  # noqa: E402
+from test_product_verification import NOW, VerificationTestCase, patched_validator  # noqa: E402
+
+EXPIRES = "2027-01-01T00:00:00Z"
+
+
+class HandoffGrantTest(VerificationTestCase):
+    def setUp(self):
+        super().setUp()
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        doc["principals"].append(
+            {
+                "external_id": "os:owner",
+                "principal_id": "owner",
+                "kind": "human",
+                "grant_id": "grant-owner",
+                "operations": ["read_request", "approve_handoff"],
+                "products": ["factorist"],
+                "expires_at": "2030-01-01T00:00:00Z",
+                "revoked": False,
+            }
+        )
+        doc["principals"].append(
+            {
+                "external_id": "os:reader",
+                "principal_id": "reader",
+                "kind": "human",
+                "grant_id": "grant-reader",
+                "operations": ["read_request"],
+                "products": ["factorist"],
+                "expires_at": "2030-01-01T00:00:00Z",
+                "revoked": False,
+            }
+        )
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+        self.handoff = HandoffService(self.store)
+
+    def _approved_snapshot(self, accept=True):
+        outcome = self.execute({"scripts/validate_manifest.py": patched_validator()})
+        self.assertEqual(outcome["state"], "completed", outcome)
+        verification = self.verify(outcome["attempt_id"])
+        snapshot = self.handoff.build_snapshot(
+            self.actor("os:olga"), {"request_id": "R1", "work_id": "W1"}, NOW
+        )
+        if accept:
+            self.acceptance.accept_and_sync(
+                self.actor("os:rhea"),
+                "cmd-accept-u",
+                outcome["attempt_id"],
+                verification["verification_id"],
+                NOW,
+            )
+        approval = self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-approve-u",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 0,
+                "decision": "approved",
+            },
+            NOW,
+            "Approved for replacement handoff",
+        )
+        return outcome, verification, snapshot, approval
+
+    def _issue(self, snapshot, command_id="cmd-grant-1", expires=EXPIRES):
+        return self.handoff.issue_grant(
+            self.actor("os:owner"),
+            command_id,
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expires_at": expires,
+            },
+            NOW,
+        )
+
+    def test_timeline_approval_alone_denies_then_grant_allows(self):
+        # Snapshot built before acceptance completes the evaluation.
+        _outcome, _verification, snapshot, _approval = self._approved_snapshot(accept=False)
+        # Approval alone grants nothing.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "handoff_access_denied")
+        grant = self._issue(snapshot)
+        self.assertEqual(grant["recipient_principal_id"], "reader")
+        read = self.handoff.read_granted(
+            self.actor("os:reader"), snapshot["snapshot_id"], NOW, offset=0, limit=1
+        )
+        self.assertEqual(read["digest"], snapshot["digest"])
+        self.assertEqual(read["page"]["total"], 1)
+        self.assertEqual(read["content"]["execution"][0]["attempt_id"], _outcome["attempt_id"])
+        # A different principal has no grant for this snapshot.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:rhea"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "handoff_access_denied")
+
+    def test_exact_expiry_denies(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        self._issue(snapshot, expires="2026-06-01T00:00:00Z")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(
+                self.actor("os:reader"), snapshot["snapshot_id"], "2026-06-01T00:00:00Z"
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "grant_expired")
+
+    def test_evaluation_completion_ends_access(self):
+        outcome, verification, snapshot, _approval = self._approved_snapshot(accept=False)
+        self._issue(snapshot)
+        read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(read["digest"], snapshot["digest"])
+        self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-u-complete",
+            outcome["attempt_id"],
+            verification["verification_id"],
+            NOW,
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "evaluation_complete")
+
+    def test_revocation_and_fresh_authorization_for_regrant(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        grant = self._issue(snapshot)
+        revoked = self.handoff.revoke_grant(
+            self.actor("os:owner"),
+            "cmd-revoke-1",
+            {"grant_row_id": grant["grant_row_id"]},
+            NOW,
+            "Recipient changed",
+        )
+        self.assertIsNotNone(revoked["revoked_at"])
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "grant_revoked")
+        # Same approval cannot regrant; a fresh owner decision is required.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._issue(snapshot, command_id="cmd-grant-2")
+        self.assertEqual(ctx.exception.fields["reason"], "fresh_authorization_required")
+        self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-reapprove",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "approved",
+            },
+            NOW,
+            "Re-approved after revocation review",
+        )
+        grant2 = self._issue(snapshot, command_id="cmd-grant-3")
+        self.assertNotEqual(grant2["grant_row_id"], grant["grant_row_id"])
+        read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(read["grant_row_id"], grant2["grant_row_id"])
+
+    def test_superseding_rejection_kills_parent_authority(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        self._issue(snapshot)
+        self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-reject-u",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "rejected",
+            },
+            NOW,
+            "Scope changed; do not disclose",
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "parent_authority_lost")
+
+    def test_restart_preserves_grant_and_pagination_rechecks(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        grant = self._issue(snapshot)
+        from factorist.store import RequestStore
+
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        service = HandoffService(reopened)
+        read = service.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(read["grant_row_id"], grant["grant_row_id"])
+        # Revoke, then a paginated second page is denied too.
+        service.revoke_grant(
+            self.actor("os:owner"),
+            "cmd-revoke-restart",
+            {"grant_row_id": grant["grant_row_id"]},
+            NOW,
+            "Restart revocation check",
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            service.read_granted(
+                self.actor("os:reader"), snapshot["snapshot_id"], NOW, offset=1, limit=1
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "grant_revoked")
+
+    def test_concurrent_revoke_final_state_denied(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        grant = self._issue(snapshot)
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def do_revoke():
+            from factorist.store import RequestStore
+
+            store = RequestStore(self.db)
+            try:
+                barrier.wait(timeout=10)
+                HandoffService(store).revoke_grant(
+                    self.actor("os:owner"),
+                    "cmd-revoke-race",
+                    {"grant_row_id": grant["grant_row_id"]},
+                    NOW,
+                    "Concurrent revocation",
+                )
+                outcomes.append("revoked")
+            finally:
+                store.close()
+
+        def do_read():
+            from factorist.store import RequestStore
+
+            store = RequestStore(self.db)
+            try:
+                barrier.wait(timeout=10)
+                result = HandoffService(store).read_granted(
+                    self.actor("os:reader"), snapshot["snapshot_id"], NOW
+                )
+                outcomes.append(("read", result["digest"]))
+            except AdmissionDenied as exc:
+                outcomes.append(("denied", exc.fields["reason"]))
+            finally:
+                store.close()
+
+        threads = [threading.Thread(target=do_revoke), threading.Thread(target=do_read)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in threads))
+        # Final state is deterministically denied regardless of order.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "grant_revoked")
+
+    def test_non_owner_cannot_issue_grant(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        with self.assertRaises(Exception):
+            self.handoff.issue_grant(
+                self.actor("os:rhea"),
+                "cmd-grant-nonowner",
+                {
+                    "snapshot_id": snapshot["snapshot_id"],
+                    "digest": snapshot["digest"],
+                    "recipient_principal_id": "reader",
+                    "expires_at": EXPIRES,
+                },
+                NOW,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -368,6 +368,19 @@ class HandoffService:
             "latest_decision": self.store.latest_handoff_decision(actor, snapshot_id, now),
         }
 
+    def issue_grant(self, actor, command_id, payload, now, reason=None):
+        """Issue a scoped read grant under a current approval (P12-U)."""
+        return self.store.issue_handoff_grant(actor, command_id, payload, now, reason)
+
+    def revoke_grant(self, actor, command_id, payload, now, reason):
+        return self.store.revoke_handoff_grant(actor, command_id, payload, now, reason)
+
+    def read_granted(self, actor, snapshot_id, now, offset=0, limit=None):
+        """Recipient-only snapshot read; reauthorized on every call."""
+        return self.store.read_handoff_snapshot_granted(
+            actor, snapshot_id, now, offset=offset, limit=limit
+        )
+
     def decide_snapshot(self, actor, command_id, payload, now, reason):
         """Record an owner approve/reject decision (P12-T).
 

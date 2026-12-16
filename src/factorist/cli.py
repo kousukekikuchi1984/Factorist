@@ -270,6 +270,24 @@ def main(argv=None):
     )
     reconcile_billing.add_argument("--command-id", required=True)
     reconcile_billing.add_argument("--attempt-id", required=True)
+    issue_grant = sub.add_parser(
+        "issue-handoff-grant", help="issue a scoped handoff read grant"
+    )
+    issue_grant.add_argument("--command-id", required=True)
+    issue_grant.add_argument("--payload-file", required=True)
+    issue_grant.add_argument("--reason", default=None)
+    revoke_grant = sub.add_parser(
+        "revoke-handoff-grant", help="revoke a handoff read grant"
+    )
+    revoke_grant.add_argument("--command-id", required=True)
+    revoke_grant.add_argument("--grant-row-id", required=True)
+    revoke_grant.add_argument("--reason", required=True)
+    read_handoff = sub.add_parser(
+        "read-handoff-snapshot", help="read an approved snapshot under a grant"
+    )
+    read_handoff.add_argument("--snapshot-id", required=True)
+    read_handoff.add_argument("--offset", type=int, default=0)
+    read_handoff.add_argument("--limit", type=int, default=None)
 
     verify_parser = sub.add_parser("verify-attempt", help="run the protected oracle on an attempt")
     verify_parser.add_argument("--command-id", required=True)
@@ -578,6 +596,27 @@ def main(argv=None):
                     outcome = service.sync_acceptance(actor, args.acceptance_id, now)
                     if outcome.get("synced") is False:
                         outcome = {**outcome, "ok": False}
+        elif args.command == "issue-handoff-grant":
+            from .handoff import HandoffService
+
+            outcome = HandoffService(store).issue_grant(
+                actor, args.command_id, _load_payload_file(args.payload_file), now,
+                reason=args.reason,
+            )
+        elif args.command in ("revoke-handoff-grant", "read-handoff-snapshot"):
+            from .handoff import HandoffService
+
+            handoff = HandoffService(store)
+            if args.command == "revoke-handoff-grant":
+                outcome = handoff.revoke_grant(
+                    actor, args.command_id,
+                    {"grant_row_id": args.grant_row_id}, now, args.reason,
+                )
+            else:
+                outcome = handoff.read_granted(
+                    actor, args.snapshot_id, now,
+                    offset=args.offset, limit=args.limit,
+                )
         elif args.command == "record-reconciliation-evidence":
             outcome = store.record_reconciliation_evidence(
                 actor, args.command_id, _load_payload_file(args.payload_file), now,
