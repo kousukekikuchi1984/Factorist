@@ -21,6 +21,7 @@ DOCS = [
     "docs/evidence-freshness.md",
     "docs/model-identity-verdict.md",
     "docs/billing-reconciliation.md",
+    "docs/handoff-snapshots.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
@@ -526,6 +527,22 @@ class DocsTest(unittest.TestCase):
             self.assertIn(topic, lowered, topic)
         self.assertIn("target specification", lowered)
         self.assertIn("fictional", lowered)
+
+    def test_handoff_snapshot_spec_covers_allowlist_and_immutability(self):
+        text = read("docs/handoff-snapshots.md")
+        lowered = text.lower()
+        for topic in [
+            "allowlist",
+            "content-addressed",
+            "immutable",
+            "unresolved",
+            "no reader access",
+            "chat",
+            "prompts",
+            "full revision",
+            "schema v16",
+        ]:
+            self.assertIn(topic, lowered, topic)
 
     def test_no_personal_paths_or_secrets(self):
         for rel in DOCS:
