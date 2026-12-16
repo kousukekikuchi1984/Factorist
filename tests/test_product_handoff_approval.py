@@ -25,7 +25,7 @@ class HandoffApprovalTest(VerificationTestCase):
         # who otherwise holds the authority operation.
         doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
         for entry in doc["principals"]:
-            if entry["external_id"] == "os:olga" and "approve_handoff" not in entry["operations"]:
+            if entry["external_id"] in ("os:olga", "os:vera", "os:carol") and "approve_handoff" not in entry["operations"]:
                 entry["operations"].append("approve_handoff")
         doc["principals"].append(
             {
@@ -95,7 +95,7 @@ class HandoffApprovalTest(VerificationTestCase):
         decision = self._decide(snapshot)
         self.assertEqual(decision["decision"], "approved")
         self.assertEqual(decision["recipient_principal_id"], "reader")
-        latest = self.store.latest_handoff_decision(snapshot["snapshot_id"])
+        latest = self.store.latest_handoff_decision(self.actor("os:owner"), snapshot["snapshot_id"], NOW)
         self.assertEqual(latest["decision"], "approved")
         self.assertEqual(latest["approver_id"], "owner")
         # Approval alone creates no access grant state.
@@ -161,11 +161,45 @@ class HandoffApprovalTest(VerificationTestCase):
             expected_version=1, reason="Scope too broad",
         )
         self.assertEqual(rejected["decision"], "rejected")
-        latest = self.store.latest_handoff_decision(snapshot["snapshot_id"])
+        latest = self.store.latest_handoff_decision(self.actor("os:owner"), snapshot["snapshot_id"], NOW)
         self.assertEqual(latest["decision"], "rejected")
         with self.assertRaises(AdmissionDenied) as ctx:
             self._decide(snapshot, command_id="cmd-handoff-stale-2", expected_version=1)
         self.assertEqual(ctx.exception.fields["reason"], "stale_version")
+
+    def test_verifier_and_plan_creator_participants_cannot_approve(self):
+        snapshot = self._snapshot()
+        for external in ("os:vera", "os:carol"):
+            with self.subTest(actor=external):
+                with self.assertRaises(AdmissionDenied) as ctx:
+                    self._decide(
+                        snapshot,
+                        command_id=f"cmd-handoff-participant-{external}",
+                        actor=self.actor(external),
+                    )
+                self.assertEqual(ctx.exception.fields["reason"], "self_approval")
+
+    def test_tampered_snapshot_digest_rejected_at_create(self):
+        snapshot = self._snapshot()
+        tampered = json.loads(json.dumps(snapshot["content"]))
+        tampered["work"]["title"] = "Tampered title"
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.create_handoff_snapshot(
+                self.actor("os:olga"), tampered, snapshot["digest"], NOW
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "snapshot_digest_mismatch")
+
+    def test_revoked_actor_replay_denied_before_replay(self):
+        snapshot = self._snapshot()
+        first = self._decide(snapshot)
+        self.assertEqual(first["decision"], "approved")
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for entry in doc["principals"]:
+            if entry["external_id"] == "os:owner":
+                entry["revoked"] = True
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaises(Exception):
+            self._decide(snapshot)
 
     def test_reason_required(self):
         snapshot = self._snapshot()

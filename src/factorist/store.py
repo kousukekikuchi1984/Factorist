@@ -1770,11 +1770,29 @@ class RequestStore:
         }
 
     def create_handoff_snapshot(self, actor, content, digest, now):
-        """Persist a snapshot by content digest (idempotent, scoped)."""
+        """Persist a snapshot by content digest (idempotent, scoped).
+
+        The supplied digest must self-certify: it is recomputed
+        from the canonical content here, so a tampered content or
+        fabricated digest can never be stored.
+        """
         try:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
-            raise self._deny(actor, f"snapshot:{digest[:16]}", now, exc) from exc
+            raise self._deny(actor, f"snapshot:{str(digest)[:16]}", now, exc) from exc
+        import hashlib as _hashlib
+
+        recomputed = _hashlib.sha256(
+            json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        if recomputed != digest:
+            raise self._deny(
+                actor, f"snapshot:{str(digest)[:16]}", now,
+                AdmissionDenied(
+                    "snapshot digest does not match its content",
+                    reason="snapshot_digest_mismatch",
+                ),
+            )
         product_id = content["work"]["product_id"]
         if product_id not in actor.products:
             raise self._deny(
@@ -1840,7 +1858,11 @@ class RequestStore:
         result["content"] = json.loads(row["content_json"])
         return result
 
-    def latest_handoff_decision(self, snapshot_id):
+    def latest_handoff_decision(self, actor, snapshot_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"snapshot:{snapshot_id}", now, exc) from exc
         row = self._conn.execute(
             "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"
             " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
@@ -1862,7 +1884,8 @@ class RequestStore:
         decision grants no access by itself.
         """
         def _deny_now(exc):
-            return self._deny(actor, command_id, now, exc)
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
 
         try:
             self._validate_command_id(command_id)
@@ -1871,7 +1894,7 @@ class RequestStore:
             decision = payload.get("decision")
             if decision not in ("approved", "rejected"):
                 raise InvalidPayload("payload.decision must be approved or rejected")
-            if not (isinstance(reason, str) and reason.strip()):
+            if not (isinstance(reason, str) and reason.strip() and len(reason) <= 2000):
                 raise AdmissionDenied(
                     "handoff decision requires an auditable reason",
                     reason="handoff_reason_missing",
@@ -1879,11 +1902,25 @@ class RequestStore:
             snapshot_id = payload.get("snapshot_id")
             if not (isinstance(snapshot_id, str) and snapshot_id.strip()):
                 raise InvalidPayload("payload.snapshot_id is required")
-            recipient = payload.get("recipient_principal_id")
-            if not (isinstance(recipient, str) and recipient.strip()):
+            recipient_raw = payload.get("recipient_principal_id")
+            recipient = recipient_raw.strip() if isinstance(recipient_raw, str) else None
+            if (
+                not recipient
+                or len(recipient) > 256
+                or any(ch.isspace() for ch in recipient)
+            ):
                 raise AdmissionDenied(
-                    "handoff recipient is required", reason="handoff_recipient_missing"
+                    "handoff recipient must be a canonical principal id",
+                    reason="handoff_recipient_missing",
                 )
+            expected_version = payload.get("expected_version")
+            if not (
+                isinstance(expected_version, int)
+                and not isinstance(expected_version, bool)
+                and expected_version >= 0
+            ):
+                raise InvalidPayload("payload.expected_version must be a non-negative integer")
+            authorize(actor, "approve_handoff", None, now)
         except StoreError as exc:
             raise _deny_now(exc) from exc
         digest = payload_digest(payload, 0)
@@ -1898,8 +1935,13 @@ class RequestStore:
                     "SELECT * FROM handoff_approvals WHERE approval_id = ?",
                     (approval_id,),
                 ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(
+                        NotFound(f"handoff approval {approval_id} not found")
+                    )
                 conn.execute("COMMIT")
-                return {**(dict(row) if row else {}), "replayed": True}
+                return {**dict(row), "replayed": True}
             snapshot = conn.execute(
                 "SELECT * FROM handoff_snapshots WHERE snapshot_id = ?",
                 (snapshot_id,),
@@ -1999,8 +2041,9 @@ class RequestStore:
                 raise StoreError("internal handoff sequence mismatch")
             self._ledger_insert(
                 conn, actor, command_id, digest, snapshot["request_id"],
-                1 if decision == "approved" else 2, sequence,
+                expected + 1, sequence,
             )
+            self._fault_hook("before_commit")
             conn.execute("COMMIT")
             return {
                 "approval_id": approval_id,

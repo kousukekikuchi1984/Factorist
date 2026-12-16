@@ -347,14 +347,24 @@ class HandoffService:
             "SELECT COUNT(*) FROM handoff_approvals WHERE snapshot_id = ?",
             (snapshot_id,),
         ).fetchone()[0]
+        content = snapshot["content"]
         return {
             "snapshot_id": snapshot_id,
             "digest": snapshot["digest"],
-            "work": snapshot["content"]["work"],
-            "artifact_status": snapshot["content"]["artifact_status"],
-            "checkpoint": snapshot["content"]["checkpoint"],
+            "work": content["work"],
+            "requirements": content["requirements"],
+            "objectives": content["objectives"],
+            "constraints": content["constraints"],
+            "open_questions": content["open_questions"],
+            "approved_decisions": content["approved_decisions"],
+            "execution": content["execution"],
+            "verification": content["verification"],
+            "acceptance": content["acceptance"],
+            "sources": content["sources"],
+            "artifact_status": content["artifact_status"],
+            "checkpoint": content["checkpoint"],
             "expected_version": int(decisions),
-            "latest_decision": self.store.latest_handoff_decision(snapshot_id),
+            "latest_decision": self.store.latest_handoff_decision(actor, snapshot_id, now),
         }
 
     def decide_snapshot(self, actor, command_id, payload, now, reason):

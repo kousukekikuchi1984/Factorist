@@ -241,15 +241,18 @@ class HandoffSnapshotTest(VerificationTestCase):
             encoding="utf-8",
         )
         other_actor = resolve_principal(load_mapping(other_mapping), "os:other")
-        # Carry the other product's id in the content so the
-        # outer scope check passes and the digest-uniqueness
-        # branch (not the scope pre-check) is what denies.
+        # Foreign content carrying the original digest fails the
+        # self-certification recomputation before any insert, and
+        # leaks nothing about the existing row.
         foreign_content = json.loads(json.dumps(snapshot["content"]))
         foreign_content["work"]["product_id"] = "other-product"
-        with self.assertRaises(NotFound):
+        from factorist.store import AdmissionDenied
+
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.store.create_handoff_snapshot(
                 other_actor, foreign_content, snapshot["digest"], NOW
             )
+        self.assertEqual(ctx.exception.fields["reason"], "snapshot_digest_mismatch")
 
     def test_generation_alone_grants_no_reader_access(self):
         self._accepted_w1()
