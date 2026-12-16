@@ -21,8 +21,9 @@ snapshot) and collects only allowlisted summaries:
   (requirements/criteria/target/budget/plan — texts are not
   stored in the product, only their digests);
 - objectives/constraints/open questions from a ready
-  Contextist bundle when supplied (its revision must match the
-  stored context link head, else the build fails closed);
+  Contextist bundle when supplied (bound to this
+  request/product/work, with revision/generation not older
+  than the stored link head, else the build fails closed);
 - approved decisions (grant kind/subject digest/approver);
 - execution summaries (state, selector, receipt status,
   identity evidence, hold reasons, tree/patch digests, paths);

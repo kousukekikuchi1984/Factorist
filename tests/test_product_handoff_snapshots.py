@@ -241,9 +241,14 @@ class HandoffSnapshotTest(VerificationTestCase):
             encoding="utf-8",
         )
         other_actor = resolve_principal(load_mapping(other_mapping), "os:other")
+        # Carry the other product's id in the content so the
+        # outer scope check passes and the digest-uniqueness
+        # branch (not the scope pre-check) is what denies.
+        foreign_content = json.loads(json.dumps(snapshot["content"]))
+        foreign_content["work"]["product_id"] = "other-product"
         with self.assertRaises(NotFound):
             self.store.create_handoff_snapshot(
-                other_actor, snapshot["content"], snapshot["digest"], NOW
+                other_actor, foreign_content, snapshot["digest"], NOW
             )
 
     def test_generation_alone_grants_no_reader_access(self):
