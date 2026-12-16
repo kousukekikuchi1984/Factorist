@@ -207,6 +207,14 @@ class AllowanceReservationTest(AdmissionTestCase):
                 window_key=f" {reservation['window_key']} ",
             )
         self.assertEqual(ctx.exception.fields["reason"], "invalid_window_key")
+        for bad_key in ("+1:2", "01:2", "1: 2", "1:+2"):
+            with self.subTest(window_key=bad_key):
+                with self.assertRaises(AdmissionDenied) as ctx:
+                    self.store.settle_allowance_reservation(
+                        self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+                        window_key=bad_key,
+                    )
+                self.assertEqual(ctx.exception.fields["reason"], "invalid_window_key")
         # Balances unchanged by every rejected transition.
         balances = self.store.allowance_balances(
             "allowance:synthetic-shared-001", reservation["window_key"]

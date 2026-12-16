@@ -406,6 +406,14 @@ class SchemaGuardTest(StoreTestCase):
         db_path = self.db
         store.close()
         raw = sqlite3.connect(db_path)
+        raw.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at,"
+            " updated_at) VALUES ('rsv-1', 'adm-1', 'op-1', 'allowance:synthetic',"
+            " 'alice', 'grant-alice', 'digest', 'request', 100, '[]', 'fixed', 10,"
+            " 'outstanding', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')"
+        )
         raw.execute("ALTER TABLE allowance_reservations DROP COLUMN overrun")
         raw.commit()
         raw.close()
@@ -417,7 +425,15 @@ class SchemaGuardTest(StoreTestCase):
             ).fetchall()
         }
         self.assertIn("overrun", columns)
+        self.assertEqual(
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 13
+        )
         self.assertEqual(len(reopened.list_facts()), 1)
+        row = reopened._conn.execute(
+            "SELECT state, overrun FROM allowance_reservations"
+            " WHERE reservation_id = 'rsv-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("outstanding", 0))
 
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
