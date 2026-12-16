@@ -31,7 +31,17 @@ import sys
 from datetime import datetime, timezone
 
 from .handoff import HandoffService
-from .store import AdmissionDenied, StoreError, load_mapping, resolve_principal
+from .store import (
+    AdmissionDenied,
+    Forbidden,
+    GrantExpired,
+    GrantRevoked,
+    InvalidPayload,
+    StoreError,
+    load_mapping,
+    parse_time,
+    resolve_principal,
+)
 
 TOOL_NAME = "read_handoff_snapshot"
 _ALLOWED_ARGUMENTS = {"snapshot_id", "offset", "limit"}
@@ -61,7 +71,14 @@ class MappingFileIdentityProvider:
 
 
 class StaticIdentityProvider:
-    """In-process provider holding one already-resolved principal."""
+    """In-process provider holding one already-resolved principal.
+
+    The principal is cached: mapping revocation is not observed
+    until the embedder supplies a fresh principal (or revokes the
+    grant row). Embedders needing live mapping revocation should
+    use MappingFileIdentityProvider or a provider that re-resolves
+    on every call.
+    """
 
     def __init__(self, principal):
         self._principal = principal
@@ -119,8 +136,16 @@ class HandoffMcpAdapter:
                 request_id, INVALID_REQUEST,
                 "request must be JSON-RPC 2.0 with a method string",
             )
+        # JSON-RPC notifications (no id) are never answered and
+        # never dispatched: MCP clients send them after
+        # initialize, and executing a notification tools/call
+        # would produce an unsolicited side effect.
+        if "id" not in message:
+            return None
         method = message["method"]
-        params = message.get("params") or {}
+        params = message.get("params")
+        if params is None:
+            params = {}
         if not isinstance(params, dict):
             return self._error(request_id, INVALID_PARAMS, "params must be an object")
         if method == "initialize":
@@ -162,15 +187,15 @@ class HandoffMcpAdapter:
         }
 
     def _call_tool(self, request_id, params):
+        actor, error = self._resolve_actor(request_id)
+        if error is not None:
+            return error
         name = params.get("name")
         if name != TOOL_NAME:
             return self._error(
                 request_id, INVALID_PARAMS, f"unknown tool {name!r}",
                 reason="unknown_tool",
             )
-        actor, error = self._resolve_actor(request_id)
-        if error is not None:
-            return error
         arguments = params.get("arguments")
         if not isinstance(arguments, dict):
             return self._error(
@@ -186,8 +211,9 @@ class HandoffMcpAdapter:
                 f"unsupported tool arguments: {', '.join(unknown)}",
                 reason="unsupported_arguments",
             )
-        snapshot_id = arguments.get("snapshot_id")
-        if not (isinstance(snapshot_id, str) and snapshot_id.strip()):
+        snapshot_raw = arguments.get("snapshot_id")
+        snapshot_id = snapshot_raw.strip() if isinstance(snapshot_raw, str) else None
+        if not snapshot_id:
             return self._error(
                 request_id, INVALID_PARAMS, "snapshot_id is required",
                 reason="snapshot_id_required",
@@ -212,7 +238,14 @@ class HandoffMcpAdapter:
             )
         except StoreError as exc:
             reason = exc.fields.get("reason", exc.code)
-            code = ACCESS_DENIED if isinstance(exc, AdmissionDenied) else INVALID_PARAMS
+            if isinstance(exc, (Forbidden, GrantRevoked, GrantExpired)):
+                code = UNAUTHORIZED
+            elif isinstance(exc, AdmissionDenied):
+                code = ACCESS_DENIED
+            elif isinstance(exc, InvalidPayload):
+                code = INVALID_PARAMS
+            else:
+                code = ACCESS_DENIED
             return self._error(request_id, code, exc.detail, reason=str(reason))
         work = read["content"]["work"]
         return self._success(
@@ -275,13 +308,24 @@ def main(argv=None):
     parser.add_argument("--db", required=True)
     parser.add_argument("--mapping", required=True)
     parser.add_argument("--external-id", required=True)
+    parser.add_argument(
+        "--now", default=None,
+        help="operator-configured clock override (ISO-8601); defaults to real UTC",
+    )
     args = parser.parse_args(argv)
     from .store import RequestStore
 
+    if args.now is not None:
+        try:
+            parse_time(args.now)
+        except ValueError:
+            parser.error("--now must be an ISO-8601 timestamp")
     store = RequestStore(args.db)
     try:
         adapter = HandoffMcpAdapter(
-            store, MappingFileIdentityProvider(args.mapping, args.external_id)
+            store,
+            MappingFileIdentityProvider(args.mapping, args.external_id),
+            now_fn=(lambda: args.now) if args.now is not None else None,
         )
         adapter.serve_stdio(sys.stdin, sys.stdout)
     finally:

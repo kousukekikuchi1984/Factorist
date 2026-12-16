@@ -98,7 +98,9 @@ are rejected, and there is no anonymous fallback. Each call
 re-resolves identity and reauthorizes the read grant, so
 expiry, revocation, supersession, and completion deny
 immediately. Responses carry only the granted content, scoped
-citations to the same snapshot, and paging metadata. A future
+citations to the same snapshot, and paging metadata; the
+digest covers the full snapshot content while `execution` is
+paged, so clients must not re-hash a single page. A future
 remote transport would additionally need authenticated,
 per-caller identity binding (for example OAuth) before any
 network exposure; that requirement is documented here and

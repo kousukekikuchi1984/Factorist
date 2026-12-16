@@ -193,7 +193,53 @@ class HandoffMcpTest(VerificationTestCase):
                 entry["revoked"] = True
         self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
         response = self._call(adapter=adapter)
-        self.assertIn("error", response, response)
+        self.assertEqual(response["error"]["code"], -32001, response)
+        self.assertEqual(response["error"]["data"]["reason"], "grant_revoked")
+
+    def test_cross_work_snapshot_denied(self):
+        other = self.handoff.build_snapshot(
+            self.actor("os:olga"), {"request_id": "R1", "work_id": "W2"}, NOW
+        )
+        response = self._call(arguments={"snapshot_id": other["snapshot_id"]})
+        self.assertEqual(response["error"]["code"], -32003, response)
+        self.assertEqual(response["error"]["data"]["reason"], "handoff_access_denied")
+        self.assertNotIn("result", response)
+
+    def test_notifications_are_not_answered_or_executed(self):
+        self.assertIsNone(
+            self.adapter.handle(
+                {"jsonrpc": "2.0", "method": "notifications/initialized"}
+            )
+        )
+        self.assertIsNone(
+            self.adapter.handle(
+                {
+                    "jsonrpc": "2.0", "method": "tools/call",
+                    "params": {
+                        "name": "read_handoff_snapshot",
+                        "arguments": {"snapshot_id": self.snapshot["snapshot_id"]},
+                    },
+                }
+            )
+        )
+
+    def test_initialize_needs_no_identity_but_tools_do(self):
+        anonymous = HandoffMcpAdapter(
+            self.store, StaticIdentityProvider(None), now_fn=lambda: NOW
+        )
+        response = anonymous.handle(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+        )
+        self.assertIn("result", response, response)
+
+    def test_expired_principal_is_unauthorized(self):
+        expired = HandoffMcpAdapter(
+            self.store,
+            StaticIdentityProvider(self.actor("os:reader")),
+            now_fn=lambda: "2031-01-01T00:00:00Z",
+        )
+        response = self._call(adapter=expired)
+        self.assertEqual(response["error"]["code"], -32001, response)
 
     def test_cross_principal_without_grant_denied(self):
         adapter = HandoffMcpAdapter(
@@ -314,6 +360,7 @@ class HandoffMcpTest(VerificationTestCase):
                 "--db", str(self.db),
                 "--mapping", str(self.mapping_path),
                 "--external-id", "os:reader",
+                "--now", "2026-06-01T00:00:00Z",
             ],
             input=requests, capture_output=True, text=True, env=env, timeout=60,
         )
