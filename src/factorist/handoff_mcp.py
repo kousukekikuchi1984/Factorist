@@ -1,0 +1,293 @@
+"""Local MCP-style adapter for granted handoff snapshot reads (P12-V).
+
+Transport is in-process handling or local stdio only: line-delimited
+JSON-RPC 2.0 messages over the caller's stdin/stdout streams. There
+is no network listener, no registration, no credential issuance,
+and no tunnel.
+
+Authority never comes from protocol arguments. Every request
+re-resolves the caller through the trusted identity provider
+(operator-configured outside the protocol: an in-process callable
+or the protected principal mapping file) and then reauthorizes the
+underlying read grant in the store. Missing identity, unresolvable
+identity, expired/revoked authorization, and forged role/scope
+arguments are all rejected; there is no anonymous fallback.
+
+The adapter exposes exactly one tool, `read_handoff_snapshot`,
+returning only the content the caller's grant already authorizes
+plus scoped citations to that same snapshot. There is no listing,
+no write operation, no Contextist pass-through, and no direct
+database or file access: all reads go through
+`HandoffService.read_granted`.
+
+Remote transport authentication (for example OAuth-bound identity)
+is a separate future requirement and is deliberately not claimed
+here; see docs/handoff-snapshots.md.
+"""
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+
+from .handoff import HandoffService
+from .store import AdmissionDenied, StoreError, load_mapping, resolve_principal
+
+TOOL_NAME = "read_handoff_snapshot"
+_ALLOWED_ARGUMENTS = {"snapshot_id", "offset", "limit"}
+
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+UNAUTHORIZED = -32001
+ACCESS_DENIED = -32003
+
+
+class MappingFileIdentityProvider:
+    """Resolve the operator-configured external id from the mapping.
+
+    The mapping is re-read on every call so revocation/expiry in
+    the protected file takes effect immediately. The external id
+    is server configuration, never a protocol argument.
+    """
+
+    def __init__(self, mapping_path, external_id):
+        self._mapping_path = mapping_path
+        self._external_id = external_id
+
+    def resolve(self):
+        return resolve_principal(load_mapping(self._mapping_path), self._external_id)
+
+
+class StaticIdentityProvider:
+    """In-process provider holding one already-resolved principal."""
+
+    def __init__(self, principal):
+        self._principal = principal
+
+    def resolve(self):
+        return self._principal
+
+
+class HandoffMcpAdapter:
+    """Narrow JSON-RPC adapter over granted snapshot reads."""
+
+    def __init__(self, store, identity_provider, now_fn=None):
+        self._service = HandoffService(store)
+        self._identity_provider = identity_provider
+        self._now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+
+    # -- helpers --------------------------------------------------------
+
+    @staticmethod
+    def _error(request_id, code, message, reason=None):
+        error = {"code": code, "message": message}
+        if reason is not None:
+            error["data"] = {"reason": reason}
+        return {"jsonrpc": "2.0", "id": request_id, "error": error}
+
+    @staticmethod
+    def _success(request_id, result):
+        return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+    def _resolve_actor(self, request_id):
+        """Return (principal, None) or (None, error_response)."""
+        try:
+            principal = self._identity_provider.resolve()
+        except Exception:  # noqa: BLE001 - any resolution failure is unauthorized
+            return None, self._error(
+                request_id, UNAUTHORIZED, "caller identity could not be resolved",
+                reason="identity_unresolvable",
+            )
+        if principal is None:
+            return None, self._error(
+                request_id, UNAUTHORIZED, "caller identity is required",
+                reason="identity_missing",
+            )
+        return principal, None
+
+    # -- dispatch -------------------------------------------------------
+
+    def handle(self, message):
+        """Handle one decoded JSON-RPC message; None means no reply."""
+        if not isinstance(message, dict):
+            return self._error(None, INVALID_REQUEST, "request must be an object")
+        request_id = message.get("id")
+        if message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+            return self._error(
+                request_id, INVALID_REQUEST,
+                "request must be JSON-RPC 2.0 with a method string",
+            )
+        method = message["method"]
+        params = message.get("params") or {}
+        if not isinstance(params, dict):
+            return self._error(request_id, INVALID_PARAMS, "params must be an object")
+        if method == "initialize":
+            return self._success(
+                request_id,
+                {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "factorist-handoff", "version": "1"},
+                },
+            )
+        if method == "tools/list":
+            _actor, error = self._resolve_actor(request_id)
+            if error is not None:
+                return error
+            return self._success(request_id, {"tools": [self._tool_schema()]})
+        if method == "tools/call":
+            return self._call_tool(request_id, params)
+        return self._error(request_id, METHOD_NOT_FOUND, f"unknown method {method!r}")
+
+    @staticmethod
+    def _tool_schema():
+        return {
+            "name": TOOL_NAME,
+            "description": (
+                "Read one approved handoff snapshot under the caller's "
+                "read grant. Authorization is checked on every call."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "snapshot_id": {"type": "string"},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1},
+                },
+                "required": ["snapshot_id"],
+                "additionalProperties": False,
+            },
+        }
+
+    def _call_tool(self, request_id, params):
+        name = params.get("name")
+        if name != TOOL_NAME:
+            return self._error(
+                request_id, INVALID_PARAMS, f"unknown tool {name!r}",
+                reason="unknown_tool",
+            )
+        actor, error = self._resolve_actor(request_id)
+        if error is not None:
+            return error
+        arguments = params.get("arguments")
+        if not isinstance(arguments, dict):
+            return self._error(
+                request_id, INVALID_PARAMS, "tool arguments must be an object"
+            )
+        unknown = sorted(set(arguments) - _ALLOWED_ARGUMENTS)
+        if unknown:
+            # Authority is never accepted from protocol arguments:
+            # role/scope/principal keys (or anything else) are
+            # rejected outright rather than honored or ignored.
+            return self._error(
+                request_id, INVALID_PARAMS,
+                f"unsupported tool arguments: {', '.join(unknown)}",
+                reason="unsupported_arguments",
+            )
+        snapshot_id = arguments.get("snapshot_id")
+        if not (isinstance(snapshot_id, str) and snapshot_id.strip()):
+            return self._error(
+                request_id, INVALID_PARAMS, "snapshot_id is required",
+                reason="snapshot_id_required",
+            )
+        offset = arguments.get("offset", 0)
+        limit = arguments.get("limit")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            return self._error(
+                request_id, INVALID_PARAMS, "offset must be a non-negative integer",
+                reason="invalid_offset",
+            )
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0
+        ):
+            return self._error(
+                request_id, INVALID_PARAMS, "limit must be a positive integer",
+                reason="invalid_limit",
+            )
+        try:
+            read = self._service.read_granted(
+                actor, snapshot_id, self._now_fn(), offset=offset, limit=limit
+            )
+        except StoreError as exc:
+            reason = exc.fields.get("reason", exc.code)
+            code = ACCESS_DENIED if isinstance(exc, AdmissionDenied) else INVALID_PARAMS
+            return self._error(request_id, code, exc.detail, reason=str(reason))
+        work = read["content"]["work"]
+        return self._success(
+            request_id,
+            {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "snapshot_id": read["snapshot_id"],
+                                "digest": read["digest"],
+                                "content": read["content"],
+                                "page": read["page"],
+                                "citations": [
+                                    {
+                                        "snapshot_id": read["snapshot_id"],
+                                        "digest": read["digest"],
+                                        "work_id": work["work_id"],
+                                        "plan_id": work["plan_id"],
+                                        "request_id": work["request_id"],
+                                        "product_id": work["product_id"],
+                                    }
+                                ],
+                            },
+                            sort_keys=True,
+                        ),
+                    }
+                ],
+                "structuredContent": {
+                    "snapshot_id": read["snapshot_id"],
+                    "digest": read["digest"],
+                    "page": read["page"],
+                },
+                "isError": False,
+            },
+        )
+
+    def serve_stdio(self, stdin, stdout):
+        """Serve line-delimited JSON-RPC until EOF (local stdio only)."""
+        for line in stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                response = self._error(None, PARSE_ERROR, "invalid JSON")
+                stdout.write(json.dumps(response, sort_keys=True) + "\n")
+                stdout.flush()
+                continue
+            response = self.handle(message)
+            if response is not None:
+                stdout.write(json.dumps(response, sort_keys=True) + "\n")
+                stdout.flush()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="factorist-handoff-mcp")
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--mapping", required=True)
+    parser.add_argument("--external-id", required=True)
+    args = parser.parse_args(argv)
+    from .store import RequestStore
+
+    store = RequestStore(args.db)
+    try:
+        adapter = HandoffMcpAdapter(
+            store, MappingFileIdentityProvider(args.mapping, args.external_id)
+        )
+        adapter.serve_stdio(sys.stdin, sys.stdout)
+    finally:
+        store.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
