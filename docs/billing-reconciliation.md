@@ -92,7 +92,7 @@ never authorizes a retry, and never turns a receipt into acceptance.
 | D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (provider/model/selector/account vs resource) |
 | D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (profile/adapter vs discovery) |
 | D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Enforced in execution since P12-Q (verdict holds) |
-| D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Operator mapping only; schema has no external keys |
+| D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Enforced since P12-R (scoped evidence + matched-join settlement) |
 | D6 snapshot-age bound unset | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Enforced since P12-N (required configured bound) |
 | D7 freshness/availability optional | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Enforced since P12-N (per-kind expiry/ready checks) |
 
@@ -101,6 +101,24 @@ D5 remains target/characterization only. None
 of them is live-provider enforcement today, and the consolidated readiness
 assessment ([readiness assessment](readiness-assessment.md))
 remains **NO-GO** with #39 open and blocked.
+
+## Product implementation (P12-R)
+
+Scoped evidence references for all seven kinds are recorded in
+`reconciliation_evidence` (schema v15) under the
+`record_observation` grant; raw bodies/prompts/logs/credentials
+are rejected by key scan and never stored. The evaluator joins
+evidence with internal admission/attempt/verification/context
+rows (digests, identities, windows, scopes), persists every
+result with its reasons in `reconciliation_results`, and only a
+matched join settles the allowance reservation — exactly once,
+for the measured billing amount, credited to the reservation's
+policy window. Unresolved joins preserve reservations and
+block; replaying a matched reconciliation returns the settled
+outcome without double-counting. Ordering is non-circular:
+independent verification and Contextist evidence may be
+collected while held, reconciliation joins them, and final
+acceptance remains the last separate step.
 
 ## Existing behavior vs target
 

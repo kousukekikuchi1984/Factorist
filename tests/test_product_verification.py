@@ -170,7 +170,7 @@ class VerificationTestCase(unittest.TestCase):
                             "os:olga",
                             "olga",
                             BASE_OPS
-                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt", "set_pause", "stop_attempt", "confirm_containment", "inspect_attempt", "reconcile_attempt"],
+                            + ["approve_run", "record_work_pass", "admit", "execute", "initialize_context", "accept_attempt", "set_pause", "stop_attempt", "confirm_containment", "inspect_attempt", "reconcile_attempt", "record_observation"],
                         ),
                         entry("os:vera", "vera", BASE_OPS + ["verify_attempt", "accept_attempt"]),
                         entry("os:rhea", "rhea", BASE_OPS + ["accept_attempt"]),
@@ -675,7 +675,7 @@ class MigrationV10Test(VerificationTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 14)
+        self.assertEqual(version, 15)
         # Pre-migration requests/context survive intact.
         request = reopened.get_request(self.actor("os:carol"), "R1", NOW)
         self.assertEqual(request["title"], "Manifest summary feature")

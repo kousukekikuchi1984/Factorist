@@ -639,6 +639,52 @@ CREATE TRIGGER IF NOT EXISTS observations_no_update BEFORE UPDATE ON observation
 BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS observations_no_delete BEFORE DELETE ON observations
 BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
+CREATE TABLE IF NOT EXISTS reconciliation_evidence (
+    evidence_id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    digest TEXT,
+    account TEXT,
+    model TEXT,
+    selector TEXT,
+    artifact_digest TEXT,
+    revision TEXT,
+    launch_id TEXT,
+    decision_id TEXT,
+    admission_id TEXT,
+    amount INTEGER,
+    currency TEXT,
+    unit TEXT,
+    usage_scope TEXT,
+    window_start INTEGER,
+    window_end INTEGER,
+    started_at INTEGER,
+    ended_at INTEGER,
+    reported_at INTEGER,
+    status TEXT,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(kind, record_id)
+);
+CREATE TRIGGER IF NOT EXISTS reconciliation_evidence_no_update BEFORE UPDATE ON reconciliation_evidence
+BEGIN SELECT RAISE(ABORT, 'reconciliation evidence is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS reconciliation_evidence_no_delete BEFORE DELETE ON reconciliation_evidence
+BEGIN SELECT RAISE(ABORT, 'reconciliation evidence is immutable'); END;
+CREATE TABLE IF NOT EXISTS reconciliation_results (
+    result_id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reasons_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_update BEFORE UPDATE ON reconciliation_results
+BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_delete BEFORE DELETE ON reconciliation_results
+BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -676,9 +722,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 14:
+        if existing_version > 15:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 14"
+                f"store schema version {existing_version} is newer than supported version 15"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -688,10 +734,11 @@ class RequestStore:
         self._migrate_attempts_columns()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
+        self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 14:
-            self._conn.execute("PRAGMA user_version=14")
+        if version < 15:
+            self._conn.execute("PRAGMA user_version=15")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -764,6 +811,20 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+
+    def _migrate_reconciliation_evidence_columns(self):
+        columns = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(reconciliation_evidence)")
+        }
+        if columns and "unit" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE reconciliation_evidence ADD COLUMN unit TEXT"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -951,6 +1012,18 @@ class RequestStore:
                 "started_at", "ended_at", "elapsed_ms", "queue_ms",
                 "terminal_reason", "evidence_source", "metrics_json",
                 "recorded_by", "grant_id", "created_at",
+            },
+            "reconciliation_evidence": {
+                "evidence_id", "attempt_id", "kind", "record_id", "digest",
+                "account", "model", "selector", "artifact_digest", "revision",
+                "launch_id", "decision_id", "admission_id", "amount", "currency",
+                "unit", "usage_scope", "window_start", "window_end", "started_at",
+                "ended_at", "reported_at", "status", "created_by", "grant_id",
+                "created_at",
+            },
+            "reconciliation_results": {
+                "result_id", "attempt_id", "status", "reasons_json",
+                "created_by", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -3316,6 +3389,336 @@ class RequestStore:
                     pass
             raise
 
+    # -- Billing reconciliation evidence (P12-R, D5) ---------------------
+    # Scoped references only: ids/digests/timestamps/amounts. Raw
+    # records (bodies, prompts, logs, credentials) are rejected
+    # by key scan and never stored. Real external identifiers in
+    # any deployment live in the evidence the operator records
+    # here under the same scoped-reference discipline; fixtures
+    # in this repository use fictional ids only.
+
+    _EVIDENCE_KINDS = (
+        "allocist_decision",
+        "admission",
+        "external_launch",
+        "receipt_report",
+        "artifact_verdict",
+        "contextist_record",
+        "billing_line",
+    )
+    _EVIDENCE_INT_FIELDS = (
+        "amount", "window_start", "window_end",
+        "started_at", "ended_at", "reported_at",
+    )
+    _EVIDENCE_STR_FIELDS = (
+        "digest", "account", "model", "selector", "artifact_digest",
+        "revision", "launch_id", "decision_id", "admission_id",
+        "currency", "usage_scope", "status", "unit",
+    )
+
+    def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("evidence payload must be an object")
+            forbidden = [
+                k for k in payload
+                if any(token in str(k).lower() for token in ("raw", "body", "prompt", "log", "secret", "credential", "password"))
+            ]
+            if forbidden:
+                raise AdmissionDenied(
+                    "raw evidence content is not accepted; scoped references only",
+                    reason="evidence_raw_forbidden",
+                )
+            attempt_id = payload.get("attempt_id")
+            kind = payload.get("kind")
+            record_id = payload.get("record_id")
+            if not (isinstance(attempt_id, str) and attempt_id.strip()):
+                raise InvalidPayload("payload.attempt_id must be a non-empty string")
+            if kind not in self._EVIDENCE_KINDS:
+                raise AdmissionDenied("unknown evidence kind", reason="evidence_kind_invalid")
+            if not (isinstance(record_id, str) and record_id.strip()):
+                raise AdmissionDenied("evidence record_id is required", reason="evidence_record_missing")
+            for field in self._EVIDENCE_INT_FIELDS:
+                value = payload.get(field)
+                if value is not None and not (
+                    isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2**63 - 1
+                ):
+                    raise AdmissionDenied(f"evidence field {field} must be a non-negative integer", reason="evidence_malformed")
+            for field in self._EVIDENCE_STR_FIELDS:
+                value = payload.get(field)
+                if value is not None and not (
+                    isinstance(value, str) and value.strip() and len(value) <= 512
+                ):
+                    raise AdmissionDenied(f"evidence field {field} must be a non-empty string up to 512 chars", reason="evidence_malformed")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            attempt = conn.execute(
+                "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if attempt is None or attempt["product_id"] not in actor.products:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    NotFound(f"attempt {attempt_id} not found"),
+                )
+            try:
+                authorize(actor, "record_observation", attempt["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise self._deny(actor, command_id, now, exc) from exc
+            existing = conn.execute(
+                "SELECT * FROM reconciliation_evidence WHERE kind = ? AND record_id = ?",
+                (kind, record_id),
+            ).fetchone()
+            digest = payload.get("digest")
+            if existing is not None:
+                if existing["attempt_id"] != attempt_id:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        AdmissionDenied(
+                            "evidence record already used for another attempt",
+                            reason="cross_attempt_reuse",
+                        ),
+                    )
+                changed = existing["digest"] != digest or any(
+                    existing[field] != payload.get(field)
+                    for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS
+                )
+                if changed:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        AdmissionDenied(
+                            "evidence record already recorded with different content",
+                            reason="evidence_conflict",
+                        ),
+                    )
+                conn.execute("COMMIT")
+                return {**dict(existing), "replayed": True}
+            next_ev = conn.execute(
+                "SELECT COALESCE(MAX(CAST(substr(evidence_id, 4) AS INTEGER)), 0) + 1"
+                " FROM reconciliation_evidence"
+            ).fetchone()[0]
+            evidence_id = f"ev-{next_ev}"
+            values = {
+                "evidence_id": evidence_id,
+                "attempt_id": attempt_id,
+                "kind": kind,
+                "record_id": record_id,
+                "created_by": actor.principal_id,
+                "grant_id": actor.grant_id,
+                "created_at": now_s,
+            }
+            for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS:
+                values[field] = payload.get(field)
+            columns = ", ".join(values)
+            placeholders = ", ".join("?" for _ in values)
+            conn.execute(
+                f"INSERT INTO reconciliation_evidence ({columns}) VALUES ({placeholders})",
+                tuple(values.values()),
+            )
+            conn.execute("COMMIT")
+            return {**values, "replayed": False}
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    def list_reconciliation_evidence(self, attempt_id):
+        rows = self._conn.execute(
+            "SELECT * FROM reconciliation_evidence WHERE attempt_id = ? ORDER BY evidence_id",
+            (attempt_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def evaluate_reconciliation(self, attempt_id, evaluated_at):
+        """Join the seven records for one attempt (pure read).
+
+        Returns {status, reasons, block_work}. Internal records
+        (admission, attempt, latest verification, context link)
+        are the authority for their kinds; recorded evidence must
+        agree with them digest-for-digest where both exist.
+        """
+        from .freshness import to_epoch as _to_epoch
+
+        evaluated_epoch = _to_epoch(evaluated_at)
+        if evaluated_epoch is None:
+            raise InvalidPayload("evaluated_at must be a valid timestamp")
+        conn = self._conn
+        attempt = conn.execute(
+            "SELECT * FROM attempts WHERE attempt_id = ?", (attempt_id,)
+        ).fetchone()
+        if attempt is None:
+            raise NotFound(f"attempt {attempt_id} not found")
+        admission = conn.execute(
+            "SELECT * FROM admissions WHERE admission_id = ?", (attempt["admission_id"],)
+        ).fetchone()
+        verification = conn.execute(
+            "SELECT * FROM verifications WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(verification_id, 14) AS INTEGER) DESC LIMIT 1",
+            (attempt_id,),
+        ).fetchone()
+        link = conn.execute(
+            "SELECT head_revision FROM context_links WHERE request_id = ?",
+            (attempt["request_id"],),
+        ).fetchone()
+        evidence = {}
+        for row in self.list_reconciliation_evidence(attempt_id):
+            evidence.setdefault(row["kind"], []).append(row)
+
+        reasons = []
+        for kind in self._EVIDENCE_KINDS:
+            records = evidence.get(kind, [])
+            if len(records) > 1:
+                reasons.append(f"duplicate_record:{kind}")
+            if not records:
+                reasons.append(f"missing_record:{kind}")
+
+        def first(kind):
+            records = evidence.get(kind, [])
+            return records[0] if records else None
+
+        decision_ev = first("allocist_decision")
+        admission_ev = first("admission")
+        launch_ev = first("external_launch")
+        receipt_ev = first("receipt_report")
+        verdict_ev = first("artifact_verdict")
+        contextist_ev = first("contextist_record")
+        billing_ev = first("billing_line")
+
+        if decision_ev is not None and admission is not None:
+            evaluation_row = conn.execute(
+                "SELECT decision_digest FROM evaluations WHERE evaluation_id = ?",
+                (admission["evaluation_id"],),
+            ).fetchone()
+            expected_digest = evaluation_row["decision_digest"] if evaluation_row else None
+            if decision_ev.get("digest") != expected_digest:
+                reasons.append("decision_digest_mismatch")
+        if admission_ev is not None and admission is not None:
+            if admission_ev.get("record_id") != admission["admission_id"]:
+                reasons.append("admission_reference_mismatch")
+        if launch_ev is not None and admission is not None:
+            # Omitted selector/account fail the join (None != expected),
+            # never skip it.
+            if launch_ev.get("selector") != admission["selector"]:
+                reasons.append("launch_selector_mismatch")
+            if launch_ev.get("account") != admission["account"]:
+                reasons.append("launch_account_mismatch")
+            if launch_ev.get("started_at") is None or launch_ev.get("ended_at") is None or launch_ev["started_at"] > launch_ev["ended_at"]:
+                reasons.append("launch_interval_invalid")
+        if receipt_ev is not None:
+            # Digest/launch/status are required join fields: absent
+            # values mismatch instead of skipping the check.
+            if receipt_ev.get("digest") != attempt["report_digest"]:
+                reasons.append("receipt_digest_mismatch")
+            if launch_ev is not None and receipt_ev.get("launch_id") != launch_ev["record_id"]:
+                reasons.append("receipt_launch_mismatch")
+            if receipt_ev.get("status") != "completed":
+                reasons.append("receipt_not_completed")
+        if verdict_ev is not None:
+            if verification is None:
+                reasons.append("verdict_unbacked")
+            else:
+                if verdict_ev.get("artifact_digest") != verification["tree_digest"]:
+                    reasons.append("verdict_artifact_mismatch")
+                if verification["result"] != "passed":
+                    reasons.append("verdict_not_passed")
+        if contextist_ev is not None:
+            if link is None:
+                reasons.append("contextist_unbacked")
+            elif link["head_revision"] and contextist_ev.get("revision") != str(link["head_revision"]):
+                reasons.append("contextist_revision_mismatch")
+        if billing_ev is not None:
+            if admission is not None and billing_ev.get("account") != admission["account"]:
+                reasons.append("billing_account_mismatch")
+            if admission is not None and billing_ev.get("model") != admission["model"]:
+                reasons.append("billing_model_mismatch")
+            if billing_ev.get("usage_scope") != "whole_attempt":
+                reasons.append("counter_scope_incompatible")
+            if billing_ev.get("amount") is None or billing_ev.get("amount") < 0:
+                reasons.append("billing_amount_invalid")
+            if billing_ev.get("status") != "measured":
+                reasons.append("billing_status_not_measured")
+            window_start, window_end = billing_ev.get("window_start"), billing_ev.get("window_end")
+            if not (
+                isinstance(window_start, int) and isinstance(window_end, int) and window_start < window_end
+            ):
+                reasons.append("billing_window_malformed")
+            elif launch_ev is not None and launch_ev.get("started_at") is not None and launch_ev.get("ended_at") is not None:
+                if launch_ev["started_at"] < window_start or launch_ev["ended_at"] > window_end:
+                    reasons.append("window_conflict")
+            reported_at = billing_ev.get("reported_at")
+            if reported_at is not None and reported_at > evaluated_epoch:
+                reasons.append("billing_delayed")
+
+        if billing_ev is not None:
+            reservation_row = conn.execute(
+                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                (attempt["admission_id"],),
+            ).fetchone()
+            if (
+                reservation_row is not None
+                and billing_ev.get("unit") != reservation_row["unit"]
+            ):
+                reasons.append("unit_incompatible")
+        else:
+            reservation_row = conn.execute(
+                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                (attempt["admission_id"],),
+            ).fetchone()
+        status = "matched" if not reasons else "unresolved"
+        if status == "unresolved" and reservation_row is not None and reservation_row["state"] == "settled":
+            reasons.append("settled_reservation_unresolved")
+        return {"status": status, "reasons": reasons, "block_work": status != "matched"}
+
+    def latest_reconciliation_result(self, attempt_id):
+        row = self._conn.execute(
+            "SELECT * FROM reconciliation_results WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(result_id, 5) AS INTEGER) DESC LIMIT 1",
+            (attempt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["reasons"] = json.loads(row["reasons_json"])
+        return result
+
+    def record_reconciliation_result(self, actor, attempt_id, status, reasons, now):
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            next_rec = conn.execute(
+                "SELECT COALESCE(MAX(CAST(substr(result_id, 5) AS INTEGER)), 0) + 1"
+                " FROM reconciliation_results"
+            ).fetchone()[0]
+            result_id = f"rec-{next_rec}"
+            conn.execute(
+                "INSERT INTO reconciliation_results (result_id, attempt_id, status,"
+                " reasons_json, created_by, grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (result_id, attempt_id, status, json.dumps(list(reasons)), actor.principal_id, actor.grant_id, now_s),
+            )
+            conn.execute("COMMIT")
+            return {"result_id": result_id, "attempt_id": attempt_id, "status": status, "reasons": list(reasons)}
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
     def set_pause(self, actor, command_id, payload, now, reason=None, expected_head_sequence=None):
         try:
             self._validate_command_id(command_id)
@@ -4431,6 +4834,27 @@ class RequestStore:
                 }
                 conn.execute("COMMIT")
                 return outcome
+            # P12-R ordering: attempts carrying an allowance
+            # reservation must have a matched reconciliation result
+            # before final acceptance (settlement precedes accept).
+            reservation_row = conn.execute(
+                "SELECT reservation_id FROM allowance_reservations"
+                " WHERE admission_id = ?",
+                (attempt_row["admission_id"],),
+            ).fetchone()
+            if reservation_row is not None:
+                latest = conn.execute(
+                    "SELECT status FROM reconciliation_results WHERE attempt_id = ?"
+                    " ORDER BY CAST(substr(result_id, 5) AS INTEGER) DESC LIMIT 1",
+                    (attempt_id,),
+                ).fetchone()
+                if latest is None or latest["status"] != "matched":
+                    raise refuse(
+                        PrerequisiteMissing(
+                            "billing reconciliation has not matched for this attempt",
+                            missing="billing_reconciliation",
+                        )
+                    )
             if verification["tree_digest"] != attempt_row["tree_digest_after"]:
                 raise refuse(
                     WrongDigest(
