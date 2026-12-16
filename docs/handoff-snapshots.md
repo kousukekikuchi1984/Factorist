@@ -28,11 +28,11 @@ snapshot) and collects only allowlisted summaries:
   identity evidence, hold reasons, tree/patch digests, paths);
 - verification summaries (result, tree digest, oracle version,
   check ids+statuses only);
-- acceptance summaries (ids, tree digest, acceptor);
+- acceptance summaries (ids, verification id, tree digest, acceptor);
 - observation summaries (id, role, evidence source label,
   interval — never metrics payloads);
 - registered source references (id, revision, digest, scope,
-  authority class, selector — never locators or file content);
+  authority class — never locators or file content);
 - the Contextist checkpoint (link head revision/generation)
   and latest artifact status.
 

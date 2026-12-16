@@ -212,6 +212,40 @@ class HandoffSnapshotTest(VerificationTestCase):
             "sha256:new-tree",
         )
 
+    def test_cross_product_create_replay_is_uniform_not_found(self):
+        self._accepted_w1()
+        snapshot = self.build()
+        # A principal scoped to another product (same read op)
+        # replaying the identical digest gets uniform NotFound,
+        # never the other product's row or a raw IntegrityError.
+        from factorist.store import load_mapping, resolve_principal
+
+        other_mapping = Path(self.tmp.name) / "other-mapping.json"
+        other_mapping.write_text(
+            json.dumps(
+                {
+                    "principals": [
+                        {
+                            "external_id": "os:other",
+                            "principal_id": "other-principal",
+                            "kind": "human",
+                            "grant_id": "grant-other",
+                            "operations": ["read_request"],
+                            "products": ["other-product"],
+                            "expires_at": "2030-01-01T00:00:00Z",
+                            "revoked": False,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        other_actor = resolve_principal(load_mapping(other_mapping), "os:other")
+        with self.assertRaises(NotFound):
+            self.store.create_handoff_snapshot(
+                other_actor, snapshot["content"], snapshot["digest"], NOW
+            )
+
     def test_generation_alone_grants_no_reader_access(self):
         self._accepted_w1()
         snapshot = self.build()

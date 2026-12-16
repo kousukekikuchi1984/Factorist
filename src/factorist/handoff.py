@@ -51,10 +51,13 @@ def _json_list(raw, field):
 
 
 def _rev_int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+    if isinstance(value, bool):
         return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
 
 
 class HandoffService:
@@ -272,11 +275,11 @@ class HandoffService:
                     "result": v["result"],
                     "tree_digest": v["tree_digest"],
                     "oracle_version": v["oracle_version"],
-                    "checks": _check_summary(v["checks_json"]),
+                    "checks": summary,
                     "verified_by": v["verified_by"],
                     "created_at": v["created_at"],
                 }
-                for v in source["verifications"]
+                for v, summary in zip(source["verifications"], _summaries)
             ],
             "acceptance": [
                 {

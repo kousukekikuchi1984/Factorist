@@ -1706,7 +1706,7 @@ class RequestStore:
                 dict(r)
                 for r in conn.execute(
                     f"SELECT * FROM acceptances WHERE attempt_id IN ({marks})"
-                    " ORDER BY acceptance_id",
+                    " ORDER BY CAST(substr(acceptance_id, 12) AS INTEGER)",
                     attempt_ids,
                 ).fetchall()
             ]
@@ -1779,12 +1779,17 @@ class RequestStore:
             self._conn.commit()
         except sqlite3.IntegrityError:
             # Concurrent identical build won the race; replay its row.
+            # A digest owned by another product is uniform NotFound,
+            # never the raw integrity error or the other row's content.
             existing = self._conn.execute(
                 "SELECT * FROM handoff_snapshots WHERE digest = ? AND product_id = ?",
                 (digest, product_id),
             ).fetchone()
             if existing is None:
-                raise
+                raise self._deny(
+                    actor, f"snapshot:{digest[:16]}", now,
+                    NotFound(f"handoff snapshot snap-{digest[:16]} not found"),
+                ) from None
             row = dict(existing)
             row["content"] = json.loads(row.pop("content_json"))
             return {**row, "replayed": True}
