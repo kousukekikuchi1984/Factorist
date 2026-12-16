@@ -81,7 +81,21 @@ missing proof):
   observations present and matching admission.
 
 Precedence: `identity_violation` > `insufficient_evidence` >
-`identity_confirmed` (a confirmed mismatch outranks gaps). A
+`identity_confirmed` (a confirmed mismatch outranks gaps).
+
+**Pinned-contract addendum (P12-Q, Delegist `worker-usage.md` at
+`fafc9aab…`):** `effective` is a Claude-only native assistant
+label whose exact-ID adjudication Delegist already records via
+`compliance`/`first_effective_mismatch` (`strict_enforcement`
+false; compliance normally `unverified`); a differing bare
+label alone therefore classifies `effective_unverified`
+(insufficient), not a violation, and absent `effective` is
+advisory-absent. Provider/account observations do not exist in
+pinned reports: they are evaluated when present and are
+otherwise unavailable evidence (never manufactured, and their
+absence alone does not block confirmation). The product
+evaluator in `factorist.identity` implements this addendum;
+the P12-J synthetic cases were updated to match. A
 report carrying no status field cannot contradict the receipt
 (only present-and-differing statuses contradict); identity fields
 are still judged independently.

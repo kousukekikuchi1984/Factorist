@@ -1,111 +1,34 @@
-"""P12-J: post-execution model identity verdicts (offline, test-only).
+"""P12-J/Q: post-execution model identity verdicts (offline).
 
-Reference evaluator for docs/model-identity-verdict.md over
-synthetic admission/report shapes. Not imported by the product
-runtime. Current execution.py behavior differs at D4 (see the
-characterization tests in test_product_execution.py).
+The #65 synthetic cases, re-expressed against the P12-Q product
+evaluator in factorist.identity (pinned-Delegist semantics).
 """
 
 import unittest
+from pathlib import Path
 
 
 SELECTOR = "demo/m"
 ADMISSION = {"selector": SELECTOR, "provider": "vendor", "account": "acct"}
 
 
-def _ident(value, default_namespace="selector"):
-    """Normalize an identifier to (value, namespace) or None if absent.
-
-    Bare strings take the field's native namespace (selector for
-    model-selection fields, provider/account for observations);
-    dicts carry an explicit namespace, defaulting to the field's.
-    """
-    if value is None:
-        return None
-    if isinstance(value, dict):
-        raw = value.get("value")
-        if not isinstance(raw, str) or not raw.strip():
-            return None
-        namespace = value.get("namespace")
-        return raw, default_namespace if namespace is None else namespace
-    if isinstance(value, str) and value.strip():
-        return value, default_namespace
-    return None
-
-
 def evaluate(admission, report, receipt_status="completed"):
-    """Return (verdict, reasons) per docs/model-identity-verdict.md."""
-    violations = []
-    missing = []
+    """Return (verdict, reasons) via the P12-Q product evaluator.
 
-    if report is None:
-        return "insufficient_evidence", ["report_missing"]
-    if not isinstance(report, dict):
-        return "insufficient_evidence", ["malformed_report"]
+    Since P12-Q the product implements the verdict contract in
+    factorist.identity (with pinned-Delegist semantics: effective
+    is a native label adjudicated by compliance/flag, and
+    provider/account observations are evaluated only when the
+    report carries them). This test module now exercises that
+    product evaluator directly over the #65 synthetic cases.
+    """
+    import sys
 
-    report_status = report.get("status")
-    if report_status is not None and receipt_status is not None and report_status != receipt_status:
-        missing.append("contradictory_report")
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from factorist.identity import evaluate_identity
 
-    selector = admission["selector"]
-    namespace_mismatch_seen = False
-
-    def compare(field_label, raw_value, expected, expected_namespace="selector"):
-        nonlocal namespace_mismatch_seen
-        ident = _ident(raw_value, default_namespace=expected_namespace)
-        if ident is None:
-            missing.append(f"{field_label}_missing")
-            return
-        value, namespace = ident
-        if namespace != expected_namespace:
-            if not namespace_mismatch_seen:
-                missing.append("incompatible_namespace")
-                namespace_mismatch_seen = True
-            return
-        if value != expected:
-            violations.append(f"{field_label}_mismatch")
-
-    model_selection = report.get("model_selection")
-    if model_selection is not None and not isinstance(model_selection, dict):
-        missing.append("malformed_report")
-        model_selection = {}
-    if model_selection is None:
-        model_selection = {}
-
-    compare("requested", model_selection.get("requested"), selector)
-    compare("selected_before", model_selection.get("selected_before"), selector)
-    compare("selected_after", model_selection.get("selected_after"), selector)
-    compare("effective", model_selection.get("effective"), selector)
-
-    if model_selection.get("compliance") == "violation":
-        violations.append("compliance_violation")
-    flag = model_selection.get("first_effective_mismatch")
-    if flag is True or (isinstance(flag, str) and flag.strip()):
-        # Boolean true, or a non-empty model-string form as used by
-        # the product test hosts, is positive mismatch proof.
-        violations.append("first_effective_mismatch")
-    elif flag is not None and flag is not False:
-        missing.append("malformed_report")
-
-    usage = report.get("worker_usage")
-    if usage is not None and not isinstance(usage, dict):
-        missing.append("malformed_report")
-    elif isinstance(usage, dict) and usage.get("requested_model") is not None:
-        compare("usage_requested_model", usage.get("requested_model"), selector)
-
-    for field, key in (("provider", "provider_observation"), ("account", "account_observation")):
-        raw = report.get(key)
-        if raw is None or _ident(raw, default_namespace=field) is None:
-            missing.append(f"{field}_observation_missing")
-        else:
-            compare(field, raw, admission[field], expected_namespace=field)
-
-    if violations:
-        return "identity_violation", violations
-    if missing:
-        # Deterministic order: report-level reasons first as appended.
-        return "insufficient_evidence", missing
-    return "identity_confirmed", []
+    verdict, violations, missing = evaluate_identity(admission, report, receipt_status)
+    return verdict, violations if verdict == "identity_violation" else missing
 
 
 def complete_report():
@@ -135,7 +58,7 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         self.assertEqual(reasons, [])
 
     def test_report_without_model_selection_is_insufficient(self):
-        # Today this completes (D4 characterization); target holds.
+        # P12-Q: absent model_selection is insufficient proof.
         verdict, reasons = self.verdict({"exit_code": 0})
         self.assertEqual(verdict, "insufficient_evidence")
         self.assertEqual(
@@ -144,9 +67,6 @@ class ModelIdentityVerdictTest(unittest.TestCase):
                 "requested_missing",
                 "selected_before_missing",
                 "selected_after_missing",
-                "effective_missing",
-                "provider_observation_missing",
-                "account_observation_missing",
             ],
         )
 
@@ -154,12 +74,14 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         verdict, reasons = self.verdict(None)
         self.assertEqual((verdict, reasons), ("insufficient_evidence", ["report_missing"]))
 
-    def test_missing_effective_identity_is_insufficient(self):
+    def test_missing_effective_identity_is_advisory_absent(self):
+        # Pinned Delegist: effective is a Claude-only native label;
+        # absent effective evidence does not block confirmation
+        # (selected_* + compliance/flag carry the verdict).
         report = complete_report()
         del report["model_selection"]["effective"]
         verdict, reasons = self.verdict(report)
-        self.assertEqual(verdict, "insufficient_evidence")
-        self.assertEqual(reasons, ["effective_missing"])
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
 
     def test_conflicting_before_after_is_violation(self):
         report = complete_report()
@@ -168,13 +90,17 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         self.assertEqual(verdict, "identity_violation")
         self.assertEqual(reasons, ["selected_before_mismatch"])
 
-    def test_effective_substitution_despite_clear_flag_is_violation(self):
+    def test_effective_substitution_despite_clear_flag_is_unverified(self):
+        # A differing bare native label alone cannot diagnose
+        # substitution (pinned Delegist semantics); with the
+        # exact-ID flag clear it is unverified, hence held as
+        # insufficient evidence rather than a confirmed violation.
         report = complete_report()
         report["model_selection"]["effective"] = "demo/other"
         self.assertFalse(report["model_selection"]["first_effective_mismatch"])
         verdict, reasons = self.verdict(report)
-        self.assertEqual(verdict, "identity_violation")
-        self.assertEqual(reasons, ["effective_mismatch"])
+        self.assertEqual(verdict, "insufficient_evidence")
+        self.assertEqual(reasons, ["effective_unverified"])
 
     def test_mismatch_flag_set_is_violation_even_if_effective_matches(self):
         report = complete_report()
@@ -215,19 +141,30 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         verdict, reasons = self.verdict(report)
         self.assertEqual((verdict, reasons), ("identity_violation", ["account_mismatch"]))
 
-    def test_missing_provider_account_observations_are_insufficient(self):
+    def test_missing_provider_account_observations_still_confirm(self):
+        # Pinned Delegist reports carry no provider/account
+        # observations; absence is unavailable evidence (never
+        # manufactured), evaluated only when present.
         report = complete_report()
         del report["provider_observation"]
         del report["account_observation"]
         verdict, reasons = self.verdict(report)
-        self.assertEqual(verdict, "insufficient_evidence")
-        self.assertEqual(
-            reasons, ["provider_observation_missing", "account_observation_missing"]
-        )
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
 
-    def test_incompatible_namespace_is_insufficient_not_violation(self):
+    def test_effective_in_model_id_namespace_is_advisory(self):
+        # A native-label effective value in another namespace is
+        # advisory only; selector-namespace fields carry the verdict.
         report = complete_report()
         report["model_selection"]["effective"] = {
+            "value": SELECTOR,
+            "namespace": "model_id",
+        }
+        verdict, reasons = self.verdict(report)
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+        # But a selector-namespace field in the wrong namespace
+        # remains insufficient evidence, never a violation.
+        report = complete_report()
+        report["model_selection"]["selected_after"] = {
             "value": SELECTOR,
             "namespace": "model_id",
         }
@@ -286,9 +223,6 @@ class ModelIdentityVerdictTest(unittest.TestCase):
                 "requested_missing",
                 "selected_before_missing",
                 "selected_after_missing",
-                "effective_missing",
-                "provider_observation_missing",
-                "account_observation_missing",
             ],
         )
         # Top-level non-dict report.

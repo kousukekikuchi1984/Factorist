@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .approvals import _digest as _approvals_digest
 from .freshness import evaluate_freshness
+from .identity import evaluate_identity
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -579,6 +580,9 @@ class ExecutionService:
             if isinstance(receipt_exit, int) and not isinstance(receipt_exit, bool):
                 adapter_exit = receipt_exit
         substitution = False
+        identity_verdict = "insufficient_evidence"
+        identity_violations = []
+        identity_missing = ["report_missing"]
         raw_ref = receipt.get("report") if receipt else None
         report = None
         if isinstance(raw_ref, str) and raw_ref and not Path(raw_ref).is_absolute():
@@ -624,18 +628,22 @@ class ExecutionService:
                                 ):
                                     adapter_exit = exit_code_value
                                     break
-                        model_selection = report.get("model_selection") or {}
-                        if isinstance(model_selection, dict):
-                            if model_selection.get("requested") not in (None, selector):
-                                substitution = True
-                            if model_selection.get("selected_after") not in (None, selector):
-                                substitution = True
-                            if model_selection.get("compliance") == "violation":
-                                substitution = True
-                            if model_selection.get("first_effective_mismatch"):
-                                substitution = True
-                        usage = report.get("worker_usage") or {}
-                        if isinstance(usage, dict) and usage.get("requested_model") not in (None, selector):
+                        # P12-Q/D4: full identity verdict (see
+                        # factorist.identity). Confirmed violations
+                        # and insufficient proof both hold below;
+                        # neither completes nor accepts.
+                        identity_verdict, identity_violations, identity_missing = (
+                            evaluate_identity(
+                                {
+                                    "selector": selector,
+                                    "provider": admission["provider"],
+                                    "account": admission["account"],
+                                },
+                                report,
+                                receipt_status=status,
+                            )
+                        )
+                        if identity_verdict == "identity_violation":
                             substitution = True
 
         # Contradictory receipt/report evidence is unknown, never completed.
@@ -674,9 +682,16 @@ class ExecutionService:
         hold_reasons = []
         if execution == "unknown":
             hold_reasons.append("unknown_outcome")
-        if identity == "missing":
-            hold_reasons.append("missing_identity_evidence")
-        if substitution:
+        if identity_verdict == "identity_violation":
+            hold_reasons.append("model_substitution")
+            hold_reasons.extend(identity_violations)
+        if identity == "missing" or identity_verdict == "insufficient_evidence":
+            if "missing_identity_evidence" not in hold_reasons:
+                hold_reasons.append("missing_identity_evidence")
+            hold_reasons.extend(
+                r for r in identity_missing if r not in hold_reasons
+            )
+        if substitution and "model_substitution" not in hold_reasons:
             hold_reasons.append("model_substitution")
         if unauthorized:
             hold_reasons.append("unauthorized_paths")
