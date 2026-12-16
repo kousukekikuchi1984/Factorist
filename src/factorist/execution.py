@@ -579,7 +579,6 @@ class ExecutionService:
             receipt_exit = receipt.get("exit_code")
             if isinstance(receipt_exit, int) and not isinstance(receipt_exit, bool):
                 adapter_exit = receipt_exit
-        substitution = False
         identity_verdict = "insufficient_evidence"
         identity_violations = []
         identity_missing = ["report_missing"]
@@ -618,6 +617,9 @@ class ExecutionService:
                         report = json.loads(data.decode("utf-8"))
                     except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
                         report = None
+                    if report is not None and not isinstance(report, dict):
+                        identity_missing = ["malformed_report"]
+                        report = None
                     if isinstance(report, dict):
                         identity = "present"
                         if adapter_exit is None:
@@ -643,8 +645,6 @@ class ExecutionService:
                                 receipt_status=status,
                             )
                         )
-                        if identity_verdict == "identity_violation":
-                            substitution = True
 
         # Contradictory receipt/report evidence is unknown, never completed.
         report_status = report.get("status") if isinstance(report, dict) else None
@@ -691,8 +691,6 @@ class ExecutionService:
             hold_reasons.extend(
                 r for r in identity_missing if r not in hold_reasons
             )
-        if substitution and "model_substitution" not in hold_reasons:
-            hold_reasons.append("model_substitution")
         if unauthorized:
             hold_reasons.append("unauthorized_paths")
         if hold_reasons:

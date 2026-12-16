@@ -1,16 +1,16 @@
 # Post-execution model identity verdicts (target specification, D4)
 
 Basis: managing revision `0a875d67d7dfd8693c964ca496c838c53f97abdd`
-(P12-I merged). This defines when an execution report can support
-a model-identity verdict, closing divergence D4 from
-[evidence rules](evidence-rules.md) as a target contract against
-`src/factorist/execution.py` today and the pinned Delegist report
-shapes exercised in `tests/test_product_execution.py`. **No
-runtime behavior changes here**: the test-only evaluator in
-`tests/test_model_identity_verdict.py` implements the target on
-synthetic reports only. A completed receipt, or a merely present
-report, never implies independent acceptance under this contract
-or today's code.
+(P12-I merged); implemented in product execution by P12-Q.
+This defines when an execution report can support a
+model-identity verdict, closing divergence D4 from
+[evidence rules](evidence-rules.md), against the pinned
+Delegist report contract (`docs/worker-usage.md` at
+`fafc9aab…`) and the shapes exercised in
+`tests/test_product_execution.py`. The product evaluator is
+`factorist.identity`; `tests/test_model_identity_verdict.py`
+exercises it over the synthetic #65 cases. A completed receipt,
+or a merely present report, never implies independent acceptance.
 
 ## Identity sources
 
@@ -26,11 +26,13 @@ or today's code.
 | Provider observation | Report-side provider identity when present; today only admission-recorded | Admission `provider` |
 | Account observation | Report-side account identity when present; today only admission-recorded | Admission `account` |
 
-Today only `requested`, `selected_after`, the compliance value,
-the mismatch flag, and `worker_usage.requested_model` are
-compared; `selected_before` and `effective` are recorded but
-never compared, and a report without `model_selection` completes
-(D4 characterization tests pin this).
+Before P12-Q only `requested`, `selected_after`, the compliance
+value, the mismatch flag, and `worker_usage.requested_model`
+were compared; `selected_before` and `effective` were recorded
+but never compared, and a report without `model_selection`
+completed. P12-Q compares `selected_before` too and holds
+insufficient proof (see the pinned-contract addendum below for
+`effective` and provider/account observation semantics).
 
 ## Identifier namespaces
 
@@ -53,10 +55,10 @@ and returns the winning bucket's reasons (violation outranks
 missing proof):
 
 - **`identity_violation`** — at least one confirmed mismatch:
-  any present same-namespace identity (`requested`,
-  `selected_before`, `selected_after`, `effective`,
-  `worker_usage.requested_model`) differs from the requested
-  selector; `compliance == "violation"`;
+  any present selector-namespace identity (`requested`,
+  `selected_before`, `selected_after`, a selector-namespace
+  `effective`, `worker_usage.requested_model`) differs from the
+  requested selector; `compliance == "violation"`;
   `first_effective_mismatch` is true (or the non-empty string
   form used by product test hosts; other non-boolean forms are
   malformed — absent/`None`/`False` count as no flag); or a present
@@ -66,19 +68,22 @@ missing proof):
   is incomplete: report missing/unparseable
   (`report_missing`/`malformed_report`), receipt/report status
   contradiction (`contradictory_report`), any required identity
-  field missing (`requested`, `selected_before`,
-  `selected_after`, or `effective` absent — an absent
-  `model_selection` object is all of these), a present field in
-  an incompatible namespace
-  (`incompatible_namespace`), or a missing provider/account
-  observation (`provider_observation_missing` /
-  `account_observation_missing`).
+  field missing (`requested`, `selected_before`, or
+  `selected_after` absent — an absent `model_selection` object
+  is all of these), a present field in an incompatible namespace
+  (`incompatible_namespace`), a differing bare native
+  `effective` label with no policy adjudication
+  (`effective_unverified`), or a present-but-unparseable
+  provider/account observation. Absent `effective` and absent
+  provider/account observations are advisory/unavailable under
+  the pinned addendum below, not insufficiency.
 - **`identity_confirmed`** — report present and consistent;
-  `requested`, `selected_before`, `selected_after`, and
-  `effective` all present, same-namespace, and equal to the
-  requested selector; compliance not violated; no mismatch flag;
-  usage requested model absent or matching; provider/account
-  observations present and matching admission.
+  `requested`, `selected_before`, and `selected_after` present,
+  same-namespace, and equal to the requested selector; a
+  selector-namespace `effective`, when present, equal;
+  compliance not violated; no mismatch flag; usage requested
+  model absent or matching; provider/account observations,
+  when present, matching admission.
 
 Precedence: `identity_violation` > `insufficient_evidence` >
 `identity_confirmed` (a confirmed mismatch outranks gaps).
@@ -109,35 +114,36 @@ act differently on the two, but neither proceeds.
 
 `tests/test_model_identity_verdict.py` carries synthetic cases:
 complete matching evidence; report without model selection;
-missing effective identity; conflicting selected-before/after;
-effective substitution with the mismatch flag clear (today's
-flag-only check would pass it); mismatch flag set despite a
-matching effective string; requested/selected-after/compliance/
-usage/provider/account mismatches; incompatible namespaces;
-contradictory receipt/report status; malformed report; and
-missing report. Each asserts the exact verdict and reason list.
+advisory-absent effective identity; conflicting
+selected-before/after; a differing bare effective label with
+the mismatch flag clear (`effective_unverified`); mismatch
+flag set despite a matching effective string;
+requested/selected-after/compliance/usage/provider/account
+mismatches; incompatible namespaces; contradictory
+receipt/report status; malformed report; and missing report.
+Each asserts the exact verdict and reason list.
 
-## Existing behavior vs target
+## Prior behavior vs implemented (P12-Q)
 
-| Aspect | Today (`execution.py`) | Target (this spec) |
+| Aspect | Before P12-Q | Implemented |
 | --- | --- | --- |
-| Report present, no `model_selection` | Completes, identity `present` (D4) | `insufficient_evidence`, held |
-| `selected_before` mismatch | Never compared; recorded only as the worker observation's `selected_model` fallback when `selected_after` is absent, otherwise only in the retained report; completes | `identity_violation`, held |
-| `effective` mismatch, flag clear | Not compared; completes | `identity_violation`, held |
+| Report present, no `model_selection` | Completed, identity `present` (D4) | `insufficient_evidence`, held |
+| `selected_before` mismatch | Never compared; completed | `identity_violation`, held |
+| `effective` mismatch, flag clear | Not compared; completed | Unverified native label → `insufficient_evidence`, held |
 | Mismatch flag set | Violation (held) | Retained as violation proof |
 | Requested / selected-after / compliance / usage mismatch | Violation (held) | Retained |
 | Report absent | `missing_identity_evidence` hold | Retained as `insufficient_evidence` |
-| Provider/account observation | Admission values only; report side unchecked | Present-and-matching required |
-| Completed receipt | Execution status only; acceptance separate | Retained; never identity proof |
+| Provider/account observation | Admission values only; report side unchecked | Evaluated when present; absent = unavailable, never manufactured |
+| Completed receipt | Execution status only; acceptance separate | Retained; never identity proof, and insufficient/violation holds now refuse acceptance in the store guard too |
 
-Existing characterization tests
-(`test_report_without_model_selection_characterization`,
-`test_selected_before_mismatch_characterization`,
+The former characterization tests were updated in P12-Q to
+assert the held outcomes
+(`test_report_without_model_selection_held_insufficient`,
+`test_selected_before_mismatch_held_violation`,
 `test_model_substitution_held`,
 `test_effective_model_mismatch_held`,
-`test_missing_identity_evidence_held`) remain gap evidence and
-must be updated in the same change that ever implements this
-target.
+`test_missing_identity_evidence_held`,
+`test_insufficient_identity_blocks_acceptance_after_reconcile`).
 
 ## What an offline result cannot establish
 

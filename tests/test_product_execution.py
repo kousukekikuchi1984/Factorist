@@ -88,7 +88,7 @@ class FakeDelegist:
                 "dispatch_attempted": True,
                 "effective": None,
                 "effective_source": None,
-                "first_effective_mismatch": False,
+                "first_effective_mismatch": None,
                 "compliance": "unverified",
                 "strict_enforcement": False,
             },
@@ -136,7 +136,7 @@ class FakeDelegist:
                             "model_selection": {
                                 "requested": "demo/m",
                                 "selected_after": "demo/m",
-                                "compliance": "compliant",
+                                "compliance": "unverified",
                             },
                             "exit_code": 0,
                         }
@@ -404,7 +404,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/other",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -421,7 +421,7 @@ class ExecutionTestCase(unittest.TestCase):
                 "selected_after": "demo/m",
                 "effective": "demo/other",
                 "first_effective_mismatch": True,
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -436,7 +436,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "worker_usage": {"requested_model": "demo/other"},
             "exit_code": 0,
@@ -734,7 +734,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -751,7 +751,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/other",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }

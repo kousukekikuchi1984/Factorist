@@ -82,8 +82,15 @@ def evaluate_identity(admission, report, receipt_status="completed"):
     # exact-ID policy already adjudicates it into compliance /
     # first_effective_mismatch). A present label that differs
     # while the policy did not fire is unverified, not proof.
+    if (
+        model_selection.get("compliance") is not None
+        and not isinstance(model_selection.get("compliance"), str)
+    ):
+        missing.append("malformed_report")
     effective = model_selection.get("effective")
-    if isinstance(effective, dict):
+    if isinstance(effective, dict) and _ident(effective) is None:
+        missing.append("malformed_report")
+    elif isinstance(effective, dict):
         ident = _ident(effective)
         if ident is not None and ident[1] == "selector" and ident[0] != selector:
             violations.append("effective_mismatch")

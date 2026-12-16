@@ -4374,10 +4374,40 @@ class RequestStore:
                         missing="identity_evidence",
                     )
                 )
-            if "model_substitution" in json.loads(attempt_row["hold_reasons_json"]):
+            hold_reasons = json.loads(attempt_row["hold_reasons_json"] or "[]")
+            if "model_substitution" in hold_reasons:
                 raise refuse(
                     PrerequisiteMissing(
                         "model substitution was recorded for this attempt",
+                        missing="selector_evidence",
+                    )
+                )
+            # P12-Q: insufficient identity proof (missing/malformed/
+            # contradictory/unverified evidence) also blocks
+            # acceptance after reconciliation, exactly like a
+            # confirmed substitution. Violation-specific reasons
+            # other than model_substitution are covered by the
+            # same fail-closed guard.
+            insufficient_identity = any(
+                reason == "missing_identity_evidence"
+                or reason
+                in (
+                    "effective_unverified",
+                    "incompatible_namespace",
+                    "malformed_report",
+                    "contradictory_report",
+                    "report_missing",
+                    "compliance_violation",
+                    "first_effective_mismatch",
+                )
+                or reason.endswith("_missing")
+                or reason.endswith("_mismatch")
+                for reason in hold_reasons
+            )
+            if insufficient_identity:
+                raise refuse(
+                    PrerequisiteMissing(
+                        "model identity evidence is insufficient or violated for this attempt",
                         missing="selector_evidence",
                     )
                 )

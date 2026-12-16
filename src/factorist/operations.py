@@ -245,7 +245,12 @@ class OperationsService:
             ]
             return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "governance.missing_identity_evidence":
-            selected = [a for a in rows["attempts"] if a.get("identity_evidence") != "present"]
+            selected = [
+                a
+                for a in rows["attempts"]
+                if a.get("identity_evidence") != "present"
+                or "missing_identity_evidence" in str(a.get("hold_reasons_json") or "")
+            ]
             return done([slim("attempt", a, "attempt_id") for a in selected])
         if metric == "reliability.unresolved_rate":
             selected = [a for a in rows["attempts"] if a.get("state") in ("prepared", "held")]
