@@ -701,6 +701,27 @@ CREATE TRIGGER IF NOT EXISTS handoff_snapshots_no_update BEFORE UPDATE ON handof
 BEGIN SELECT RAISE(ABORT, 'handoff snapshots are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS handoff_snapshots_no_delete BEFORE DELETE ON handoff_snapshots
 BEGIN SELECT RAISE(ABORT, 'handoff snapshots are immutable'); END;
+CREATE TABLE IF NOT EXISTS handoff_approvals (
+    approval_id TEXT PRIMARY KEY,
+    snapshot_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    recipient_principal_id TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    expected_version INTEGER NOT NULL,
+    approver_id TEXT NOT NULL,
+    approver_kind TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS handoff_approvals_no_update BEFORE UPDATE ON handoff_approvals
+BEGIN SELECT RAISE(ABORT, 'handoff approvals are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS handoff_approvals_no_delete BEFORE DELETE ON handoff_approvals
+BEGIN SELECT RAISE(ABORT, 'handoff approvals are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -738,9 +759,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 16:
+        if existing_version > 17:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 16"
+                f"store schema version {existing_version} is newer than supported version 17"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -753,8 +774,8 @@ class RequestStore:
         self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 16:
-            self._conn.execute("PRAGMA user_version=16")
+        if version < 17:
+            self._conn.execute("PRAGMA user_version=17")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -1045,6 +1066,12 @@ class RequestStore:
                 "snapshot_id", "digest", "work_id", "plan_id", "request_id",
                 "product_id", "content_json", "created_by", "grant_id",
                 "created_at",
+            },
+            "handoff_approvals": {
+                "approval_id", "snapshot_id", "digest", "work_id", "plan_id",
+                "request_id", "product_id", "recipient_principal_id",
+                "decision", "expected_version", "approver_id",
+                "approver_kind", "reason", "grant_id", "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -1743,11 +1770,27 @@ class RequestStore:
         }
 
     def create_handoff_snapshot(self, actor, content, digest, now):
-        """Persist a snapshot by content digest (idempotent, scoped)."""
+        """Persist a snapshot by content digest (idempotent, scoped).
+
+        The supplied digest must self-certify: it is recomputed
+        from the canonical content here, so a tampered content or
+        fabricated digest can never be stored.
+        """
         try:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
-            raise self._deny(actor, f"snapshot:{digest[:16]}", now, exc) from exc
+            raise self._deny(actor, f"snapshot:{str(digest)[:16]}", now, exc) from exc
+        recomputed = hashlib.sha256(
+            json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        if recomputed != digest:
+            raise self._deny(
+                actor, f"snapshot:{str(digest)[:16]}", now,
+                AdmissionDenied(
+                    "snapshot digest does not match its content",
+                    reason="snapshot_digest_mismatch",
+                ),
+            )
         product_id = content["work"]["product_id"]
         if product_id not in actor.products:
             raise self._deny(
@@ -1812,6 +1855,217 @@ class RequestStore:
         result = dict(row)
         result["content"] = json.loads(row["content_json"])
         return result
+
+    def latest_handoff_decision(self, actor, snapshot_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"snapshot:{snapshot_id}", now, exc) from exc
+        snapshot = self._conn.execute(
+            "SELECT product_id FROM handoff_snapshots WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+        if snapshot is None or snapshot["product_id"] not in actor.products:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"
+            " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
+            (snapshot_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def decide_handoff_snapshot(self, actor, command_id, payload, now, reason):
+        """Record an owner approve/reject decision for one snapshot.
+
+        Authority is the `approve_handoff` operation resolved from
+        the protected principal mapping — never from payload text.
+        The decision binds actor, work, recipient, digest, and an
+        expected version (current decision count); stale previews
+        and conflicting concurrent commands lose deterministically.
+        Participants in the underlying work (snapshot creator,
+        plan creator, attempt launchers/verifiers/acceptors) and
+        the recipient themselves may not approve. Recording a
+        decision grants no access by itself.
+        """
+        def _deny_now(exc):
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
+
+        try:
+            self._validate_command_id(command_id)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("handoff decision payload must be an object")
+            decision = payload.get("decision")
+            if decision not in ("approved", "rejected"):
+                raise InvalidPayload("payload.decision must be approved or rejected")
+            if not (isinstance(reason, str) and reason.strip() and len(reason) <= 2000):
+                raise AdmissionDenied(
+                    "handoff decision requires an auditable reason",
+                    reason="handoff_reason_missing",
+                )
+            snapshot_id = payload.get("snapshot_id")
+            if not (isinstance(snapshot_id, str) and snapshot_id.strip()):
+                raise InvalidPayload("payload.snapshot_id is required")
+            recipient_raw = payload.get("recipient_principal_id")
+            recipient = recipient_raw.strip() if isinstance(recipient_raw, str) else None
+            if (
+                not recipient
+                or len(recipient) > 256
+                or any(ch.isspace() for ch in recipient)
+            ):
+                raise AdmissionDenied(
+                    "handoff recipient must be a canonical principal id",
+                    reason="handoff_recipient_missing",
+                )
+            expected_version = payload.get("expected_version")
+            if not (
+                isinstance(expected_version, int)
+                and not isinstance(expected_version, bool)
+                and expected_version >= 0
+            ):
+                raise InvalidPayload("payload.expected_version must be a non-negative integer")
+            authorize(actor, "approve_handoff", None, now)
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                approval_id = f"handoff-approval-{seen['outcome_sequence']}"
+                row = conn.execute(
+                    "SELECT * FROM handoff_approvals WHERE approval_id = ?",
+                    (approval_id,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(
+                        NotFound(f"handoff approval {approval_id} not found")
+                    )
+                conn.execute("COMMIT")
+                return {**dict(row), "replayed": True}
+            snapshot = conn.execute(
+                "SELECT * FROM handoff_snapshots WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()
+            if snapshot is None or snapshot["product_id"] not in actor.products:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    NotFound(f"handoff snapshot {snapshot_id} not found")
+                )
+            try:
+                authorize(actor, "approve_handoff", snapshot["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise _deny_now(exc) from exc
+            if payload.get("digest") != snapshot["digest"]:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "handoff decision digest does not match the snapshot",
+                        reason="handoff_digest_mismatch",
+                    )
+                )
+            if recipient == actor.principal_id:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "the approver cannot approve a handoff to themselves",
+                        reason="self_approval",
+                    )
+                )
+            participants = {snapshot["created_by"]}
+            plan_row = conn.execute(
+                "SELECT created_by FROM plans WHERE plan_id = ?",
+                (snapshot["plan_id"],),
+            ).fetchone()
+            if plan_row is not None:
+                participants.add(plan_row["created_by"])
+            for participant_row in conn.execute(
+                "SELECT DISTINCT launched_by AS pid FROM attempts"
+                " WHERE plan_id = ? AND work_id = ?"
+                " UNION SELECT DISTINCT verified_by FROM verifications v"
+                " JOIN attempts a ON a.attempt_id = v.attempt_id"
+                " WHERE a.plan_id = ? AND a.work_id = ?"
+                " UNION SELECT DISTINCT accepted_by FROM acceptances ac"
+                " JOIN attempts a ON a.attempt_id = ac.attempt_id"
+                " WHERE a.plan_id = ? AND a.work_id = ?",
+                (
+                    snapshot["plan_id"], snapshot["work_id"],
+                    snapshot["plan_id"], snapshot["work_id"],
+                    snapshot["plan_id"], snapshot["work_id"],
+                ),
+            ).fetchall():
+                if participant_row["pid"]:
+                    participants.add(participant_row["pid"])
+            if actor.principal_id in participants:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "a participant in this work cannot approve its handoff",
+                        reason="self_approval",
+                    )
+                )
+            current_count = conn.execute(
+                "SELECT COUNT(*) FROM handoff_approvals WHERE snapshot_id = ?",
+                (snapshot_id,),
+            ).fetchone()[0]
+            expected = payload.get("expected_version")
+            if expected != current_count:
+                conn.execute("ROLLBACK")
+                raise _deny_now(
+                    AdmissionDenied(
+                        "handoff decision is based on a stale preview",
+                        reason="stale_version",
+                    )
+                )
+            sequence = self._next_fact_seq(conn)
+            approval_id = f"handoff-approval-{sequence}"
+            conn.execute(
+                "INSERT INTO handoff_approvals (approval_id, snapshot_id, digest,"
+                " work_id, plan_id, request_id, product_id, recipient_principal_id,"
+                " decision, expected_version, approver_id, approver_kind, reason,"
+                " grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    approval_id, snapshot_id, snapshot["digest"],
+                    snapshot["work_id"], snapshot["plan_id"], snapshot["request_id"],
+                    snapshot["product_id"], recipient, decision, expected,
+                    actor.principal_id, actor.kind, reason, actor.grant_id, now_s,
+                ),
+            )
+            fact_sequence = self._append_fact(
+                conn, request_id=snapshot["request_id"],
+                kind="handoff_approved" if decision == "approved" else "handoff_rejected",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=approval_id,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal handoff sequence mismatch")
+            self._ledger_insert(
+                conn, actor, command_id, digest, snapshot["request_id"],
+                expected + 1, sequence,
+            )
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {
+                "approval_id": approval_id,
+                "snapshot_id": snapshot_id,
+                "digest": snapshot["digest"],
+                "decision": decision,
+                "recipient_principal_id": recipient,
+                "expected_version": expected,
+                "approver_id": actor.principal_id,
+                "replayed": False,
+            }
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
 
     def get_context_link(self, request_id):
         row = self._conn.execute(

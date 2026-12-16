@@ -212,12 +212,12 @@ class HandoffSnapshotTest(VerificationTestCase):
             "sha256:new-tree",
         )
 
-    def test_cross_product_create_replay_is_uniform_not_found(self):
+    def test_cross_product_create_digest_mismatch_denied(self):
         self._accepted_w1()
         snapshot = self.build()
         # A principal scoped to another product (same read op)
-        # replaying the identical digest gets uniform NotFound,
-        # never the other product's row or a raw IntegrityError.
+        # replaying the identical digest gets a digest-mismatch
+        # denial, never the other product's row or an IntegrityError.
         from factorist.store import load_mapping, resolve_principal
 
         other_mapping = Path(self.tmp.name) / "other-mapping.json"
@@ -241,15 +241,46 @@ class HandoffSnapshotTest(VerificationTestCase):
             encoding="utf-8",
         )
         other_actor = resolve_principal(load_mapping(other_mapping), "os:other")
-        # Carry the other product's id in the content so the
-        # outer scope check passes and the digest-uniqueness
-        # branch (not the scope pre-check) is what denies.
+        # Foreign content carrying the original digest fails the
+        # self-certification recomputation before any insert, and
+        # leaks nothing about the existing row.
         foreign_content = json.loads(json.dumps(snapshot["content"]))
         foreign_content["work"]["product_id"] = "other-product"
-        with self.assertRaises(NotFound):
+        from factorist.store import AdmissionDenied
+
+        with self.assertRaises(AdmissionDenied) as ctx:
             self.store.create_handoff_snapshot(
                 other_actor, foreign_content, snapshot["digest"], NOW
             )
+        self.assertEqual(ctx.exception.fields["reason"], "snapshot_digest_mismatch")
+        # Latest-decision reads are product-scoped too: record a
+        # decision first so the None below is discriminating
+        # (owning actor sees the row, foreign actor does not).
+        self.store._conn.execute(
+            "INSERT INTO handoff_approvals (approval_id, snapshot_id, digest,"
+            " work_id, plan_id, request_id, product_id, recipient_principal_id,"
+            " decision, expected_version, approver_id, approver_kind, reason,"
+            " grant_id, created_at) VALUES ('handoff-approval-1', ?, ?, 'W1', ?,"
+            " 'R1', 'factorist', 'reader', 'approved', 0, 'owner', 'human',"
+            " 'test', 'grant-owner', ?)",
+            (
+                snapshot["snapshot_id"],
+                snapshot["digest"],
+                snapshot["content"]["work"]["plan_id"],
+                NOW,
+            ),
+        )
+        self.store._conn.commit()
+        own = self.store.latest_handoff_decision(
+            self.actor("os:olga"), snapshot["snapshot_id"], NOW
+        )
+        self.assertIsNotNone(own)
+        self.assertEqual(own["decision"], "approved")
+        self.assertIsNone(
+            self.store.latest_handoff_decision(
+                other_actor, snapshot["snapshot_id"], NOW
+            )
+        )
 
     def test_generation_alone_grants_no_reader_access(self):
         self._accepted_w1()

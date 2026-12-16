@@ -58,3 +58,30 @@ Contextist head) are preserved verbatim.
 
 Schema v16 adds only the `handoff_snapshots` table (additive
 migration); pre-existing rows and held attempts are untouched.
+
+## Owner approval (P12-T, schema v17)
+
+Disclosure decisions are recorded in `handoff_approvals`
+(v17, additive) by `HandoffService.preview_snapshot` /
+`decide_snapshot`, backed by `store.decide_handoff_snapshot`:
+
+- Authority is the `approve_handoff` operation resolved from
+  the protected principal mapping — owner-only preview and
+  explicit approve/reject commands. Payload text never
+  establishes the approver.
+- Every decision binds approver, work, recipient, snapshot
+  digest, and an expected version (the current decision count
+  for that snapshot). Stale previews lose deterministically
+  (`stale_version`), including under concurrent commands.
+- Approval is never inherited across regeneration, edits, or
+  recipient changes: a new digest is a new snapshot with its
+  own decision chain. Participants in the underlying work
+  (snapshot creator, plan creator, launchers, verifiers,
+  acceptors) and the recipient themselves may not approve
+  (`self_approval`). Every decision records an auditable
+  reason and timestamp; identical command replays return the
+  original decision, changed payloads under one command id are
+  rejected.
+- Approval alone grants no access, authorizes no execution,
+  accepts no artifact, and publishes nothing: read grants are
+  the separate P12-U step.

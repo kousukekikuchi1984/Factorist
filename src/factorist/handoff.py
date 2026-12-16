@@ -331,3 +331,51 @@ class HandoffService:
         }
         digest = _canonical_digest(content)
         return self.store.create_handoff_snapshot(actor, content, digest, now)
+
+    def preview_snapshot(self, actor, snapshot_id, now):
+        """Owner-only preview of a snapshot before deciding.
+
+        Authority is the `approve_handoff` operation on the
+        protected principal; previewing grants nothing.
+        """
+        snapshot = self.store.get_handoff_snapshot(actor, snapshot_id, now)
+        try:
+            authorize(actor, "approve_handoff", snapshot["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, f"handoff-preview:{snapshot_id}", now, exc) from exc
+        decisions = self.store._conn.execute(
+            "SELECT COUNT(*) FROM handoff_approvals WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()[0]
+        content = snapshot["content"]
+        return {
+            "snapshot_id": snapshot_id,
+            "digest": snapshot["digest"],
+            "work": content["work"],
+            "requirements": content["requirements"],
+            "objectives": content["objectives"],
+            "constraints": content["constraints"],
+            "open_questions": content["open_questions"],
+            "approved_decisions": content["approved_decisions"],
+            "execution": content["execution"],
+            "verification": content["verification"],
+            "acceptance": content["acceptance"],
+            "observations": content["observations"],
+            "sources": content["sources"],
+            "artifact_status": content["artifact_status"],
+            "checkpoint": content["checkpoint"],
+            "expected_version": int(decisions),
+            "latest_decision": self.store.latest_handoff_decision(actor, snapshot_id, now),
+        }
+
+    def decide_snapshot(self, actor, command_id, payload, now, reason):
+        """Record an owner approve/reject decision (P12-T).
+
+        Payload: {snapshot_id, digest, recipient_principal_id,
+        expected_version, decision}. The store revalidates
+        authority, participants, and the expected version inside
+        its transaction. A decision alone grants no access.
+        """
+        return self.store.decide_handoff_snapshot(
+            actor, command_id, payload, now, reason
+        )
