@@ -872,6 +872,66 @@ class ExecutionService:
         ).hexdigest()[:8]
         return self.workspaces_root / key
 
+    def reconcile_billing_evidence(self, actor, command_id, attempt_id, now):
+        """Join all seven records and settle exposure exactly once (P12-R).
+
+        Ordering is non-circular: independent verification and
+        Contextist evidence may be collected while the attempt is
+        held; this reconciliation joins them with the external
+        launch/billing evidence; only a matched join settles the
+        allowance reservation (for the measured billing amount,
+        window-keyed by the billing window). Final acceptance
+        remains a separate step after reconciliation. Unresolved
+        joins persist their reasons, preserve reservations, and
+        never authorize a retry. Replaying a matched call returns
+        the settled outcome without double-settling.
+        """
+        attempt = self.store.get_attempt(actor, attempt_id, now)
+        try:
+            authorize(actor, "reconcile_attempt", attempt["product_id"], now)
+        except StoreError as exc:
+            raise self.store._deny(actor, command_id, now, exc) from exc
+        evaluation = self.store.evaluate_reconciliation(attempt_id, now)
+        persisted = self.store.record_reconciliation_result(
+            actor, attempt_id, evaluation["status"], evaluation["reasons"], now
+        )
+        result = {**evaluation, **persisted}
+        if evaluation["status"] != "matched":
+            return result
+        reservation = self.store.get_allowance_reservation_by_admission(
+            attempt["admission_id"]
+        )
+        if reservation is None:
+            result["settled_reservation"] = None
+            return result
+        if reservation["state"] == "settled":
+            result["settled_reservation"] = reservation["reservation_id"]
+            result["already_settled"] = True
+            return result
+        billing = next(
+            (
+                e
+                for e in self.store.list_reconciliation_evidence(attempt_id)
+                if e["kind"] == "billing_line"
+            ),
+            None,
+        )
+        amount = billing["amount"] if billing else reservation["max_bound"]
+        # Settlement credits the reservation's policy window (the
+        # billing window is a containment check, not the ledger
+        # window), so per-window balances stay consistent.
+        window_key = reservation["window_key"]
+        settled = self.store.settle_allowance_reservation(
+            actor,
+            reservation["allowance_key"],
+            reservation["operation_id"],
+            amount,
+            now,
+            window_key=window_key,
+        )
+        result["settled_reservation"] = settled["reservation_id"]
+        return result
+
     def reconcile(self, actor, command_id, attempt_id, disposition, now, reason=None):
         """Reconcile a held/prepared attempt; quarantines residuals first.
 

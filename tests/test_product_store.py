@@ -370,7 +370,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 14)
+        self.assertEqual(version, 15)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(admissions)")
@@ -390,7 +390,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 14)
+        self.assertEqual(version, 15)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -426,7 +426,7 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("overrun", columns)
         self.assertEqual(
-            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 14
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 15
         )
         self.assertEqual(len(reopened.list_facts()), 1)
         row = reopened._conn.execute(
@@ -464,7 +464,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 14)
+        self.assertEqual(version, 15)
         row = reopened._conn.execute(
             "SELECT state, confirmed_amount, overrun, warning_threshold,"
             " allowance_warning FROM allowance_reservations"

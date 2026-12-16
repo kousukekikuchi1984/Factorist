@@ -182,14 +182,14 @@ tests):
   insufficient proof and confirmed substitution both hold
   with the original receipt status preserved. See
   [model identity verdicts](model-identity-verdict.md).
-- **D5 — No external launch/billing keys in the schema.**
-  Reconciliation to provider records is procedural (operator-kept
-  mapping outside Git), not product-enforced. The target
+- **D5 — No external launch/billing keys in the schema (closed
+  by P12-R).** Reconciliation to provider records was procedural
+  (operator-kept mapping outside Git). The target
   one-to-one join across all seven records — join keys, orphan/
   duplicate/window/scope/delay handling, reservation preservation,
   and the consolidated D1–D7 coverage table — is specified in
-  [billing reconciliation](billing-reconciliation.md); it is not
-  yet product behavior.
+  [billing reconciliation](billing-reconciliation.md); implemented
+  since P12-R.
 - **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N).**
   Admission now requires a configured finite bound
   (`freshness_policy_missing` otherwise, CLI flag
