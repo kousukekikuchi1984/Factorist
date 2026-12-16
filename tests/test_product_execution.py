@@ -494,6 +494,29 @@ class ExecutionTestCase(unittest.TestCase):
         )
         self.assertEqual(self.launches(), 0)
         self.assertIsNone(self.store.find_attempt_by_work(self.plan_id, "W1"))
+        # The prepared intent is preserved for never-started proof.
+        intent = self.store.get_intent_by_admission(
+            self.admission_result["admission_id"]
+        )
+        self.assertEqual(intent["state"], "prepared")
+        # The admitted bound is persisted on the admission record.
+        admission = self.store.get_admission(
+            self.actor(), self.admission_result["admission_id"], NOW
+        )
+        self.assertEqual(admission["max_snapshot_age_seconds"], 3600)
+
+    def test_persisted_admission_bound_applies_without_service_bound(self):
+        # The bound recorded on the admission (schema v12) governs
+        # dispatch even when this service instance has none.
+        unbound = ExecutionService(
+            self.store, self.fake, self.target, self.adapter_path,
+            Path(self.tmp.name) / "workspaces-unbound",
+        )
+        outcome = unbound.execute(
+            self.actor(), "cmd-exec-persisted-bound", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+        self.assertEqual(self.launches(), 1)
 
     def test_missing_freshness_evidence_denied_when_bound_configured(self):
         payload = self.execute_payload()

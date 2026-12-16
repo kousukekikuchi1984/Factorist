@@ -42,7 +42,9 @@ def to_epoch(value):
         epoch = value.timestamp()
         return epoch if epoch >= 0 else None
     if isinstance(value, int):
-        return float(value) if value >= 0 else None
+        # Keep ints as ints: float() would overflow on huge values
+        # that should still classify (e.g. future_evaluation).
+        return value if value >= 0 else None
     if isinstance(value, float):
         return value if math.isfinite(value) and value >= 0 else None
     if isinstance(value, str) and value.strip():
@@ -53,6 +55,22 @@ def to_epoch(value):
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return parsed.timestamp()
+    return None
+
+
+def _numeric_epoch(value):
+    """Epoch seconds from numbers only (ISO strings are not numeric).
+
+    Evaluation/expiry timestamps come from the Allocist snapshot
+    in epoch seconds; only the admission clock (`now`) may arrive
+    as an ISO string or datetime from the host boundary.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and value >= 0 else None
     return None
 
 
@@ -91,7 +109,7 @@ def evaluate_freshness(
         reasons.append("admission_time_invalid")
     if not valid_policy(max_age_seconds):
         reasons.append("freshness_policy_missing")
-    evaluation = to_epoch(evaluation_time)
+    evaluation = _numeric_epoch(evaluation_time)
     eval_valid = evaluation is not None
     if not eval_valid:
         reasons.append("evaluation_time_invalid")
@@ -106,7 +124,7 @@ def evaluate_freshness(
         if not isinstance(entry, dict):
             reasons.append(f"{kind}_evidence_missing")
             continue
-        expires = to_epoch(entry.get("expires_at"))
+        expires = _numeric_epoch(entry.get("expires_at"))
         if expires is None:
             reasons.append(f"{kind}_expiry_missing")
         elif eval_valid:
@@ -122,5 +140,6 @@ def evaluate_freshness(
     ):
         reasons.append("resource_unavailable")
 
-    reasons = [r for r in PRECEDENCE if r in reasons]
-    return ("deny" if reasons else "admit_candidate"), reasons
+    ordered = [r for r in PRECEDENCE if r in reasons]
+    ordered += [r for r in dict.fromkeys(reasons) if r not in PRECEDENCE]
+    return ("deny" if ordered else "admit_candidate"), ordered

@@ -389,6 +389,25 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
         self.assertTrue(json.loads(admitted.stdout)["admitted"])
 
+    def test_huge_and_string_evaluation_times_deny_without_crash(self):
+        for label, value in (
+            ("huge", 10**400),
+            ("string", "2025-12-31T23:50:00Z"),
+            ("bool", True),
+        ):
+            with self.subTest(case=label):
+                payload = self.admit_payload()
+                payload["allocist_input"]["evaluated_at"] = value
+                outcome = self.service.admit(
+                    self.actor(), f"cmd-eval-{label}", payload, NOW
+                )
+                self.assertFalse(outcome["admitted"], label)
+                self.assertIn(
+                    outcome["reason"],
+                    ("future_evaluation", "evaluation_time_invalid"),
+                    label,
+                )
+
     def test_missing_policy_future_and_between_expiry_denied(self):
         # No configured bound: fail closed before routing (D6).
         unconfigured = AdmissionService(self.store, self.fake, CATALOG)

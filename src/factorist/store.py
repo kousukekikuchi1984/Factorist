@@ -452,7 +452,8 @@ CREATE TABLE IF NOT EXISTS admissions (
     state TEXT NOT NULL,
     created_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    max_snapshot_age_seconds INTEGER
 );
 CREATE TRIGGER IF NOT EXISTS admissions_no_update BEFORE UPDATE ON admissions
 BEGIN SELECT RAISE(ABORT, 'admissions are immutable'); END;
@@ -629,9 +630,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 11:
+        if existing_version > 12:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 11"
+                f"store schema version {existing_version} is newer than supported version 12"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -639,10 +640,11 @@ class RequestStore:
         self._migrate_facts_entity()
         self._migrate_plans_creator_column()
         self._migrate_attempts_columns()
+        self._migrate_admissions_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 11:
-            self._conn.execute("PRAGMA user_version=11")
+        if version < 12:
+            self._conn.execute("PRAGMA user_version=12")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -667,6 +669,23 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+
+    def _migrate_admissions_columns(self):
+        # v12 (P12-N): persist the admitted snapshot-age bound so
+        # execution can revalidate against the admission-time
+        # policy instead of a caller-supplied CLI flag. Pre-v12
+        # admissions keep NULL (no bound was recorded).
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(admissions)")
+        }
+        if columns and "max_snapshot_age_seconds" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE admissions ADD COLUMN max_snapshot_age_seconds INTEGER"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -806,6 +825,7 @@ class RequestStore:
                 "model", "provider", "account", "profile", "launcher_agent",
                 "adapter_executable", "adapter_version", "state",
                 "created_by", "grant_id", "created_at",
+                "max_snapshot_age_seconds",
             },
             "dispatch_intents": {
                 "intent_id", "admission_id", "request_id", "plan_id", "work_id",
@@ -2804,8 +2824,8 @@ class RequestStore:
                 "INSERT INTO admissions (admission_id, evaluation_id, request_id, plan_id,"
                 " work_id, product_id, resource, agent, selector, model, provider, account,"
                 " profile, launcher_agent, adapter_executable, adapter_version, state,"
-                " created_by, grant_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?)",
+                " created_by, grant_id, created_at, max_snapshot_age_seconds)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved', ?, ?, ?, ?)",
                 (
                     admission_id, evaluation_id, payload["request_id"], payload["plan_id"],
                     payload["work_id"], payload["product_id"], payload["resource"],
@@ -2813,6 +2833,7 @@ class RequestStore:
                     payload["provider"], payload["account"], payload["profile"],
                     payload["launcher_agent"], payload["adapter_executable"],
                     payload["adapter_version"], actor.principal_id, actor.grant_id, now_s,
+                    payload.get("max_snapshot_age_seconds"),
                 ),
             )
             fact_sequence = self._append_fact(

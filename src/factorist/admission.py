@@ -29,7 +29,6 @@ from .store import (
     NotFound,
     StoreError,
     authorize,
-    parse_time,
     payload_digest,
 )
 
@@ -508,6 +507,7 @@ class AdmissionService:
                 "launcher_agent": entry["launcher_agent"],
                 "adapter_executable": entry["adapter_executable"],
                 "adapter_version": entry["adapter_version"],
+                "max_snapshot_age_seconds": self.max_snapshot_age_seconds,
             },
             now,
             reason=reason,

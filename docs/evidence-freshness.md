@@ -5,9 +5,10 @@ Basis: managing revision `bcf6d8f2d26a74dec392f7eab60f9235b800c0dc`
 must hold **in addition to** identity checks
 ([route identity checks](route-identity-checks.md)) before
 admission, against today's `src/factorist/admission.py`.
-**No runtime behavior changes here**: the test-only reference
-evaluator in `tests/test_evidence_freshness.py` implements the
-target on synthetic cases only.
+Implemented in admission/execution/CLI by P12-N (see Product
+implementation below); the test-only reference evaluator in
+`tests/test_evidence_freshness.py` remains the specification
+oracle on synthetic cases.
 
 ## Clocks and units
 
@@ -106,12 +107,17 @@ dispatch, no fallback — the same posture as identity denials.
 
 Implemented in `AdmissionService.admit` (required configured
 bound; per-kind evaluation at admission), `ExecutionService`
-(pre-dispatch revalidation when a bound is configured or
-freshness evidence is supplied; denial before workspace
-creation, launches stay 0, intent stays prepared for the
-never-started path), and the CLI (`--max-snapshot-age-seconds`
+(pre-dispatch revalidation using the bound persisted on the
+admission record — schema v12, falling back to the service
+bound — when a bound exists or freshness evidence is
+supplied; denial before workspace creation, launches stay 0,
+intent stays prepared for the never-started path), and the
+CLI (`--max-snapshot-age-seconds`
 on `admit`/`execute-attempt`; omitting it denies admission
-with `freshness_policy_missing`). The characterization tests
+with `freshness_policy_missing`). Evaluation/expiry timestamps
+must be numeric epoch seconds (ISO strings are accepted only
+for the Factorist admission clock); huge integers classify
+without float overflow. The characterization tests
 were updated in the same change
 (`test_missing_expiry_evidence_denied`,
 `test_availability_value_not_ready_denied_despite_list`,
@@ -131,13 +137,15 @@ were updated in the same change
 | Availability value | Never read; only the operator list is checked when supplied (D7) | Must be `ready`; absent entry denies |
 | Operator resource list | Overrides nothing, but is the only availability gate when supplied | Additional constraint only; never sufficient |
 
-Existing characterization tests remain evidence of today's gaps:
-`test_missing_expiry_evidence_admitted_characterization`,
-`test_availability_value_ignored_characterization`, and
-`test_stale_snapshot_denied_when_configured` (plus
+The pre-implementation characterization tests were updated in
+the P12-N change to assert the new denials
+(`test_missing_expiry_evidence_denied`,
+`test_availability_value_not_ready_denied_despite_list`,
+`test_stale_facts_denied`, `test_expired_discovery_facts_denied`,
+`test_missing_policy_future_and_between_expiry_denied`,
+`test_cli_admit_requires_age_bound`, plus
 `test_snapshot_age_exactly_at_bound_admitted` for the strict-`>`
-boundary the target retains). They pin current behavior and must
-be updated in the same change that ever implements this target.
+boundary retained).
 
 ## Still unverified
 

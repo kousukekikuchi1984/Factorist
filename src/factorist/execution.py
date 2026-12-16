@@ -265,7 +265,11 @@ class ExecutionService:
         # launch occurs and the admission intent stays prepared for
         # the never-started/reconciliation path in P07.
         freshness_evidence = payload.get("freshness_evidence")
-        if freshness_evidence is not None or self.max_snapshot_age_seconds is not None:
+        admitted_bound = admission.get("max_snapshot_age_seconds")
+        effective_bound = (
+            admitted_bound if admitted_bound is not None else self.max_snapshot_age_seconds
+        )
+        if freshness_evidence is not None or effective_bound is not None:
             if not isinstance(freshness_evidence, dict):
                 raise self.store._deny(
                     actor, command_id, now,
@@ -275,7 +279,7 @@ class ExecutionService:
                     ),
                 )
             outcome, reasons = evaluate_freshness(
-                max_age_seconds=self.max_snapshot_age_seconds,
+                max_age_seconds=effective_bound,
                 evaluation_time=freshness_evidence.get("evaluated_at"),
                 admission_time=now,
                 availability=freshness_evidence.get("availability"),

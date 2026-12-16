@@ -101,14 +101,14 @@
         "availability": {
           "kind": "observed",
           "source": "host",
-          "as_of": 90,
+          "as_of": 1767224400,
           "expires_at": 1767228600,
           "value": "ready"
         },
         "discovery": {
           "kind": "observed",
           "source": "host",
-          "as_of": 90,
+          "as_of": 1767224400,
           "expires_at": 1767228600,
           "value": {
             "profile": "isolated",

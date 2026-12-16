@@ -64,10 +64,10 @@ rows are blockers, not passes.
 | `exact_selection` absent | Exclude | Denied `selection_unenforceable` | `test_missing_exact_selection_denied` |
 | Discovery `selection_supported: false` | Exclude | Denied `selection_unenforceable` | `test_observation_only_discovery_denied` |
 | Discovery `selection_supported` absent | Exclude | Denied `selection_unenforceable` | `test_missing_selection_supported_denied` |
-| Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `stale_facts` | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
-| Expiry evidence missing entirely | Exclude | **Admitted**; comparison skipped when timestamps are absent/non-numeric (D7) | `test_missing_expiry_evidence_admitted_characterization` |
-| Availability value says unavailable | Exclude | **Admitted**; the value is never checked (only an operator-supplied `available_resources` list is) (D7) | `test_availability_value_ignored_characterization` |
-| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` only if `max_snapshot_age_seconds` configured (D6); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
+| Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `availability_stale`/`discovery_stale` (D7, since P12-N) | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
+| Expiry evidence missing entirely | Exclude | Denied `availability_expiry_missing` (D7, since P12-N) | `test_missing_expiry_evidence_denied` |
+| Availability value says unavailable | Exclude | Denied `availability_unavailable` even when operator-listed (D7, since P12-N) | `test_availability_value_not_ready_denied_despite_list` |
+| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` when age > configured bound, `freshness_policy_missing` when unconfigured (D6, since P12-N); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
 | Selector differs from catalog | Exclude | Denied `selector_mismatch` | `test_binding_denials` |
 | Selector not advertised | Exclude | Denied `selector_not_advertised` | `test_binding_denials` |
 | Binding field missing (e.g. `provider`) | Exclude | Persisted `invalid`/`malformed_decision` | `test_missing_binding_provider_invalid` |
