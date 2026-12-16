@@ -1,7 +1,8 @@
 """P12-U: expiring, revocable handoff read grants (offline tests)."""
 
-import hashlib
 import json
+import os
+import subprocess
 import sys
 import threading
 import unittest
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.handoff import HandoffService  # noqa: E402
-from factorist.store import AdmissionDenied  # noqa: E402
+from factorist.store import AdmissionDenied, Forbidden  # noqa: E402
 from test_product_verification import NOW, VerificationTestCase, patched_validator  # noqa: E402
 
 EXPIRES = "2027-01-01T00:00:00Z"
@@ -267,9 +268,110 @@ class HandoffGrantTest(VerificationTestCase):
             self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
         self.assertEqual(ctx.exception.fields["reason"], "grant_revoked")
 
+    def test_invalid_expiry_and_ghost_recipient_denied(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._issue(snapshot, command_id="cmd-grant-badexpiry", expires="not-a-date")
+        self.assertEqual(ctx.exception.fields["reason"], "handoff_expiry_invalid")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.issue_grant(
+                self.actor("os:owner"),
+                "cmd-grant-ghost",
+                {
+                    "snapshot_id": snapshot["snapshot_id"],
+                    "digest": snapshot["digest"],
+                    "recipient_principal_id": "ghost-principal",
+                    "expires_at": EXPIRES,
+                },
+                NOW,
+                known_recipients={"reader", "owner"},
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "handoff_recipient_unknown")
+
+    def test_superseding_approval_allows_replacement_grant(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        grant1 = self._issue(snapshot)
+        self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-reapprove-2",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "approved",
+            },
+            NOW,
+            "Re-approved; replacement grant authorized",
+        )
+        # Old grant's parent is superseded: reads deny...
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "parent_authority_lost")
+        # ...but the newer approval can issue its replacement directly.
+        grant2 = self._issue(snapshot, command_id="cmd-grant-replacement")
+        self.assertNotEqual(grant2["grant_row_id"], grant1["grant_row_id"])
+        read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(read["grant_row_id"], grant2["grant_row_id"])
+
+    def test_double_revoke_is_idempotent_without_new_fact(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        grant = self._issue(snapshot)
+        self.handoff.revoke_grant(
+            self.actor("os:owner"), "cmd-revoke-a",
+            {"grant_row_id": grant["grant_row_id"]}, NOW, "First revocation",
+        )
+        def revoke_facts():
+            return self.store._conn.execute(
+                "SELECT COUNT(*) FROM facts WHERE kind = 'handoff_grant_revoked'"
+            ).fetchone()[0]
+        before = revoke_facts()
+        again = self.handoff.revoke_grant(
+            self.actor("os:owner"), "cmd-revoke-b",
+            {"grant_row_id": grant["grant_row_id"]}, NOW, "Duplicate revocation",
+        )
+        self.assertTrue(again["replayed"])
+        self.assertEqual(revoke_facts(), before)
+
+    def test_offset_without_limit_slices_execution(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        self._issue(snapshot)
+        read = self.handoff.read_granted(
+            self.actor("os:reader"), snapshot["snapshot_id"], NOW, offset=1
+        )
+        self.assertEqual(read["page"], {"offset": 1, "limit": None, "total": 1})
+        self.assertEqual(read["content"]["execution"], [])
+
+    def test_cli_read_handoff_snapshot_smoke(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        self._issue(snapshot, expires="2030-01-01T00:00:00Z")
+
+        def run_cli(*args):
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(ROOT / "src")
+            return subprocess.run(
+                [
+                    sys.executable, "-m", "factorist",
+                    "--db", str(self.db),
+                    "--mapping", str(self.mapping_path),
+                    *args,
+                ],
+                capture_output=True, text=True, env=env,
+            )
+
+        result = run_cli(
+            "--external-id", "os:reader",
+            "read-handoff-snapshot",
+            "--snapshot-id", snapshot["snapshot_id"],
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertTrue(payload["ok"], payload)
+        self.assertEqual(payload["digest"], snapshot["digest"])
+
     def test_non_owner_cannot_issue_grant(self):
         _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
-        with self.assertRaises(Exception):
+        with self.assertRaises(Forbidden):
             self.handoff.issue_grant(
                 self.actor("os:rhea"),
                 "cmd-grant-nonowner",

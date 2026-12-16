@@ -740,6 +740,26 @@ CREATE TABLE IF NOT EXISTS handoff_grants (
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS handoff_grants_no_delete BEFORE DELETE ON handoff_grants
+BEGIN SELECT RAISE(ABORT, 'handoff grants are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS handoff_grants_no_update BEFORE UPDATE ON handoff_grants
+WHEN OLD.revoked_at IS NOT NULL
+  OR NEW.revoked_at IS NULL
+  OR NEW.grant_row_id IS NOT OLD.grant_row_id
+  OR NEW.snapshot_id IS NOT OLD.snapshot_id
+  OR NEW.digest IS NOT OLD.digest
+  OR NEW.work_id IS NOT OLD.work_id
+  OR NEW.plan_id IS NOT OLD.plan_id
+  OR NEW.request_id IS NOT OLD.request_id
+  OR NEW.product_id IS NOT OLD.product_id
+  OR NEW.recipient_principal_id IS NOT OLD.recipient_principal_id
+  OR NEW.approval_id IS NOT OLD.approval_id
+  OR NEW.issued_by IS NOT OLD.issued_by
+  OR NEW.issuer_kind IS NOT OLD.issuer_kind
+  OR NEW.expires_at IS NOT OLD.expires_at
+  OR NEW.grant_id IS NOT OLD.grant_id
+  OR NEW.created_at IS NOT OLD.created_at
+BEGIN SELECT RAISE(ABORT, 'handoff grants may only transition to revoked'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -2126,7 +2146,7 @@ class RequestStore:
                 participants.add(row["pid"])
         return participants
 
-    def issue_handoff_grant(self, actor, command_id, payload, now, reason=None):
+    def issue_handoff_grant(self, actor, command_id, payload, now, reason=None, known_recipients=None):
         def _deny_now(exc):
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             return self._deny(actor, audit_id, now, exc)
@@ -2146,8 +2166,20 @@ class RequestStore:
                     "handoff recipient must be a canonical principal id",
                     reason="handoff_recipient_missing",
                 )
-            expires_epoch = parse_time(payload.get("expires_at")).timestamp() if payload.get("expires_at") else None
-            if expires_epoch is None or expires_epoch <= parse_time(now).timestamp():
+            if known_recipients is not None and recipient not in known_recipients:
+                raise AdmissionDenied(
+                    "handoff recipient is not a mapped principal",
+                    reason="handoff_recipient_unknown",
+                )
+            try:
+                expires_epoch = parse_time(payload.get("expires_at")).timestamp() if payload.get("expires_at") else None
+                now_epoch = parse_time(now).timestamp()
+            except (ValueError, TypeError, AttributeError):
+                raise AdmissionDenied(
+                    "handoff grant expiry is unparseable",
+                    reason="handoff_expiry_invalid",
+                ) from None
+            if expires_epoch is None or expires_epoch <= now_epoch:
                 raise AdmissionDenied(
                     "handoff grant expiry must be in the future",
                     reason="handoff_expiry_invalid",
@@ -2217,12 +2249,17 @@ class RequestStore:
                     )
                 )
             active = conn.execute(
-                "SELECT grant_row_id FROM handoff_grants WHERE snapshot_id = ?"
+                "SELECT grant_row_id, approval_id FROM handoff_grants WHERE snapshot_id = ?"
                 " AND recipient_principal_id = ? AND revoked_at IS NULL"
                 " AND expires_at > ?",
                 (snapshot_id, recipient, now_s),
             ).fetchone()
-            if active is not None:
+            # A still-unexpired grant under a superseded approval is
+            # already unusable (reads deny parent_authority_lost);
+            # it does not block the replacement the newer approval
+            # just authorized. Only a grant under the *current*
+            # approval blocks duplicates.
+            if active is not None and active["approval_id"] == latest["approval_id"]:
                 conn.execute("ROLLBACK")
                 raise _deny_now(
                     AdmissionDenied(
@@ -2302,6 +2339,7 @@ class RequestStore:
             grant_row_id = payload.get("grant_row_id")
             if not (isinstance(grant_row_id, str) and grant_row_id.strip()):
                 raise InvalidPayload("payload.grant_row_id is required")
+            self._validate_reason(reason)
             if not (isinstance(reason, str) and reason.strip()):
                 raise AdmissionDenied(
                     "revocation requires an auditable reason",
@@ -2320,8 +2358,11 @@ class RequestStore:
                     "SELECT * FROM handoff_grants WHERE grant_row_id = ?",
                     (grant_row_id,),
                 ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(NotFound(f"handoff grant {grant_row_id} not found"))
                 conn.execute("COMMIT")
-                return {**(dict(row) if row else {}), "replayed": True}
+                return {**dict(row), "replayed": True}
             row = conn.execute(
                 "SELECT * FROM handoff_grants WHERE grant_row_id = ?",
                 (grant_row_id,),
@@ -2334,12 +2375,15 @@ class RequestStore:
             except StoreError as exc:
                 conn.execute("ROLLBACK")
                 raise _deny_now(exc) from exc
-            if row["revoked_at"] is None:
-                conn.execute(
-                    "UPDATE handoff_grants SET revoked_at = ?, revoke_reason = ?"
-                    " WHERE grant_row_id = ?",
-                    (now_s, reason, grant_row_id),
-                )
+            if row["revoked_at"] is not None:
+                # Already revoked: idempotent success, no new fact.
+                conn.execute("COMMIT")
+                return {**dict(row), "replayed": True}
+            conn.execute(
+                "UPDATE handoff_grants SET revoked_at = ?, revoke_reason = ?"
+                " WHERE grant_row_id = ?",
+                (now_s, reason, grant_row_id),
+            )
             sequence = self._next_fact_seq(conn)
             fact_sequence = self._append_fact(
                 conn, request_id=row["request_id"], kind="handoff_grant_revoked",
@@ -2441,13 +2485,12 @@ class RequestStore:
             if accepted is not None:
                 _refuse("evaluation_complete")
             content = json.loads(snapshot["content_json"])
+            total = len(content["execution"])
             if limit is not None:
                 page = content["execution"][offset:offset + limit]
-                total = len(content["execution"])
-                content = {**content, "execution": page}
             else:
-                total = len(content["execution"])
-            sequence = self._next_fact_seq(conn)
+                page = content["execution"][offset:]
+            content = {**content, "execution": page}
             self._append_fact(
                 conn, request_id=snapshot["request_id"], kind="handoff_access_granted",
                 actor=actor, command_id=f"handoff-read:{snapshot_id}",

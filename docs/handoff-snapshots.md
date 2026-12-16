@@ -73,7 +73,11 @@ decision). Evaluation completion — an acceptance for the
 snapshot's work — also ends access. There is no automatic
 renewal: regranting after expiry/revocation requires a newer
 owner decision than the one the dead grant was issued under.
-Allowed reads append a minimal-metadata fact (snapshot +
+Grant rows are append-only except the single transition to
+revoked (database triggers enforce this); the CLI boundary
+requires the recipient to be a mapped principal and a
+parseable future expiry. Allowed reads append a
+minimal-metadata fact (snapshot +
 recipient digest only, never content); denials are audit-only
 and indistinguishable (missing, foreign, and ungranted
 snapshots all read as access denied). Retention of the

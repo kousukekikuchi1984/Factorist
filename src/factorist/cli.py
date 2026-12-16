@@ -373,6 +373,8 @@ def main(argv=None):
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
         audit_command = f"run:{args.work_id}"
+    elif args.command == "read-handoff-snapshot":
+        audit_command = f"handoff-read:{args.snapshot_id}"
     else:
         audit_command = f"read:{args.request_id}"
     try:
@@ -602,6 +604,7 @@ def main(argv=None):
             outcome = HandoffService(store).issue_grant(
                 actor, args.command_id, _load_payload_file(args.payload_file), now,
                 reason=args.reason,
+                known_recipients={entry["principal_id"] for entry in mapping},
             )
         elif args.command in ("revoke-handoff-grant", "read-handoff-snapshot"):
             from .handoff import HandoffService
