@@ -84,6 +84,28 @@ snapshots all read as access denied). Retention of the
 snapshot row is independent of reader access. Transport and
 identity binding for external readers belong to P12-V.
 
+## Local MCP adapter (P12-V)
+
+`factorist.handoff_mcp` exposes one tool, `read_handoff_snapshot`,
+over in-process calls or local stdio (line-delimited JSON-RPC
+2.0; `python -m factorist.handoff_mcp --db … --mapping …
+--external-id …`). There is no network listener, app
+registration, credential issuance, or tunnel. Caller identity
+comes only from the trusted provider configured outside the
+protocol (in-process callable or the protected mapping file,
+re-read per call); role/scope/principal arguments in a request
+are rejected, and there is no anonymous fallback. Each call
+re-resolves identity and reauthorizes the read grant, so
+expiry, revocation, supersession, and completion deny
+immediately. Responses carry only the granted content, scoped
+citations to the same snapshot, and paging metadata; the
+digest covers the full snapshot content while `execution` is
+paged, so clients must not re-hash a single page. A future
+remote transport would additionally need authenticated,
+per-caller identity binding (for example OAuth) before any
+network exposure; that requirement is documented here and
+deliberately not implemented.
+
 ## Owner approval (P12-T, schema v17)
 
 Disclosure decisions are recorded in `handoff_approvals`
