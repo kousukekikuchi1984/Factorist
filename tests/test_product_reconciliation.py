@@ -364,6 +364,80 @@ class BillingReconciliationTest(VerificationTestCase):
             )
         self.assertEqual(ctx.exception.fields["reason"], "cross_attempt_reuse")
 
+    def test_omitted_join_fields_fail_closed(self):
+        # B1 regression: minimal launch/receipt records must not
+        # skip selector/account/digest/launch/status joins.
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        actor = self.actor("os:olga")
+        self.store.record_reconciliation_evidence(
+            actor, "cmd-ev-min-launch",
+            {"attempt_id": attempt["attempt_id"], "kind": "external_launch",
+             "record_id": "launch:synthetic-min", "started_at": STARTED, "ended_at": ENDED},
+            NOW,
+        )
+        self.store.record_reconciliation_evidence(
+            actor, "cmd-ev-min-receipt",
+            {"attempt_id": attempt["attempt_id"], "kind": "receipt_report",
+             "record_id": "receipt:synthetic-min"},
+            NOW,
+        )
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        for reason in (
+            "launch_selector_mismatch",
+            "launch_account_mismatch",
+            "receipt_digest_mismatch",
+            "receipt_launch_mismatch",
+            "receipt_not_completed",
+        ):
+            self.assertIn(reason, result["reasons"], reason)
+
+    def test_latest_verification_selected_numerically(self):
+        # B2 regression: verification-100 (wrong digest) is later
+        # than verification-9 and the real verification; string
+        # ordering would wrongly pick verification-9.
+        admitted = self._admit_w2_with_reservation()
+        attempt, verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted)
+        criteria_digest = self.store._conn.execute(
+            "SELECT criteria_digest FROM verifications WHERE verification_id = ?",
+            (verification["verification_id"],),
+        ).fetchone()[0]
+        self.store._conn.execute(
+            "INSERT INTO verifications (verification_id, attempt_id, request_id,"
+            " plan_id, work_id, product_id, tree_digest, patch_digest,"
+            " criteria_digest, oracle_version, result, checks_json, verified_by,"
+            " grant_id, created_at) VALUES ('verification-9', ?, ?, ?, ?, ?,"
+            " 'sha256:synthetic-wrong', 'sha256:synthetic-wrong', ?, 'v1',"
+            " 'passed', '[]', 'vera', 'grant-vera', ?)",
+            (
+                attempt["attempt_id"], attempt["request_id"], attempt["plan_id"],
+                attempt["work_id"], attempt["product_id"],
+                criteria_digest, NOW,
+            ),
+        )
+        self.store._conn.commit()
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "matched", result)
+        self.store._conn.execute(
+            "INSERT INTO verifications (verification_id, attempt_id, request_id,"
+            " plan_id, work_id, product_id, tree_digest, patch_digest,"
+            " criteria_digest, oracle_version, result, checks_json, verified_by,"
+            " grant_id, created_at) VALUES ('verification-100', ?, ?, ?, ?, ?,"
+            " 'sha256:synthetic-wrong', 'sha256:synthetic-wrong', ?, 'v1',"
+            " 'passed', '[]', 'vera', 'grant-vera', ?)",
+            (
+                attempt["attempt_id"], attempt["request_id"], attempt["plan_id"],
+                attempt["work_id"], attempt["product_id"],
+                criteria_digest, NOW,
+            ),
+        )
+        self.store._conn.commit()
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("verdict_artifact_mismatch", result["reasons"])
+
     def test_raw_evidence_forbidden(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)

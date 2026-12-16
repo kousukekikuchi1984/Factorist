@@ -3669,8 +3669,7 @@ class RequestStore:
             ).fetchone()
             if (
                 reservation_row is not None
-                and billing_ev.get("unit") is not None
-                and billing_ev["unit"] != reservation_row["unit"]
+                and billing_ev.get("unit") != reservation_row["unit"]
             ):
                 reasons.append("unit_incompatible")
         else:
@@ -4815,6 +4814,26 @@ class RequestStore:
                         missing="selector_evidence",
                     )
                 )
+            existing_acceptance = conn.execute(
+                "SELECT * FROM acceptances WHERE attempt_id = ? ORDER BY acceptance_id LIMIT 1",
+                (attempt_id,),
+            ).fetchone()
+            if existing_acceptance is not None:
+                existing_sequence = int(existing_acceptance["acceptance_id"].split("-")[1])
+                existing_plan = self._plan_row(conn, attempt_row["plan_id"])
+                self._ledger_insert(
+                    conn, actor, command_id, digest, attempt_row["request_id"],
+                    existing_plan["revision"], existing_sequence,
+                )
+                outcome = {
+                    "acceptance_id": existing_acceptance["acceptance_id"],
+                    "attempt_id": attempt_id,
+                    "verification_id": existing_acceptance["verification_id"],
+                    "sequence": existing_sequence,
+                    "replayed": True,
+                }
+                conn.execute("COMMIT")
+                return outcome
             # P12-R ordering: attempts carrying an allowance
             # reservation must have a matched reconciliation result
             # before final acceptance (settlement precedes accept).
@@ -4836,26 +4855,6 @@ class RequestStore:
                             missing="billing_reconciliation",
                         )
                     )
-            existing_acceptance = conn.execute(
-                "SELECT * FROM acceptances WHERE attempt_id = ? ORDER BY acceptance_id LIMIT 1",
-                (attempt_id,),
-            ).fetchone()
-            if existing_acceptance is not None:
-                existing_sequence = int(existing_acceptance["acceptance_id"].split("-")[1])
-                existing_plan = self._plan_row(conn, attempt_row["plan_id"])
-                self._ledger_insert(
-                    conn, actor, command_id, digest, attempt_row["request_id"],
-                    existing_plan["revision"], existing_sequence,
-                )
-                outcome = {
-                    "acceptance_id": existing_acceptance["acceptance_id"],
-                    "attempt_id": attempt_id,
-                    "verification_id": existing_acceptance["verification_id"],
-                    "sequence": existing_sequence,
-                    "replayed": True,
-                }
-                conn.execute("COMMIT")
-                return outcome
             if verification["tree_digest"] != attempt_row["tree_digest_after"]:
                 raise refuse(
                     WrongDigest(

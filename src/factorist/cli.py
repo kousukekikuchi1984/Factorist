@@ -270,7 +270,6 @@ def main(argv=None):
     )
     reconcile_billing.add_argument("--command-id", required=True)
     reconcile_billing.add_argument("--attempt-id", required=True)
-    reconcile_billing.add_argument("--reason", default=None)
 
     verify_parser = sub.add_parser("verify-attempt", help="run the protected oracle on an attempt")
     verify_parser.add_argument("--command-id", required=True)

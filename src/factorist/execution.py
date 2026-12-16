@@ -896,17 +896,20 @@ class ExecutionService:
             attempt["admission_id"]
         )
         if evaluation["status"] == "matched":
-            if reservation is not None and reservation["state"] == "settled":
-                latest = self.store.latest_reconciliation_result(attempt_id)
-                if latest is not None and latest["status"] == "matched":
-                    return {
-                        **latest,
-                        "status": "matched",
-                        "block_work": False,
-                        "settled_reservation": reservation["reservation_id"],
-                        "already_settled": True,
-                        "replayed": True,
-                    }
+            latest = self.store.latest_reconciliation_result(attempt_id)
+            if latest is not None and latest["status"] == "matched" and (
+                reservation is None or reservation["state"] == "settled"
+            ):
+                return {
+                    **latest,
+                    "status": "matched",
+                    "block_work": False,
+                    "settled_reservation": (
+                        reservation["reservation_id"] if reservation else None
+                    ),
+                    "already_settled": reservation is not None,
+                    "replayed": True,
+                }
             billing = next(
                 (
                     e
@@ -929,7 +932,7 @@ class ExecutionService:
 
                     epoch = _to_epoch(now)
                     start0, end0 = windows[0].get("start"), windows[0].get("end")
-                    if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
+                    if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0 and epoch >= end0:
                         duration = end0 - start0
                         offset = int((epoch - start0) // duration)
                         window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
