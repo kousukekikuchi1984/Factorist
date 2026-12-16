@@ -2,7 +2,7 @@
   "schema_version": "0.1",
   "algorithm_version": "1",
   "snapshot_id": "factorist-f05",
-  "evaluated_at": 100,
+  "evaluated_at": 1767225000,
   "catalog_revision": "r1",
   "organization": "org",
   "task": {
@@ -101,15 +101,15 @@
         "availability": {
           "kind": "observed",
           "source": "host",
-          "as_of": 90,
-          "expires_at": 110,
+          "as_of": 1767224400,
+          "expires_at": 1767228600,
           "value": "ready"
         },
         "discovery": {
           "kind": "observed",
           "source": "host",
-          "as_of": 90,
-          "expires_at": 110,
+          "as_of": 1767224400,
+          "expires_at": 1767228600,
           "value": {
             "profile": "isolated",
             "adapter_version": "2.13.0",

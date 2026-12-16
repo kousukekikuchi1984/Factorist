@@ -7,7 +7,7 @@ model discovery, or provider probe is involved, and provider
 enforcement remains unverified.** These rules state what evidence
 would justify admitting a route in a future, separately authorized
 trial, and what the product actually checks today. Differences
-not yet implemented are named **blockers** (D4–D7 below; D1–D3
+not yet implemented are named **blockers** (D4–D5 below; D1–D3
 were implemented in admission by P12-M) for live readiness —
 existing product checks are not weakened to make the matrix pass.
 
@@ -64,10 +64,10 @@ rows are blockers, not passes.
 | `exact_selection` absent | Exclude | Denied `selection_unenforceable` | `test_missing_exact_selection_denied` |
 | Discovery `selection_supported: false` | Exclude | Denied `selection_unenforceable` | `test_observation_only_discovery_denied` |
 | Discovery `selection_supported` absent | Exclude | Denied `selection_unenforceable` | `test_missing_selection_supported_denied` |
-| Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `stale_facts` | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
-| Expiry evidence missing entirely | Exclude | **Admitted**; comparison skipped when timestamps are absent/non-numeric (D7) | `test_missing_expiry_evidence_admitted_characterization` |
-| Availability value says unavailable | Exclude | **Admitted**; the value is never checked (only an operator-supplied `available_resources` list is) (D7) | `test_availability_value_ignored_characterization` |
-| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` only if `max_snapshot_age_seconds` configured (D6); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
+| Expired availability/discovery (`expires_at <= evaluated_at`) | Exclude | Denied `availability_stale`/`discovery_stale` (D7, since P12-N) | `test_stale_facts_denied`, `test_expired_discovery_facts_denied` |
+| Expiry evidence missing entirely | Exclude | Denied `availability_expiry_missing` (D7, since P12-N) | `test_missing_expiry_evidence_denied` |
+| Availability value says unavailable | Exclude | Denied `availability_unavailable` even when operator-listed (D7, since P12-N) | `test_availability_value_not_ready_denied_despite_list` |
+| Snapshot older than configured bound | Exclude | Denied `stale_snapshot` when age > configured bound, `freshness_policy_missing` when unconfigured (D6, since P12-N); age exactly at the bound is admitted (`>` comparison) | `test_stale_snapshot_denied_when_configured`, `test_snapshot_age_exactly_at_bound_admitted` |
 | Selector differs from catalog | Exclude | Denied `selector_mismatch` | `test_binding_denials` |
 | Selector not advertised | Exclude | Denied `selector_not_advertised` | `test_binding_denials` |
 | Binding field missing (e.g. `provider`) | Exclude | Persisted `invalid`/`malformed_decision` | `test_missing_binding_provider_invalid` |
@@ -194,22 +194,18 @@ tests):
   and the consolidated D1–D7 coverage table — is specified in
   [billing reconciliation](billing-reconciliation.md); it is not
   yet product behavior.
-- **D6 — Snapshot-age bound is opt-in and unset by the CLI.**
-  `stale_snapshot` only fires when `max_snapshot_age_seconds` is
-  configured (and only when age strictly exceeds it); the CLI does
-  not configure it. Live procedure must set and enforce a bound,
-  or the product must default one.
-- **D7 — Freshness/availability evidence is optional.** Missing
-  or non-numeric `expires_at` (or `evaluated_at`) timestamps skip
-  the stale check entirely, and the availability `value` is never
-  checked (only an operator-supplied `available_resources` list
-  is). Live procedure must
-  require present, in-bounds expiry evidence and a ready value,
-  or the product must deny when evidence is missing. The target
-  contract for D6–D7 (clocks, policy source, exact boundaries,
-  per-kind missing/stale/expired-by-admission reasons) is
-  specified in [evidence freshness](evidence-freshness.md); it is
-  not yet product behavior.
+- **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N).**
+  Admission now requires a configured finite bound
+  (`freshness_policy_missing` otherwise, CLI flag
+  `--max-snapshot-age-seconds`), judged strictly `>` as before.
+- **D7 — Freshness/availability evidence was optional (closed by P12-N).**
+  Missing/non-numeric expiry or evaluation timestamps now deny
+  per kind, availability must be `ready`, and expiry is judged
+  at admission (and again before dispatch) — an operator list
+  never substitutes. The contract for D6–D7 (clocks, policy
+  source, exact boundaries, per-kind reasons) is specified in
+  [evidence freshness](evidence-freshness.md); implemented in
+  admission/execution since P12-N.
 
 ## Offline validation procedure
 

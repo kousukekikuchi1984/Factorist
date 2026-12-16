@@ -182,13 +182,14 @@ class VerificationTestCase(unittest.TestCase):
         self.store = RequestStore(self.db)
         self.addCleanup(self.store.close)
         self.approvals = ApprovalService(self.store)
-        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG)
+        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600)
         self.adapter_path = root / "codex-acp"
         self.adapter_path.write_text("#!/bin/sh\n", encoding="utf-8")
         self.adapter_path.chmod(0o755)
         self.fake = FakeDelegist(self.adapter_path, root / "launches.log")
         self.execution = ExecutionService(
-            self.store, self.fake, self.target, self.adapter_path, root / "workspaces"
+            self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
+            max_snapshot_age_seconds=3600,
         )
         self.verifier = VerificationService(self.store, self.target, root / "workspaces")
         self.sync_adapter = FakeSyncAdapter()
@@ -294,6 +295,11 @@ class VerificationTestCase(unittest.TestCase):
             "expected_base_commit": self.base_commit,
             "target": {"repo": "factorist", "base_commit": self.base_commit},
             "allowed_paths": allowed or ["scripts/validate_manifest.py"],
+            "freshness_evidence": {
+                "evaluated_at": FIXTURE["evaluated_at"],
+                "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+            },
         }
         return self.execution.execute(self.actor("os:olga"), command_id, payload, NOW)
 
@@ -403,6 +409,11 @@ class HappyPathTest(VerificationTestCase):
                 "expected_base_commit": self.base_commit,
                 "target": {"repo": "factorist", "base_commit": self.base_commit},
                 "allowed_paths": ["scripts/validate_manifest.py"],
+                "freshness_evidence": {
+                    "evaluated_at": FIXTURE["evaluated_at"],
+                    "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                    "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+                },
             },
             NOW,
         )
@@ -616,7 +627,7 @@ class MigrationV10Test(VerificationTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 11)
+        self.assertEqual(version, 12)
         # Pre-migration requests/context survive intact.
         request = reopened.get_request(self.actor("os:carol"), "R1", NOW)
         self.assertEqual(request["title"], "Manifest summary feature")

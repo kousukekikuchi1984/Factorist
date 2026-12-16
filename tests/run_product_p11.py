@@ -236,7 +236,7 @@ def main(argv):
         approvals = ApprovalService(store)
         admission_service = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         conversation = ConversationService(store, context)
         operations = OperationsService(store)
 
@@ -360,6 +360,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["scripts/validate_manifest.py", "greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Implement the manifest summary feature.\n",
             },
             NOW,
@@ -537,7 +542,7 @@ def main(argv):
         mapping_path.write_text(json.dumps(principals), encoding="utf-8")
         admission_service2 = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         try:
             admission_service2.admit(
                 actor("os:olga"),
@@ -604,6 +609,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Write the greeting file.\n",
                 "timeout_seconds": 3,
             },

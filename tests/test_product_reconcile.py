@@ -105,13 +105,14 @@ class ReconcileTestCase(unittest.TestCase):
         self.store = RequestStore(self.db)
         self.addCleanup(self.store.close)
         self.approvals = ApprovalService(self.store)
-        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG)
+        self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600)
         self.adapter_path = root / "codex-acp"
         self.adapter_path.write_text("#!/bin/sh\n", encoding="utf-8")
         self.adapter_path.chmod(0o755)
         self.fake = FakeDelegist(self.adapter_path, root / "launches.log")
         self.service = ExecutionService(
-            self.store, self.fake, self.target, self.adapter_path, root / "workspaces"
+            self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
+            max_snapshot_age_seconds=3600,
         )
         self.prepare()
 
@@ -205,6 +206,11 @@ class ReconcileTestCase(unittest.TestCase):
             "expected_base_commit": self.base_commit,
             "target": {"repo": "factorist", "base_commit": self.base_commit},
             "allowed_paths": ["scripts/validate_manifest.py"],
+            "freshness_evidence": {
+                "evaluated_at": FIXTURE["evaluated_at"],
+                "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+            },
         }
         payload.update(overrides)
         return payload
@@ -358,6 +364,20 @@ class HeldReconcileTest(ReconcileTestCase):
         self.assertEqual(self.launches(), 1)
 
         later = "2026-03-01T00:00:00Z"
+
+        def fresh_payload():
+            # Evidence fresh at `later` so only the held slot can deny.
+            import copy as _copy
+
+            from factorist.store import parse_time as _parse_time
+
+            doc = _copy.deepcopy(FIXTURE)
+            epoch = int(_parse_time(later).timestamp())
+            doc["evaluated_at"] = epoch - 60
+            for kind in ("availability", "discovery"):
+                doc["state"]["resources"]["A"][kind]["expires_at"] = epoch + 3600
+            return doc
+
         with self.assertRaises(AdmissionDenied) as ctx:
             self.admission.admit(
                 self.actor(),
@@ -367,7 +387,7 @@ class HeldReconcileTest(ReconcileTestCase):
                     "plan_id": self.plan_id,
                     "work_id": "W2",
                     "product_id": "factorist",
-                    "allocist_input": FIXTURE,
+                    "allocist_input": fresh_payload(),
                     "required_account": "acct",
                 },
                 later,
@@ -379,10 +399,11 @@ class HeldReconcileTest(ReconcileTestCase):
         reopened = RequestStore(self.db)
         self.addCleanup(reopened.close)
         self.store = reopened
-        self.admission = AdmissionService(reopened, FakeAllocist(), CATALOG)
+        self.admission = AdmissionService(reopened, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600)
         self.service = ExecutionService(
             reopened, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces",
+            max_snapshot_age_seconds=3600,
         )
         with self.assertRaises(AdmissionDenied) as ctx:
             self.admission.admit(
@@ -393,7 +414,7 @@ class HeldReconcileTest(ReconcileTestCase):
                     "plan_id": self.plan_id,
                     "work_id": "W2",
                     "product_id": "factorist",
-                    "allocist_input": FIXTURE,
+                    "allocist_input": fresh_payload(),
                     "required_account": "acct",
                 },
                 later,
@@ -424,7 +445,7 @@ class HeldReconcileTest(ReconcileTestCase):
                 "plan_id": self.plan_id,
                 "work_id": "W2",
                 "product_id": "factorist",
-                "allocist_input": FIXTURE,
+                "allocist_input": fresh_payload(),
                 "required_account": "acct",
             },
             later,

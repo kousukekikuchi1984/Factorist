@@ -97,7 +97,7 @@ class OperationsTest(VerificationTestCase):
                 "required_account": "acct",
                 "allocist_input": {
                     "catalog_revision": "r1",
-                    "evaluated_at": 100,
+                    "evaluated_at": 1767225000,
                     "resources": {
                         "A": {
                             "agent": "agent1",
@@ -112,9 +112,9 @@ class OperationsTest(VerificationTestCase):
                     "state": {
                         "resources": {
                             "A": {
-                                "availability": {"expires_at": 110},
+                                "availability": {"expires_at": 1767228600, "value": "ready"},
                                 "discovery": {
-                                    "expires_at": 110,
+                                    "expires_at": 1767228600,
                                     "value": {
                                         "profile": "isolated",
                                         "adapter_version": "2.13.0",
@@ -176,6 +176,11 @@ class OperationsTest(VerificationTestCase):
                 "expected_base_commit": self.base_commit,
                 "target": {"repo": "factorist", "base_commit": self.base_commit},
                 "allowed_paths": ["greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
             },
             NOW,
         )
@@ -206,6 +211,11 @@ class OperationsTest(VerificationTestCase):
                 "target": {"repo": "factorist", "base_commit": self.base_commit},
                 "allowed_paths": ["scripts/validate_manifest.py"],
                 "prompt": "Write the greeting file.\n",
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
             },
             NOW,
         )

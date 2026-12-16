@@ -106,7 +106,7 @@ class AdmissionTestCase(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.approvals = ApprovalService(self.store)
         self.fake = FakeAllocist((0, selected_decision(), ""))
-        self.service = AdmissionService(self.store, self.fake, CATALOG)
+        self.service = AdmissionService(self.store, self.fake, CATALOG, max_snapshot_age_seconds=3600)
         self.store.create_request(
             self.actor("os:carol"),
             "cmd-create-r1",
@@ -225,7 +225,7 @@ class SelectedAdmissionTest(AdmissionTestCase):
         self.store.close()
         reopened = RequestStore(self.db)
         self.addCleanup(reopened.close)
-        service = AdmissionService(reopened, self.fake, CATALOG)
+        service = AdmissionService(reopened, self.fake, CATALOG, max_snapshot_age_seconds=3600)
         with self.assertRaises(DuplicateRequest):
             service.admit(
                 self.actor(), "cmd-admit-after-restart", self.admit_payload(), NOW
@@ -282,7 +282,8 @@ class BindingDenialTest(AdmissionTestCase):
         ] = 100
         outcome = self.service.admit(self.actor(), "cmd-stale", payload, NOW)
         self.assertFalse(outcome["admitted"])
-        self.assertEqual(outcome["reason"], "stale_facts")
+        self.assertEqual(outcome["reason"], "availability_stale")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_account_mismatch_denied(self):
         outcome = self.admit(required_account="other-acct")
@@ -325,10 +326,108 @@ class BindingDenialTest(AdmissionTestCase):
         payload = self.admit_payload()
         payload["allocist_input"]["state"]["resources"]["A"]["discovery"][
             "expires_at"
-        ] = 100
+        ] = payload["allocist_input"]["evaluated_at"]
         outcome = self.service.admit(self.actor(), "cmd-expdisc", payload, NOW)
         self.assertFalse(outcome["admitted"])
-        self.assertEqual(outcome["reason"], "stale_facts")
+        self.assertEqual(outcome["reason"], "discovery_stale")
+
+    def test_cli_admit_requires_age_bound(self):
+        # P12-N: the CLI admits only with an explicit
+        # --max-snapshot-age-seconds policy; without it the
+        # freshness_policy_missing denial surfaces (no silent
+        # unlimited age). Times are generated relative to the
+        # real clock the CLI uses.
+        import os
+        import subprocess
+        import time
+
+        root = Path(self.tmp.name)
+        fake_bin = root / "fake-allocist"
+        fake_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json,sys\n"
+            "sys.stdin.read()\n"
+            f"print(json.dumps({selected_decision()!r}))\n",
+            encoding="utf-8",
+        )
+        fake_bin.chmod(0o755)
+        catalog_file = root / "catalog.json"
+        catalog_file.write_text(json.dumps(CATALOG), encoding="utf-8")
+        payload = self.admit_payload()
+        evaluated = int(time.time())
+        payload["allocist_input"]["evaluated_at"] = evaluated
+        for kind in ("availability", "discovery"):
+            payload["allocist_input"]["state"]["resources"]["A"][kind][
+                "expires_at"
+            ] = evaluated + 3600
+        payload_file = root / "admit-payload.json"
+        payload_file.write_text(json.dumps(payload), encoding="utf-8")
+
+        def run_cli(*extra):
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(ROOT / "src")
+            return subprocess.run(
+                [
+                    sys.executable, "-m", "factorist",
+                    "--db", str(self.db),
+                    "--mapping", str(self.mapping_path),
+                    "--external-id", "os:olga",
+                    "admit",
+                    "--command-id", "cmd-cli-admit",
+                    "--payload-file", str(payload_file),
+                    "--allocist-bin", str(fake_bin),
+                    "--catalog-file", str(catalog_file),
+                    *extra,
+                ],
+                capture_output=True, text=True, env=env,
+            )
+
+        denied = run_cli()
+        self.assertNotEqual(denied.returncode, 0, denied.stdout + denied.stderr)
+        self.assertIn("freshness_policy_missing", denied.stdout)
+        admitted = run_cli("--max-snapshot-age-seconds", "3600")
+        self.assertEqual(admitted.returncode, 0, admitted.stdout + admitted.stderr)
+        self.assertTrue(json.loads(admitted.stdout)["admitted"])
+
+    def test_huge_and_string_evaluation_times_deny_without_crash(self):
+        for label, value in (
+            ("huge", 10**400),
+            ("string", "2025-12-31T23:50:00Z"),
+            ("bool", True),
+        ):
+            with self.subTest(case=label):
+                payload = self.admit_payload()
+                payload["allocist_input"]["evaluated_at"] = value
+                outcome = self.service.admit(
+                    self.actor(), f"cmd-eval-{label}", payload, NOW
+                )
+                self.assertFalse(outcome["admitted"], label)
+                self.assertIn(
+                    outcome["reason"],
+                    ("future_evaluation", "evaluation_time_invalid"),
+                    label,
+                )
+
+    def test_missing_policy_future_and_between_expiry_denied(self):
+        # No configured bound: fail closed before routing (D6).
+        unconfigured = AdmissionService(self.store, self.fake, CATALOG)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            unconfigured.admit(self.actor(), "cmd-nopolicy", self.admit_payload(), NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "freshness_policy_missing")
+        self.assertEqual(self.fake.calls, 0)
+        # Future evaluation time.
+        payload = self.admit_payload()
+        payload["allocist_input"]["evaluated_at"] = 1767225600 + 60
+        outcome = self.service.admit(self.actor(), "cmd-future", payload, NOW)
+        self.assertEqual(outcome["reason"], "future_evaluation")
+        # Expiry after evaluation but at/before admission.
+        payload = self.admit_payload()
+        payload["allocist_input"]["state"]["resources"]["A"]["availability"][
+            "expires_at"
+        ] = payload["allocist_input"]["evaluated_at"] + 100
+        outcome = self.service.admit(self.actor(), "cmd-between", payload, NOW)
+        self.assertEqual(outcome["reason"], "availability_expired_by_admission")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_stale_snapshot_denied_when_configured(self):
         service = AdmissionService(
@@ -400,27 +499,30 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertFalse(outcome["admitted"])
         self.assertEqual(outcome["reason"], "selection_unenforceable")
 
-    def test_missing_expiry_evidence_admitted_characterization(self):
-        # DIVERGENCE D7 (docs/evidence-rules.md): freshness is only
-        # compared when both timestamps are numeric; deleting the
-        # expires_at evidence entirely still admits.
+    def test_missing_expiry_evidence_denied(self):
+        # P12-N/D7: missing expiry evidence denies per kind.
         payload = self.admit_payload()
         for kind in ("availability", "discovery"):
             del payload["allocist_input"]["state"]["resources"]["A"][kind][
                 "expires_at"
             ]
         outcome = self.service.admit(self.actor(), "cmd-noexpiry", payload, NOW)
-        self.assertTrue(outcome["admitted"])
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "availability_expiry_missing")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
-    def test_availability_value_ignored_characterization(self):
-        # DIVERGENCE D7: availability.value is never checked (only
-        # an operator-supplied available_resources list is).
+    def test_availability_value_not_ready_denied_despite_list(self):
+        # P12-N/D7: availability.value must be ready; an operator
+        # list containing the resource never substitutes.
         payload = self.admit_payload()
         payload["allocist_input"]["state"]["resources"]["A"]["availability"][
             "value"
         ] = "unavailable"
+        payload["available_resources"] = ["A"]
         outcome = self.service.admit(self.actor(), "cmd-availval", payload, NOW)
-        self.assertTrue(outcome["admitted"])
+        self.assertFalse(outcome["admitted"])
+        self.assertEqual(outcome["reason"], "availability_unavailable")
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_resource_selector_mismatch_denied(self):
         # P12-M/D2: the resource document's selector must equal
@@ -507,7 +609,7 @@ class PauseAndGrantTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
 
     def test_missing_work_denied_before_allocist(self):
-        service = AdmissionService(self.store, self.fake, CATALOG)
+        service = AdmissionService(self.store, self.fake, CATALOG, max_snapshot_age_seconds=3600)
         with self.assertRaises(AdmissionDenied) as ctx:
             service.admit(
                 self.actor(),
@@ -611,7 +713,7 @@ class HardeningTest(AdmissionTestCase):
 
         hooked = RequestStore(self.db, fault_hook=hook)
         self.addCleanup(hooked.close)
-        service = AdmissionService(hooked, self.fake, CATALOG)
+        service = AdmissionService(hooked, self.fake, CATALOG, max_snapshot_age_seconds=3600)
         with self.assertRaises(RuntimeError):
             service.admit(self.actor(), "cmd-fault", self.admit_payload(), NOW)
         self.assertIsNone(

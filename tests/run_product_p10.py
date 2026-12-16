@@ -159,7 +159,7 @@ def main(argv):
         approvals = ApprovalService(store)
         admission_service = AdmissionService(
             store, AllocistAdapter(binaries["allocist"]), CATALOG
-        )
+        , max_snapshot_age_seconds=3600)
         policy_path = tmp / "contextist-policy.json"
         policy_path.write_text(
             json.dumps(
@@ -259,6 +259,11 @@ def main(argv):
                 "expected_base_commit": base_commit,
                 "target": {"repo": "factorist", "base_commit": base_commit},
                 "allowed_paths": ["scripts/validate_manifest.py", "greeting.txt"],
+                "freshness_evidence": {
+                    "evaluated_at": 1767225000,
+                    "availability": {"expires_at": 1767228600, "value": "ready"},
+                    "discovery": {"expires_at": 1767228600},
+                },
                 "prompt": "Implement the manifest summary feature.\n",
             },
             NOW,

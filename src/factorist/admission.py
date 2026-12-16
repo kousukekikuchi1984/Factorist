@@ -21,6 +21,7 @@ from .entitlement import (
     evaluate_entitlement,
     normalize_allowance_policy,
 )
+from .freshness import evaluate_freshness, valid_policy
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -28,7 +29,6 @@ from .store import (
     NotFound,
     StoreError,
     authorize,
-    parse_time,
     payload_digest,
 )
 
@@ -283,6 +283,17 @@ class AdmissionService:
                     reason="approved_account_missing",
                 ),
             )
+        if not valid_policy(self.max_snapshot_age_seconds):
+            # P12-N/D6: no silent unlimited-age default. The bound
+            # is operator Factorist policy (constructor/CLI), never
+            # caller payload text.
+            raise _deny(
+                self.store, actor, command_id, now,
+                AdmissionDenied(
+                    "snapshot age policy is not configured",
+                    reason="freshness_policy_missing",
+                ),
+            )
         if payload.get("allowance_policy") is not None:
             # P12-L: when the host supplies an allowance policy, it
             # must be bound to this plan's approved budget revision
@@ -437,23 +448,20 @@ class AdmissionService:
             ):
                 deny_reason = "adapter_version_mismatch"
             else:
-                for evidence_kind in ("availability", "discovery"):
-                    expires_at = (state.get(evidence_kind) or {}).get("expires_at")
-                    if (
-                        isinstance(expires_at, (int, float))
-                        and isinstance(evaluated_at, (int, float))
-                        and expires_at <= evaluated_at
-                    ):
-                        deny_reason = "stale_facts"
-                        break
-                if (
-                    deny_reason is None
-                    and self.max_snapshot_age_seconds is not None
-                    and isinstance(evaluated_at, (int, float))
-                    and parse_time(now).timestamp() - evaluated_at
-                    > self.max_snapshot_age_seconds
-                ):
-                    deny_reason = "stale_snapshot"
+                # P12-N/D6-D7: freshness judged at evaluation and
+                # admission times, per evidence kind, with the
+                # configured age bound (required, validated above).
+                freshness_outcome, freshness_reasons = evaluate_freshness(
+                    max_age_seconds=self.max_snapshot_age_seconds,
+                    evaluation_time=evaluated_at,
+                    admission_time=now,
+                    availability=state.get("availability") if isinstance(state, dict) else None,
+                    discovery=state.get("discovery") if isinstance(state, dict) else None,
+                    operator_list=payload.get("available_resources"),
+                    resource=binding.get("resource"),
+                )
+                if freshness_outcome == "deny":
+                    deny_reason = freshness_reasons[0]
                 if deny_reason is None:
                     exact = (resource_doc.get("capabilities") or {}).get("exact_selection")
                     discovery = (state.get("discovery") or {}).get("value") or {}
@@ -468,10 +476,6 @@ class AdmissionService:
                     )
                     if binding.get("selector") not in advertised:
                         deny_reason = "selector_not_advertised"
-                if deny_reason is None:
-                    available = payload.get("available_resources")
-                    if available is not None and binding.get("resource") not in available:
-                        deny_reason = "resource_unavailable"
         if deny_reason is not None:
             return {
                 **self._record_denied(
@@ -503,6 +507,7 @@ class AdmissionService:
                 "launcher_agent": entry["launcher_agent"],
                 "adapter_executable": entry["adapter_executable"],
                 "adapter_version": entry["adapter_version"],
+                "max_snapshot_age_seconds": self.max_snapshot_age_seconds,
             },
             now,
             reason=reason,

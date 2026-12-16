@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 
 from .approvals import _digest as _approvals_digest
+from .freshness import evaluate_freshness
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -136,7 +137,20 @@ def _path_allowed(path, allowed):
 
 
 class ExecutionService:
-    def __init__(self, store, delegist_adapter, target_root, adapter_executable_path, workspaces_root):
+    def __init__(
+        self,
+        store,
+        delegist_adapter,
+        target_root,
+        adapter_executable_path,
+        workspaces_root,
+        max_snapshot_age_seconds=None,
+    ):
+        # P12-N: optional freshness policy for the pre-dispatch
+        # revalidation. When configured (or when the payload
+        # carries freshness evidence), stale/missing evidence
+        # denies before any workspace is created or launch occurs.
+        self.max_snapshot_age_seconds = max_snapshot_age_seconds
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
         # Roots are resolved absolute: HOME/PATH handed to the adapter
@@ -245,6 +259,43 @@ class ExecutionService:
                 actor, command_id, now,
                 DuplicateRequest("an attempt already exists for this work item"),
             )
+        # P12-N/D6-D7: immediate pre-dispatch freshness revalidation
+        # when a bound is configured or evidence is supplied. Denial
+        # happens before any workspace/attempt creation, so no
+        # launch occurs and the admission intent stays prepared for
+        # the never-started/reconciliation path in P07.
+        freshness_evidence = payload.get("freshness_evidence")
+        admitted_bound = admission.get("max_snapshot_age_seconds")
+        effective_bound = (
+            admitted_bound if admitted_bound is not None else self.max_snapshot_age_seconds
+        )
+        if freshness_evidence is not None or effective_bound is not None:
+            if not isinstance(freshness_evidence, dict):
+                raise self.store._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "freshness evidence is required before dispatch",
+                        reason="freshness_evidence_missing",
+                    ),
+                )
+            outcome, reasons = evaluate_freshness(
+                max_age_seconds=effective_bound,
+                evaluation_time=freshness_evidence.get("evaluated_at"),
+                admission_time=now,
+                availability=freshness_evidence.get("availability"),
+                discovery=freshness_evidence.get("discovery"),
+                operator_list=freshness_evidence.get("operator_list"),
+                resource=admission["resource"],
+            )
+            if outcome == "deny":
+                raise self.store._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "stale or unavailable route evidence at dispatch: "
+                        + ", ".join(reasons),
+                        reason=reasons[0],
+                    ),
+                )
         expected_base = target.get("base_commit")
         if not (
             isinstance(expected_base, str)
