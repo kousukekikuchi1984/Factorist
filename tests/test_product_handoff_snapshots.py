@@ -216,8 +216,8 @@ class HandoffSnapshotTest(VerificationTestCase):
         self._accepted_w1()
         snapshot = self.build()
         # A principal scoped to another product (same read op)
-        # replaying the identical digest gets uniform NotFound,
-        # never the other product's row or a raw IntegrityError.
+        # replaying the identical digest gets a digest-mismatch
+        # denial, never the other product's row or an IntegrityError.
         from factorist.store import load_mapping, resolve_principal
 
         other_mapping = Path(self.tmp.name) / "other-mapping.json"
@@ -253,6 +253,13 @@ class HandoffSnapshotTest(VerificationTestCase):
                 other_actor, foreign_content, snapshot["digest"], NOW
             )
         self.assertEqual(ctx.exception.fields["reason"], "snapshot_digest_mismatch")
+        # Latest-decision reads are product-scoped too: a foreign
+        # snapshot reads as no decision, never its row.
+        self.assertIsNone(
+            self.store.latest_handoff_decision(
+                other_actor, snapshot["snapshot_id"], NOW
+            )
+        )
 
     def test_generation_alone_grants_no_reader_access(self):
         self._accepted_w1()
