@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.handoff import HandoffService  # noqa: E402
-from factorist.store import AdmissionDenied, Forbidden  # noqa: E402
+from factorist.store import AdmissionDenied, ChangedPayload, Forbidden  # noqa: E402
 from test_product_verification import NOW, VerificationTestCase, patched_validator  # noqa: E402
 
 EXPIRES = "2027-01-01T00:00:00Z"
@@ -332,6 +332,30 @@ class HandoffGrantTest(VerificationTestCase):
         )
         self.assertTrue(again["replayed"])
         self.assertEqual(revoke_facts(), before)
+        # The no-op revoke still binds its command id: reusing it
+        # for a different grant is a changed payload, never a
+        # silent second revocation.
+        self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-reapprove-double",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "approved",
+            },
+            NOW,
+            "Fresh approval after double-revoke check",
+        )
+        grant2 = self._issue(snapshot, command_id="cmd-grant-after-double")
+        with self.assertRaises(ChangedPayload):
+            self.handoff.revoke_grant(
+                self.actor("os:owner"), "cmd-revoke-b",
+                {"grant_row_id": grant2["grant_row_id"]}, NOW, "Reused command id",
+            )
+        read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
+        self.assertEqual(read["grant_row_id"], grant2["grant_row_id"])
 
     def test_offset_without_limit_slices_execution(self):
         _o, _v, snapshot, _a = self._approved_snapshot(accept=False)

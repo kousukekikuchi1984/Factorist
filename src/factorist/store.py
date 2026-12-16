@@ -2251,7 +2251,8 @@ class RequestStore:
             active = conn.execute(
                 "SELECT grant_row_id, approval_id FROM handoff_grants WHERE snapshot_id = ?"
                 " AND recipient_principal_id = ? AND revoked_at IS NULL"
-                " AND expires_at > ?",
+                " AND expires_at > ?"
+                " ORDER BY CAST(substr(grant_row_id, 8) AS INTEGER) DESC LIMIT 1",
                 (snapshot_id, recipient, now_s),
             ).fetchone()
             # A still-unexpired grant under a superseded approval is
@@ -2376,7 +2377,18 @@ class RequestStore:
                 conn.execute("ROLLBACK")
                 raise _deny_now(exc) from exc
             if row["revoked_at"] is not None:
-                # Already revoked: idempotent success, no new fact.
+                # Already revoked: idempotent success, no new fact,
+                # but the command id is still ledger-bound so reusing
+                # it with a different payload raises ChangedPayload.
+                original = conn.execute(
+                    "SELECT rowid FROM facts WHERE kind = 'handoff_grant_revoked'"
+                    " AND entity_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (grant_row_id,),
+                ).fetchone()
+                sequence = original[0] if original is not None else self._next_fact_seq(conn)
+                self._ledger_insert(
+                    conn, actor, command_id, digest, row["request_id"], 2, sequence
+                )
                 conn.execute("COMMIT")
                 return {**dict(row), "replayed": True}
             conn.execute(
@@ -2434,7 +2446,10 @@ class RequestStore:
             isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
         ):
             raise _deny_now(InvalidPayload("limit must be a positive integer"))
-        now_epoch = parse_time(now).timestamp()
+        try:
+            now_epoch = parse_time(now).timestamp()
+        except (ValueError, TypeError, AttributeError):
+            raise _deny_now(InvalidPayload("now is unparseable")) from None
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
