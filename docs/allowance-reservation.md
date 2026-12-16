@@ -39,7 +39,14 @@ containing the decision time:
 Settlement converts outstanding → confirmed atomically in one
 transition, so projected totals never double-count and never gap:
 settling with actual `a` against bound `b` changes projected by
-exactly `a − b`.
+exactly `a − b` (and records `overrun` when `a > b`). Amounts
+must be non-negative integers and the settlement window key
+must be well-formed; both are validated after existence/actor
+checks. Any retained-unknown reservation blocks new
+reservations for that allowance (`unknown_effects_outstanding`)
+until explicitly resolved. Balance `outstanding` is
+allowance-global (carried reservations included), so per-window
+reporting is exact for the current window.
 
 ## Thresholds (configurable, exact boundaries)
 
@@ -91,6 +98,11 @@ reasons apply only to existing reservations. Check ordering for
 every lifecycle transition is: existence (`unknown_reservation`)
 → actor ownership (`actor_mismatch`) → lifecycle state
 (`already_settled`, `retained_unknown`, `invalid_transition`, …).
+The product store additionally validates settlement
+amount/window between the actor and state checks; the P12-G
+reference model validates state first. Both deny with zero
+mutation — only the reported reason differs for doubly-invalid
+calls.
 In the reference model the `actor` argument is optional for test
 convenience — omitting it means *unchecked*; the target behavior
 requires presenting the owning actor. `release` on a retained
@@ -151,6 +163,25 @@ in the same transaction), with operation-id idempotency keys.
 Allocist remains responsible for recommendation only; it never
 reserves. That implementation is outside this offline phase: no
 schema, ledger, or dispatch change is made here.
+
+## Product implementation (P12-O)
+
+Reservations are persisted in `allowance_reservations` (schema
+v13) and committed atomically with the slot claim inside
+`admit_reserved`'s transaction: capacity (confirmed in the
+settlement window + outstanding including carried, per
+applicable window) is rechecked under `BEGIN IMMEDIATE`, so
+simultaneous claims across connections cannot both commit
+against the last capacity. Each reservation binds the logical
+operation id (globally unique per allowance), actor/grant,
+approved budget digest, allowance key/unit/denominator, all
+applicable windows, and the proven max bound. Settlement,
+release, and unknown-resolution transitions are exactly-once
+store operations with actor ownership checks; retained-unknown
+reservations keep counting as outstanding (preserved exposure)
+and settle only via explicit resolution. Warning/pause/hard
+threshold *policy* enforcement at dispatch is P12-P; this step
+persists the accounting boundary it will govern.
 
 ## Existing behavior vs this target
 
