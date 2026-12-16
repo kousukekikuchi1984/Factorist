@@ -91,13 +91,13 @@ never authorizes a retry, and never turns a receipt into acceptance.
 | D1 approved account optional | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (mandatory approved account) |
 | D2 binding↔resource consistency | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (provider/model/selector/account vs resource) |
 | D3 adapter/profile vs discovery | Route identity checks | [`test_route_identity.py`](../tests/test_route_identity.py) | Enforced in admission since P12-M (profile/adapter vs discovery) |
-| D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Characterization: completes without proof |
+| D4 report presence ≠ identity | Model identity verdicts | [`test_model_identity_verdict.py`](../tests/test_model_identity_verdict.py) | Enforced in execution since P12-Q (verdict holds) |
 | D5 no external launch/billing keys | **This specification** | [`test_billing_reconciliation.py`](../tests/test_billing_reconciliation.py) | Operator mapping only; schema has no external keys |
 | D6 snapshot-age bound unset | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Enforced since P12-N (required configured bound) |
 | D7 freshness/availability optional | Evidence freshness | [`test_evidence_freshness.py`](../tests/test_evidence_freshness.py) | Enforced since P12-N (per-kind expiry/ready checks) |
 
-Rows D1–D3 and D6–D7 are now product-enforced in admission
-(P12-M/P12-N); D4–D5 remain target/characterization only. None
+Rows D1–D4 and D6–D7 are now product-enforced (P12-M/N/Q);
+D5 remains target/characterization only. None
 of them is live-provider enforcement today, and the consolidated readiness
 assessment ([readiness assessment](readiness-assessment.md))
 remains **NO-GO** with #39 open and blocked.

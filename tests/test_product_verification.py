@@ -491,6 +491,54 @@ class AcceptanceGuardTest(VerificationTestCase):
                 NOW,
             )
 
+    def test_insufficient_identity_blocks_acceptance_after_reconcile(self):
+        # P12-Q blocking regression: a present report with no
+        # model_selection is held insufficient; reconciling it
+        # must not make it acceptable.
+        self.fake.report = {"exit_code": 0}
+        outcome = self.execute(
+            {"scripts/validate_manifest.py": patched_validator()}
+        )
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("missing_identity_evidence", outcome["hold_reasons"])
+        self.execution.request_stop(
+            self.actor("os:olga"), "cmd-stop-noidentity", outcome["attempt_id"], NOW
+        )
+        self.execution.confirm_containment(
+            self.actor("os:olga"), "cmd-contain-noidentity",
+            outcome["attempt_id"], True, NOW,
+        )
+        self.execution.record_inspection(
+            self.actor("os:olga"),
+            "cmd-inspect-noidentity",
+            outcome["attempt_id"],
+            {
+                "launches": 1,
+                "descendants": [],
+                "changed_paths": ["scripts/validate_manifest.py"],
+                "report_present": True,
+                "external_effects_checked": True,
+            },
+            NOW,
+        )
+        self.execution.reconcile(
+            self.actor("os:olga"),
+            "cmd-reconcile-noidentity",
+            outcome["attempt_id"],
+            "accept_outcome",
+            NOW,
+        )
+        verification = self.verify(outcome["attempt_id"])
+        self.assertEqual(verification["result"], "passed", verification)
+        with self.assertRaises(PrerequisiteMissing):
+            self.acceptance.accept(
+                self.actor("os:rhea"),
+                "cmd-accept-insufficient",
+                outcome["attempt_id"],
+                verification["verification_id"],
+                NOW,
+            )
+
     def test_duplicate_acceptance_returns_existing(self):
         outcome = self.execute(
             {"scripts/validate_manifest.py": patched_validator()}

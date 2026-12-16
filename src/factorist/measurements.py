@@ -358,7 +358,12 @@ def summarize_dimensions(rows, staffed_hours=None, now=None, window_seconds=None
         if "model_substitution" in str(a.get("hold_reasons_json") or "")
         or "model_substitution" in str(a.get("hold_reasons") or [])
     )
-    missing_proof = sum(1 for a in attempts if a.get("identity_evidence") != "present")
+    missing_proof = sum(
+        1
+        for a in attempts
+        if a.get("identity_evidence") != "present"
+        or "missing_identity_evidence" in str(a.get("hold_reasons_json") or "")
+    )
     unresolved = [a for a in attempts if a.get("state") in ("prepared", "held")]
     hold_ages = [
         (parse_time(now) - parse_time(a["created_at"])).total_seconds()

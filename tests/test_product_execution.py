@@ -78,10 +78,19 @@ class FakeDelegist:
             "report": "exec-1/report.json",
         }
         self.report = report if report is not None else {
+            # Pinned Delegist model_selection shape (explicit runs).
             "model_selection": {
+                "version": 1,
                 "requested": "demo/m",
+                "selected_before": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "selection_changed": False,
+                "dispatch_attempted": True,
+                "effective": None,
+                "effective_source": None,
+                "first_effective_mismatch": None,
+                "compliance": "unverified",
+                "strict_enforcement": False,
             },
             "exit_code": 0,
         }
@@ -127,7 +136,7 @@ class FakeDelegist:
                             "model_selection": {
                                 "requested": "demo/m",
                                 "selected_after": "demo/m",
-                                "compliance": "compliant",
+                                "compliance": "unverified",
                             },
                             "exit_code": 0,
                         }
@@ -395,7 +404,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/other",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -412,7 +421,7 @@ class ExecutionTestCase(unittest.TestCase):
                 "selected_after": "demo/m",
                 "effective": "demo/other",
                 "first_effective_mismatch": True,
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -427,7 +436,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "worker_usage": {"requested_model": "demo/other"},
             "exit_code": 0,
@@ -438,34 +447,36 @@ class ExecutionTestCase(unittest.TestCase):
         self.assertEqual(outcome["state"], "held")
         self.assertIn("model_substitution", outcome["hold_reasons"])
 
-    def test_report_without_model_selection_characterization(self):
-        # DIVERGENCE D4 (docs/evidence-rules.md): a present report
-        # with no model_selection at all currently completes,
-        # because absent fields compare equal to None. Readiness
-        # rules require identity fields to be present and matching;
-        # this characterizes current behavior as a blocker.
+    def test_report_without_model_selection_held_insufficient(self):
+        # P12-Q/D4: a present report with no model_selection is
+        # insufficient proof (held), never a completion.
         self.fake.report = {"exit_code": 0}
         outcome = self.service.execute(
             self.actor(), "cmd-exec-nomodelsel", self.execute_payload(), NOW
         )
         self.assertEqual(outcome["identity_evidence"], "present")
-        self.assertEqual(outcome["state"], "completed")
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("missing_identity_evidence", outcome["hold_reasons"])
+        self.assertEqual(outcome["receipt_status"], "completed")
 
-    def test_selected_before_mismatch_characterization(self):
-        # DIVERGENCE D4 (docs/evidence-rules.md): selected_before is
-        # recorded but never compared; only selected_after is.
+    def test_selected_before_mismatch_held_violation(self):
+        # P12-Q/D4: selected_before is compared like selected_after.
         self.fake.report = {
             "model_selection": {
                 "requested": "demo/m",
                 "selected_before": "demo/other",
-                "compliance": "compliant",
+                "selected_after": "demo/m",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
         outcome = self.service.execute(
             self.actor(), "cmd-exec-selbefore", self.execute_payload(), NOW
         )
-        self.assertEqual(outcome["state"], "completed")
+        self.assertEqual(outcome["state"], "held")
+        self.assertIn("model_substitution", outcome["hold_reasons"])
+        self.assertIn("selected_before_mismatch", outcome["hold_reasons"])
+        self.assertEqual(outcome["receipt_status"], "completed")
 
     def test_unknown_receipt_held(self):
         self.fake.stdout_override = "not json at all"
@@ -723,7 +734,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }
@@ -740,7 +751,7 @@ class ExecutionTestCase(unittest.TestCase):
             "model_selection": {
                 "requested": "demo/m",
                 "selected_after": "demo/other",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }

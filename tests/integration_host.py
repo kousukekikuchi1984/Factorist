@@ -699,6 +699,12 @@ for line in sys.stdin:
     elif method == "session/prompt":
         with open(LAUNCH_LOG, "a", encoding="utf-8") as log:
             log.write(json.dumps({"cwd": str(work), "method": method, "model_at_prompt": current_model}) + "\n")
+        # Real agents emit post-dispatch configuration updates;
+        # Delegist records selected_after from this notification.
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": "factorist-fixture",
+            "update": {"sessionUpdate": "config_option_update",
+                       "configOptions": [selector(current_model)]}}})
         if ARTIFACT_MODE == "good":
             (work / ARTIFACT_NAME).write_text(EXPECTED_TEXT, encoding="utf-8")
         elif ARTIFACT_MODE == "tamper":

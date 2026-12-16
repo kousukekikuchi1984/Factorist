@@ -460,8 +460,9 @@ class WorkerObservationTest(ExecutionTestCase):
         self.fake.report = {
             "model_selection": {
                 "requested": "demo/m",
+                "selected_before": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
             "worker_usage": {
@@ -495,9 +496,10 @@ class WorkerObservationTest(ExecutionTestCase):
         self.fake.report = {
             "model_selection": {
                 "requested": "demo/m",
+                "selected_before": "demo/m",
                 "selected_after": "demo/m",
                 "effective": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
             "worker_usage": {
@@ -533,8 +535,9 @@ class WorkerObservationTest(ExecutionTestCase):
         self.fake.report = {
             "model_selection": {
                 "requested": "demo/m",
+                "selected_before": "demo/m",
                 "selected_after": "demo/m",
-                "compliance": "compliant",
+                "compliance": "unverified",
             },
             "exit_code": 0,
         }

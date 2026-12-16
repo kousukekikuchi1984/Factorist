@@ -7,8 +7,8 @@ model discovery, or provider probe is involved, and provider
 enforcement remains unverified.** These rules state what evidence
 would justify admitting a route in a future, separately authorized
 trial, and what the product actually checks today. Differences
-not yet implemented are named **blockers** (D4–D5 below; D1–D3
-were implemented in admission by P12-M) for live readiness —
+not yet implemented are named **blockers** (D5 below; D1–D3
+implemented in admission by P12-M, D4 by P12-Q, D6–D7 by P12-N) for live readiness —
 existing product checks are not weakened to make the matrix pass.
 
 Roles are kept separate throughout: **requested** (what admission
@@ -77,10 +77,10 @@ rows are blockers, not passes.
 | Resource document selector ≠ binding selector | Exclude | Denied `resource_selector_mismatch` (D2, since P12-M) | `test_resource_selector_mismatch_denied` |
 | Discovery adapter version/profile ≠ catalog/binding | Exclude | Denied `profile_mismatch`/`adapter_version_mismatch` (D3, since P12-M) | `test_discovery_adapter_and_profile_mismatch_denied`, `test_provider_model_profile_resource_account_mismatches_denied` (adapter subcases) |
 | Report names a different `selected_after` model | Hold; never publish | Held `model_substitution` | `test_model_substitution_held` |
-| Report names a different `selected_before` model only | Hold | **Completes**; `selected_before` is recorded, never compared (D4) | `test_selected_before_mismatch_characterization` |
+| Report names a different `selected_before` model only | Hold | Held `model_substitution` + `selected_before_mismatch` (D4, since P12-Q) | `test_selected_before_mismatch_held_violation` |
 | Report flags first effective-model mismatch | Hold | Held `model_substitution` | `test_effective_model_mismatch_held` |
 | Worker usage names a different requested model | Hold | Held `model_substitution` | `test_usage_requested_model_mismatch_held` |
-| Report file present but `model_selection` absent | Hold (identity unproven) | **Completes**; fields default to `None` and pass (D4) | `test_report_without_model_selection_characterization` |
+| Report file present but `model_selection` absent | Hold (identity unproven) | Held `missing_identity_evidence` + missing-field reasons (D4, since P12-Q) | `test_report_without_model_selection_held_insufficient` |
 | Report absent entirely | Hold | Held `missing_identity_evidence` | `test_missing_identity_evidence_held` |
 | Presence of a report, by itself | Proves nothing | Sets `identity_evidence: present` only as "a report was found"; identity comes from the field comparisons above (D4) | `execution.py` report handling |
 
@@ -175,17 +175,13 @@ tests):
   single-field cases) is specified in
   [route identity checks](route-identity-checks.md); implemented
   in admission since P12-M.
-- **D4 — Report presence ≠ identity.** A report without
-  `model_selection` currently completes with
-  `identity_evidence: present`; `selected_before` is recorded but
-  never compared (only `selected_after` is); `effective` is only
-  compared via the `first_effective_mismatch` flag, not directly
-  against the selector. Live readiness requires the fields to be
-  present and equal; the product should hold when they are absent
-  or disagree. The target verdict contract (insufficient evidence
-  vs confirmed violation, namespace rules) is specified in
-  [model identity verdicts](model-identity-verdict.md); it is not
-  yet product behavior.
+- **D4 — Report presence ≠ identity (closed by P12-Q).**
+  Execution now evaluates requested/selected-before/
+  selected-after, compliance/flag adjudication, namespace
+  rules, and provider/account observations when present;
+  insufficient proof and confirmed substitution both hold
+  with the original receipt status preserved. See
+  [model identity verdicts](model-identity-verdict.md).
 - **D5 — No external launch/billing keys in the schema.**
   Reconciliation to provider records is procedural (operator-kept
   mapping outside Git), not product-enforced. The target
