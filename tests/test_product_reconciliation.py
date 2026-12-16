@@ -233,6 +233,37 @@ class BillingReconciliationTest(VerificationTestCase):
             NOW,
         )
         self.assertTrue(accepted["acceptance_id"], accepted)
+        # Idempotent acceptance replay stays replayed even if later
+        # evidence would make the latest reconciliation unresolved:
+        # the existing-acceptance return precedes the billing guard.
+        self.store.record_reconciliation_evidence(
+            self.actor("os:olga"),
+            "cmd-ev-extra-billing",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "kind": "billing_line",
+                "record_id": "billing:synthetic-002",
+                "account": "acct",
+                "model": "m",
+                "amount": 1,
+                "currency": "USD",
+                "unit": "request",
+                "status": "measured",
+                "usage_scope": "whole_attempt",
+                "window_start": WINDOW["start"],
+                "window_end": WINDOW["end"],
+                "reported_at": REPORTED,
+            },
+            NOW,
+        )
+        replayed_acceptance = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-recon-retry",
+            attempt["attempt_id"],
+            _verification["verification_id"],
+            NOW,
+        )
+        self.assertTrue(replayed_acceptance["replayed"], replayed_acceptance)
 
     def test_missing_billing_preserves_reservation(self):
         admitted = self._admit_w2_with_reservation()
@@ -437,6 +468,33 @@ class BillingReconciliationTest(VerificationTestCase):
         result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
         self.assertEqual(result["status"], "unresolved")
         self.assertIn("verdict_artifact_mismatch", result["reasons"])
+
+    def test_omitted_billing_unit_incompatible_with_reservation(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self.store.record_reconciliation_evidence(
+            self.actor("os:olga"),
+            "cmd-ev-billing-nounit",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "kind": "billing_line",
+                "record_id": "billing:synthetic-001",
+                "account": "acct",
+                "model": "m",
+                "amount": 3,
+                "currency": "USD",
+                "status": "measured",
+                "usage_scope": "whole_attempt",
+                "window_start": WINDOW["start"],
+                "window_end": WINDOW["end"],
+                "reported_at": REPORTED,
+            },
+            NOW,
+        )
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("unit_incompatible", result["reasons"])
 
     def test_raw_evidence_forbidden(self):
         admitted = self._admit_w2_with_reservation()
