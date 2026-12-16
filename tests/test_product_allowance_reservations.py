@@ -68,13 +68,16 @@ class AllowanceReservationTest(AdmissionTestCase):
         base.update(overrides)
         return base
 
-    def admit_with_reservation(self, command_id="cmd-rsv-1", operation_id="op-1", max_bound=10, work_id="W2", policy=None, doc=None, now=NOW):
+    def admit_with_reservation(self, command_id="cmd-rsv-1", operation_id="op-1", max_bound=10, work_id="W2", policy=None, doc=None, now=NOW, request_bound=None):
+        operation = {"operation_id": operation_id, "max_bound": max_bound}
+        if request_bound is not None:
+            operation["request_bound"] = request_bound
         payload = self.admit_payload(
             work_id=work_id,
             required_account="acct",
             allowance_policy=policy or self.policy(),
             allowance_evidence=self.evidence(),
-            allowance_operation={"operation_id": operation_id, "max_bound": max_bound},
+            allowance_operation=operation,
         )
         if doc is not None:
             payload["allocist_input"] = doc
@@ -106,6 +109,102 @@ class AllowanceReservationTest(AdmissionTestCase):
             "SELECT COUNT(*) FROM allowance_reservations"
         ).fetchone()[0]
         self.assertEqual(rows, 1)
+
+    def test_warning_only_threshold_admits_with_warning_at_boundary(self):
+        policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
+        outcome = self.admit_with_reservation(policy=policy, max_bound=80)
+        self.assertTrue(outcome["admitted"], outcome)
+        self.assertTrue(outcome.get("allowance_warning"))
+
+    def test_below_warning_no_flag_and_at_hard_admits(self):
+        policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
+        outcome = self.admit_with_reservation(policy=policy, max_bound=70)
+        self.assertTrue(outcome["admitted"], outcome)
+        self.assertNotIn("allowance_warning", outcome)
+
+    def test_above_hard_limit_denies_before_routing(self):
+        policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(policy=policy, max_bound=101)
+        self.assertEqual(ctx.exception.fields["reason"], "hard_limit_exceeded")
+        self.assertEqual(self.fake.calls, 0)
+        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
+
+    def test_pause_on_threshold_blocks_until_exposure_fits(self):
+        policy = self.policy(
+            warning_threshold=80, hard_limit=1000, denominator=1000,
+            pause_on_threshold=True,
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(policy=policy, max_bound=80)
+        self.assertEqual(ctx.exception.fields["reason"], "threshold_pause")
+        self.assertEqual(self.fake.calls, 0)
+        # Resume semantics: a smaller proven bound that fits under
+        # the threshold revalidates and admits (no retry created
+        # for the denied operation; exposure never grew).
+        outcome = self.admit_with_reservation(
+            command_id="cmd-rsv-2", operation_id="op-2", max_bound=50, policy=policy
+        )
+        self.assertTrue(outcome["admitted"], outcome)
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
+
+    def test_fanout_cap_requires_bounded_operation(self):
+        policy = self.policy(max_requests_per_operation=3)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(policy=policy, max_bound=10)
+        self.assertEqual(ctx.exception.fields["reason"], "fanout_unbounded")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(
+                command_id="cmd-rsv-fan2", operation_id="op-2", max_bound=10,
+                policy=policy, request_bound=5,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "request_bound_exceeded")
+        outcome = self.admit_with_reservation(
+            command_id="cmd-rsv-fan3", operation_id="op-3", max_bound=10,
+            policy=policy, request_bound=3,
+        )
+        self.assertTrue(outcome["admitted"], outcome)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-3"
+        )
+        self.assertEqual(reservation["request_bound"], 3)
+
+    def test_dispatch_gate_fanout_and_hard_limit(self):
+        policy = self.policy(
+            warning_threshold=90, hard_limit=100, denominator=1000,
+            max_requests_per_operation=3,
+        )
+        outcome = self.admit_with_reservation(
+            policy=policy, max_bound=60, request_bound=2
+        )
+        self.assertTrue(outcome["admitted"], outcome)
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=2)
+        self.assertEqual(gate["outcome"], "allow")
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=3)
+        self.assertEqual(gate["outcome"], "deny")
+        self.assertEqual(gate["reason"], "fanout_exceeded")
+        # A second outstanding bound (raw row, as a concurrent
+        # admission would leave) pushes dispatch over the hard limit.
+        self.store._conn.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at,"
+            " updated_at) VALUES ('rsv-x', 'adm-x', 'op-x',"
+            " 'allowance:synthetic-shared-001', 'olga', 'grant-olga', 'digest',"
+            " 'request', 1000, '[]', ?, 50, 'outstanding', ?, ?)",
+            (
+                self.store.get_allowance_reservation(
+                    "allowance:synthetic-shared-001", "op-1"
+                )["window_key"],
+                NOW, NOW,
+            ),
+        )
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=1)
+        self.assertEqual(gate["outcome"], "deny")
+        self.assertEqual(gate["reason"], "hard_limit_exceeded")
 
     def test_unknown_max_bound_denies_before_routing(self):
         payload = self.admit_payload(

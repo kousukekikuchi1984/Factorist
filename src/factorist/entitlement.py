@@ -115,6 +115,23 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
     if denominator is not None and not _valid_amount(denominator):
         reasons.append("policy_malformed")
 
+    # P12-P threshold policy (all optional, exact ints when present):
+    # warning_threshold -> warn at/above; hard_limit -> deny above;
+    # pause_on_threshold -> reaching the warning threshold denies
+    # instead of warning; max_requests_per_operation caps the
+    # declared per-operation internal fan-out bound.
+    warning = raw.get("warning_threshold")
+    hard = raw.get("hard_limit")
+    for value in (warning, hard, raw.get("max_requests_per_operation")):
+        if value is not None and not _valid_amount(value):
+            reasons.append("policy_malformed")
+    if _valid_amount(warning) and _valid_amount(hard) and warning > hard:
+        reasons.append("policy_malformed")
+    pause_on_threshold = raw.get("pause_on_threshold", False)
+    if not isinstance(pause_on_threshold, bool):
+        reasons.append("policy_malformed")
+        pause_on_threshold = False
+
     window = raw.get("window")
     normalized_window = None
     if mode == "fixed_request_count":
@@ -161,6 +178,10 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         "enforcement": raw["enforcement"],
         "budget_revision_digest": raw.get("budget_revision_digest"),
         "window": normalized_window,
+        "warning_threshold": warning,
+        "hard_limit": hard,
+        "pause_on_threshold": pause_on_threshold,
+        "max_requests_per_operation": raw.get("max_requests_per_operation"),
     }
 
 
