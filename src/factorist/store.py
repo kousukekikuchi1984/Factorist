@@ -685,6 +685,22 @@ CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_update BEFORE UPDATE ON r
 BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_delete BEFORE DELETE ON reconciliation_results
 BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
+CREATE TABLE IF NOT EXISTS handoff_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    digest TEXT NOT NULL UNIQUE,
+    work_id TEXT NOT NULL,
+    plan_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    product_id TEXT NOT NULL,
+    content_json TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS handoff_snapshots_no_update BEFORE UPDATE ON handoff_snapshots
+BEGIN SELECT RAISE(ABORT, 'handoff snapshots are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS handoff_snapshots_no_delete BEFORE DELETE ON handoff_snapshots
+BEGIN SELECT RAISE(ABORT, 'handoff snapshots are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -722,9 +738,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 15:
+        if existing_version > 16:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 15"
+                f"store schema version {existing_version} is newer than supported version 16"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -737,8 +753,8 @@ class RequestStore:
         self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 15:
-            self._conn.execute("PRAGMA user_version=15")
+        if version < 16:
+            self._conn.execute("PRAGMA user_version=16")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -1024,6 +1040,11 @@ class RequestStore:
             "reconciliation_results": {
                 "result_id", "attempt_id", "status", "reasons_json",
                 "created_by", "grant_id", "created_at",
+            },
+            "handoff_snapshots": {
+                "snapshot_id", "digest", "work_id", "plan_id", "request_id",
+                "product_id", "content_json", "created_by", "grant_id",
+                "created_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -1637,6 +1658,160 @@ class RequestStore:
                 (product_id, source_id),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def fetch_handoff_source(self, request_id, work_id):
+        """Rows backing a handoff snapshot, or None if unresolved.
+
+        Resolves the current plan revision for the request and
+        its work item; returns None when either is missing so the
+        builder fails closed on unresolved references.
+        """
+        conn = self._conn
+        plan = conn.execute(
+            "SELECT * FROM plans WHERE request_id = ?"
+            " ORDER BY revision DESC LIMIT 1",
+            (request_id,),
+        ).fetchone()
+        if plan is None:
+            return None
+        work = conn.execute(
+            "SELECT * FROM work_items WHERE plan_id = ? AND work_id = ?",
+            (plan["plan_id"], work_id),
+        ).fetchone()
+        if work is None:
+            return None
+        attempts = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM attempts WHERE plan_id = ? AND work_id = ?"
+                " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER)",
+                (plan["plan_id"], work_id),
+            ).fetchall()
+        ]
+        attempt_ids = [a["attempt_id"] for a in attempts]
+        verifications = []
+        acceptances = []
+        observations = []
+        if attempt_ids:
+            marks = ", ".join("?" for _ in attempt_ids)
+            verifications = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT * FROM verifications WHERE attempt_id IN ({marks})"
+                    " ORDER BY CAST(substr(verification_id, 14) AS INTEGER)",
+                    attempt_ids,
+                ).fetchall()
+            ]
+            acceptances = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT * FROM acceptances WHERE attempt_id IN ({marks})"
+                    " ORDER BY CAST(substr(acceptance_id, 12) AS INTEGER)",
+                    attempt_ids,
+                ).fetchall()
+            ]
+            observations = [
+                dict(r)
+                for r in conn.execute(
+                    f"SELECT observation_id, attempt_id, role, evidence_source,"
+                    f" started_at, ended_at FROM observations WHERE attempt_id IN ({marks})"
+                    " ORDER BY CAST(substr(observation_id, 13) AS INTEGER)",
+                    attempt_ids,
+                ).fetchall()
+            ]
+        grants = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT grant_id, kind, subject_digest, work_id, approved_by,"
+                " approver_kind, created_at FROM grants WHERE plan_id = ?"
+                " AND kind != 'rejection'"
+                " AND (work_id IS NULL OR work_id = ?)"
+                " ORDER BY created_at, grant_id",
+                (plan["plan_id"], work_id),
+            ).fetchall()
+        ]
+        return {
+            "plan": dict(plan),
+            "work": dict(work),
+            "grants": grants,
+            "attempts": attempts,
+            "verifications": verifications,
+            "acceptances": acceptances,
+            "observations": observations,
+            "context_link": self.get_context_link(request_id),
+            "sources": self.list_current_sources(plan["product_id"], request_id),
+        }
+
+    def create_handoff_snapshot(self, actor, content, digest, now):
+        """Persist a snapshot by content digest (idempotent, scoped)."""
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"snapshot:{digest[:16]}", now, exc) from exc
+        product_id = content["work"]["product_id"]
+        if product_id not in actor.products:
+            raise self._deny(
+                actor, f"snapshot:{digest[:16]}", now,
+                NotFound(f"handoff snapshot snap-{digest[:16]} not found"),
+            )
+        snapshot_id = f"snap-{digest[:16]}"
+        existing = self._conn.execute(
+            "SELECT * FROM handoff_snapshots WHERE digest = ? AND product_id = ?",
+            (digest, product_id),
+        ).fetchone()
+        if existing is not None:
+            row = dict(existing)
+            row["content"] = json.loads(row.pop("content_json"))
+            return {**row, "replayed": True}
+        try:
+            self._conn.execute(
+                "INSERT INTO handoff_snapshots (snapshot_id, digest, work_id, plan_id,"
+                " request_id, product_id, content_json, created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    snapshot_id, digest, content["work"]["work_id"],
+                    content["work"]["plan_id"], content["work"]["request_id"],
+                    product_id,
+                    json.dumps(content, sort_keys=True, separators=(",", ":")),
+                    actor.principal_id, actor.grant_id, format_time(now),
+                ),
+            )
+            self._conn.commit()
+        except sqlite3.IntegrityError:
+            # Concurrent identical build won the race; replay its row.
+            # A digest owned by another product is uniform NotFound,
+            # never the raw integrity error or the other row's content.
+            existing = self._conn.execute(
+                "SELECT * FROM handoff_snapshots WHERE digest = ? AND product_id = ?",
+                (digest, product_id),
+            ).fetchone()
+            if existing is None:
+                raise self._deny(
+                    actor, f"snapshot:{digest[:16]}", now,
+                    NotFound(f"handoff snapshot snap-{digest[:16]} not found"),
+                ) from None
+            row = dict(existing)
+            row["content"] = json.loads(row.pop("content_json"))
+            return {**row, "replayed": True}
+        row = self.get_handoff_snapshot(actor, snapshot_id, now)
+        return {**row, "replayed": False}
+
+    def get_handoff_snapshot(self, actor, snapshot_id, now):
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"snapshot:{snapshot_id}", now, exc) from exc
+        row = self._conn.execute(
+            "SELECT * FROM handoff_snapshots WHERE snapshot_id = ?", (snapshot_id,)
+        ).fetchone()
+        if row is None or row["product_id"] not in actor.products:
+            raise self._deny(
+                actor, f"snapshot:{snapshot_id}", now,
+                NotFound(f"handoff snapshot {snapshot_id} not found"),
+            )
+        result = dict(row)
+        result["content"] = json.loads(row["content_json"])
+        return result
 
     def get_context_link(self, request_id):
         row = self._conn.execute(
