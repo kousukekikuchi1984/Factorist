@@ -240,6 +240,7 @@ def main(argv):
             d.update(evaluated_at=120)
             for kind in ("availability", "discovery"):
                 d["state"]["resources"]["A"][kind]["expires_at"] = 110
+                d["state"]["resources"]["A"][kind]["as_of"] = 90
 
         stale_outcome = service.admit(
             olga, "cmd-stale", payload(allocist_input=mutated(stale)), NOW
