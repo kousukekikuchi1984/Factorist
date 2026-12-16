@@ -288,13 +288,11 @@ class HandoffSnapshotTest(VerificationTestCase):
         # Snapshot content carries no recipient/access fields.
         self.assertNotIn("recipient", snapshot["content"])
         self.assertNotIn("access", snapshot["content"])
-        tables = {
-            row[0]
-            for row in self.store._conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        self.assertNotIn("handoff_grants", tables)
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM handoff_grants WHERE snapshot_id = ?",
+            (snapshot["snapshot_id"],),
+        ).fetchone()[0]
+        self.assertEqual(rows, 0)
 
 
 if __name__ == "__main__":

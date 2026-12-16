@@ -98,14 +98,12 @@ class HandoffApprovalTest(VerificationTestCase):
         latest = self.store.latest_handoff_decision(self.actor("os:owner"), snapshot["snapshot_id"], NOW)
         self.assertEqual(latest["decision"], "approved")
         self.assertEqual(latest["approver_id"], "owner")
-        # Approval alone creates no access grant state.
-        tables = {
-            row[0]
-            for row in self.store._conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            ).fetchall()
-        }
-        self.assertNotIn("handoff_grants", tables)
+        # Approval alone creates no access grant rows.
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM handoff_grants WHERE snapshot_id = ?",
+            (snapshot["snapshot_id"],),
+        ).fetchone()[0]
+        self.assertEqual(rows, 0)
 
     def test_non_owner_preview_denied(self):
         snapshot = self._snapshot()
