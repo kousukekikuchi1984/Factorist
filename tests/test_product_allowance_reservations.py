@@ -170,6 +170,83 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertEqual(balances["confirmed"], 7)
         self.assertEqual(balances["outstanding"], 0)
 
+    def test_negative_actual_and_bad_window_key_rejected(self):
+        self.admit_with_reservation()
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", -5, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "invalid_actual")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+                window_key=None,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "invalid_window_key")
+        # Existence precedes amount validation.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-nope", -5, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "unknown_reservation")
+        # Balances unchanged by every rejected transition.
+        balances = self.store.allowance_balances(
+            "allowance:synthetic-shared-001", reservation["window_key"]
+        )
+        self.assertEqual(balances["confirmed"], 0)
+        self.assertEqual(balances["outstanding"], 10)
+
+    def test_overrun_flag_recorded_on_settle(self):
+        self.admit_with_reservation(max_bound=10)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        settled = self.store.settle_allowance_reservation(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", 25, NOW,
+            window_key=reservation["window_key"],
+        )
+        self.assertEqual(settled["overrun"], 1)
+        self.assertEqual(settled["confirmed_amount"], 25)
+
+    def test_fault_before_commit_rolls_back_reservation(self):
+        from factorist.admission import AdmissionService
+        from factorist.store import RequestStore
+        from test_product_admission import CATALOG
+
+        calls = {"n": 0}
+
+        def hook(point):
+            if point == "before_commit" and calls["n"] == 0:
+                calls["n"] += 1
+                raise RuntimeError("simulated crash")
+
+        hooked = RequestStore(self.db, fault_hook=hook)
+        self.addCleanup(hooked.close)
+        service = AdmissionService(
+            hooked, self.fake, CATALOG, max_snapshot_age_seconds=3600
+        )
+        payload = self.admit_payload(
+            required_account="acct",
+            allowance_policy=self.policy(),
+            allowance_evidence=self.evidence(),
+            allowance_operation={"operation_id": "op-fault", "max_bound": 10},
+        )
+        with self.assertRaises(RuntimeError):
+            service.admit(self.actor(), "cmd-rsv-fault", payload, NOW)
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(rows, 0)
+        admissions = self.store._conn.execute(
+            "SELECT COUNT(*) FROM admissions"
+        ).fetchone()[0]
+        self.assertEqual(admissions, 0)
+
     def test_unknown_retention_blocks_then_resolves_once(self):
         self.admit_with_reservation()
         reservation = self.store.get_allowance_reservation(
@@ -177,6 +254,14 @@ class AllowanceReservationTest(AdmissionTestCase):
         )
         self.store.mark_allowance_unknown(
             self.actor(), "allowance:synthetic-shared-001", "op-1", NOW
+        )
+        # Retained unknown effects block any new reservation.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(
+                command_id="cmd-rsv-blocked", operation_id="op-2", work_id="W1"
+            )
+        self.assertEqual(
+            ctx.exception.fields["reason"], "unknown_effects_outstanding"
         )
         with self.assertRaises(AdmissionDenied) as ctx:
             self.store.settle_allowance_reservation(
@@ -262,9 +347,12 @@ class AllowanceReservationTest(AdmissionTestCase):
                 allowance_operation={"operation_id": operation_id, "max_bound": 60},
             )
 
+        barrier = threading.Barrier(2)
+
         def claim(command_id, payload):
             # Each connection is created inside its own thread
             # (sqlite connections are thread-bound).
+            barrier.wait(timeout=10)
             store = RequestStore(self.db)
             service = AdmissionService(
                 store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600
@@ -290,6 +378,9 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertFalse(any(t.is_alive() for t in threads))
         admitted = [o for o in outcomes if o[0] == "admitted" and o[1] is True]
         self.assertEqual(len(admitted), 1, outcomes)
+        losers = [o for o in outcomes if o not in admitted]
+        self.assertEqual(len(losers), 1, outcomes)
+        self.assertIn(losers[0][1], ("insufficient_capacity", "slot_conflict"), outcomes)
         rows = self.store._conn.execute(
             "SELECT COUNT(*) FROM allowance_reservations"
         ).fetchone()[0]

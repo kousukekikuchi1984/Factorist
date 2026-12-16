@@ -240,6 +240,22 @@ def authorize(actor, operation, product_id, now):
         raise Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}")
 
 
+def _valid_window_key(key):
+    """Well-formed settlement window key: 'fixed' or '<start>:<end>' ints."""
+    if key == "fixed":
+        return True
+    if not isinstance(key, str):
+        return False
+    parts = key.split(":")
+    if len(parts) != 2:
+        return False
+    try:
+        start, end = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return 0 <= start < end
+
+
 def payload_digest(payload, expected_version):
     canonical = json.dumps(
         {"payload": payload, "expected_version": expected_version},
@@ -475,6 +491,7 @@ CREATE TABLE IF NOT EXISTS allowance_reservations (
     state TEXT NOT NULL,
     confirmed_amount INTEGER,
     settled_window_key TEXT,
+    overrun INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(allowance_key, operation_id)
@@ -706,6 +723,9 @@ class RequestStore:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+        # allowance_reservations arrived with v13 in this same
+        # change; the CREATE TABLE in _init_schema covers it.
+        # (overrun is part of the initial v13 CREATE.)
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -857,7 +877,7 @@ class RequestStore:
                 "allowance_key", "actor_id", "grant_id", "budget_digest",
                 "unit", "denominator", "windows_json", "window_key",
                 "max_bound", "state", "confirmed_amount",
-                "settled_window_key", "created_at", "updated_at",
+                "settled_window_key", "overrun", "created_at", "updated_at",
             },
             "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
             "pauses": {"product_id", "paused", "updated_by", "updated_at"},
@@ -2828,6 +2848,18 @@ class RequestStore:
                             reason="duplicate_operation",
                         ),
                     )
+                retained_sums = self._allowance_sums(
+                    conn, reservation_spec["allowance_key"], reservation_spec["windows"][0]["key"]
+                )
+                if retained_sums["retained_unknown"]:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        AdmissionDenied(
+                            "an allowance reservation has unknown effects",
+                            reason="unknown_effects_outstanding",
+                        ),
+                    )
                 for window in reservation_spec["windows"]:
                     sums = self._allowance_sums(
                         conn, reservation_spec["allowance_key"], window["key"]
@@ -2981,9 +3013,15 @@ class RequestStore:
                 (allowance_key,),
             ).fetchall()
         ]
+        retained = conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+            " WHERE allowance_key = ? AND state = 'retained_unknown'",
+            (allowance_key,),
+        ).fetchone()[0]
         return {
             "confirmed": int(confirmed),
             "outstanding": int(outstanding),
+            "retained_unknown": int(retained),
             "units": units,
         }
 
@@ -3000,11 +3038,10 @@ class RequestStore:
         return dict(row) if row is not None else None
 
     def _allowance_transition(self, actor, allowance_key, operation_id, now, action, actual=None, window_key=None):
-        try:
-            if not (isinstance(actual, int) and not isinstance(actual, bool) and actual is not None) and action in ("settle", "resolve_unknown"):
-                raise AdmissionDenied("settled amount must be a non-negative integer", reason="invalid_actual")
-        except StoreError as exc:
-            raise self._deny(actor, f"allowance:{operation_id}", now, exc) from exc
+        # Amount/window validation runs inside the transaction,
+        # after existence and actor checks (documented order:
+        # existence -> actor -> state/amount), so a malformed
+        # amount never masks unknown_reservation/actor_mismatch.
         now_s = format_time(now)
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
@@ -3026,6 +3063,13 @@ class RequestStore:
                     actor, f"allowance:{operation_id}", now,
                     AdmissionDenied("reservation belongs to another actor", reason="actor_mismatch"),
                 )
+            if action in ("settle", "resolve_unknown"):
+                if not (isinstance(actual, int) and not isinstance(actual, bool) and actual >= 0):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settled amount must be a non-negative integer", reason="invalid_actual"))
+                if not _valid_window_key(window_key):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settlement window key is malformed", reason="invalid_window_key"))
             state = row["state"]
             updates = {}
             if action == "settle":
@@ -3038,7 +3082,7 @@ class RequestStore:
                 if state == "retained_unknown":
                     conn.execute("ROLLBACK")
                     raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("resolve_unknown is the only exit from retained state", reason="retained_unknown"))
-                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key}
+                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key, "overrun": 1 if actual > row["max_bound"] else 0}
             elif action == "resolve_unknown":
                 if state == "settled":
                     conn.execute("ROLLBACK")
@@ -3046,7 +3090,7 @@ class RequestStore:
                 if state != "retained_unknown":
                     conn.execute("ROLLBACK")
                     raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation is not retained unknown", reason="not_retained_unknown"))
-                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key}
+                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key, "overrun": 1 if actual > row["max_bound"] else 0}
             elif action == "release":
                 if state == "settled":
                     conn.execute("ROLLBACK")

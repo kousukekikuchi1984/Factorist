@@ -39,7 +39,14 @@ containing the decision time:
 Settlement converts outstanding → confirmed atomically in one
 transition, so projected totals never double-count and never gap:
 settling with actual `a` against bound `b` changes projected by
-exactly `a − b`.
+exactly `a − b` (and records `overrun` when `a > b`). Amounts
+must be non-negative integers and the settlement window key
+must be well-formed; both are validated after existence/actor
+checks. Any retained-unknown reservation blocks new
+reservations for that allowance (`unknown_effects_outstanding`)
+until explicitly resolved. Balance `outstanding` is
+allowance-global (carried reservations included), so per-window
+reporting is exact for the current window.
 
 ## Thresholds (configurable, exact boundaries)
 

@@ -362,6 +362,14 @@ class AdmissionService:
                         reason="unknown_maximum_cost",
                     ),
                 )
+            if self.store.get_allowance_reservation(policy["allowance_key"], operation_id) is not None:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance operation already reserved",
+                        reason="duplicate_operation",
+                    ),
+                )
             decided_epoch = to_epoch(now)
             if policy["mode"] == "fixed_request_count":
                 windows = [{"kind": "fixed_request_count", "key": "fixed"}]
@@ -383,6 +391,14 @@ class AdmissionService:
                 }]
             for window in windows:
                 balances = self.store.allowance_balances(policy["allowance_key"], window["key"])
+                if balances.get("retained_unknown"):
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "an allowance reservation has unknown effects",
+                            reason="unknown_effects_outstanding",
+                        ),
+                    )
                 if balances["units"] and set(balances["units"]) != {policy["unit"]}:
                     raise _deny(
                         self.store, actor, command_id, now,
