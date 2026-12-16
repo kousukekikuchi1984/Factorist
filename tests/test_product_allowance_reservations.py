@@ -194,6 +194,19 @@ class AllowanceReservationTest(AdmissionTestCase):
                 window_key=reservation["window_key"],
             )
         self.assertEqual(ctx.exception.fields["reason"], "unknown_reservation")
+        # SQLite-range overflow and whitespace-padded keys are invalid.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 2**63, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "invalid_actual")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+                window_key=f" {reservation['window_key']} ",
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "invalid_window_key")
         # Balances unchanged by every rejected transition.
         balances = self.store.allowance_balances(
             "allowance:synthetic-shared-001", reservation["window_key"]

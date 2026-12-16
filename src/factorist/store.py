@@ -244,7 +244,7 @@ def _valid_window_key(key):
     """Well-formed settlement window key: 'fixed' or '<start>:<end>' ints."""
     if key == "fixed":
         return True
-    if not isinstance(key, str):
+    if not isinstance(key, str) or key != key.strip():
         return False
     parts = key.split(":")
     if len(parts) != 2:
@@ -678,6 +678,7 @@ class RequestStore:
         self._migrate_plans_creator_column()
         self._migrate_attempts_columns()
         self._migrate_admissions_columns()
+        self._migrate_allowance_reservations_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 13:
@@ -726,6 +727,23 @@ class RequestStore:
         # allowance_reservations arrived with v13 in this same
         # change; the CREATE TABLE in _init_schema covers it.
         # (overrun is part of the initial v13 CREATE.)
+
+    def _migrate_allowance_reservations_columns(self):
+        # Databases created by pre-release v13 drafts (before the
+        # overrun column was added during P12-O review) gain it here.
+        columns = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(allowance_reservations)")
+        }
+        if columns and "overrun" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE allowance_reservations"
+                    " ADD COLUMN overrun INTEGER NOT NULL DEFAULT 0"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -3064,7 +3082,11 @@ class RequestStore:
                     AdmissionDenied("reservation belongs to another actor", reason="actor_mismatch"),
                 )
             if action in ("settle", "resolve_unknown"):
-                if not (isinstance(actual, int) and not isinstance(actual, bool) and actual >= 0):
+                if not (
+                    isinstance(actual, int)
+                    and not isinstance(actual, bool)
+                    and 0 <= actual <= 2**63 - 1
+                ):
                     conn.execute("ROLLBACK")
                     raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settled amount must be a non-negative integer", reason="invalid_actual"))
                 if not _valid_window_key(window_key):

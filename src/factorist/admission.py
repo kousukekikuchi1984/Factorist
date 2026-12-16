@@ -353,7 +353,9 @@ class AdmissionService:
             operation_id = operation.get("operation_id")
             max_bound = operation.get("max_bound")
             if not (isinstance(operation_id, str) and operation_id.strip()) or not (
-                isinstance(max_bound, int) and not isinstance(max_bound, bool) and max_bound >= 0
+                isinstance(max_bound, int)
+                and not isinstance(max_bound, bool)
+                and 0 <= max_bound <= 2**63 - 1
             ):
                 raise _deny(
                     self.store, actor, command_id, now,

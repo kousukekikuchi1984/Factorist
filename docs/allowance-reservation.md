@@ -98,6 +98,11 @@ reasons apply only to existing reservations. Check ordering for
 every lifecycle transition is: existence (`unknown_reservation`)
 → actor ownership (`actor_mismatch`) → lifecycle state
 (`already_settled`, `retained_unknown`, `invalid_transition`, …).
+The product store additionally validates settlement
+amount/window between the actor and state checks; the P12-G
+reference model validates state first. Both deny with zero
+mutation — only the reported reason differs for doubly-invalid
+calls.
 In the reference model the `actor` argument is optional for test
 convenience — omitting it means *unchecked*; the target behavior
 requires presenting the owning actor. `release` on a retained
