@@ -466,10 +466,11 @@ class SchemaGuardTest(StoreTestCase):
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
         self.assertEqual(version, 14)
         row = reopened._conn.execute(
-            "SELECT state, confirmed_amount, overrun, warning_threshold"
-            " FROM allowance_reservations WHERE reservation_id = 'rsv-1'"
+            "SELECT state, confirmed_amount, overrun, warning_threshold,"
+            " allowance_warning FROM allowance_reservations"
+            " WHERE reservation_id = 'rsv-1'"
         ).fetchone()
-        self.assertEqual(tuple(row), ("settled", 10, 1, None))
+        self.assertEqual(tuple(row), ("settled", 10, 1, None, 0))
         self.assertEqual(len(reopened.list_facts()), 1)
 
     def test_incompatible_existing_schema_is_refused(self):

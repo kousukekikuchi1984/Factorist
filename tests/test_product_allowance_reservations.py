@@ -127,6 +127,14 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertTrue(outcome["admitted"], outcome)
         self.assertNotIn("allowance_warning", outcome)
 
+    def test_at_hard_limit_admits_with_warning(self):
+        # projected == hard_limit is admissible (deny only above),
+        # and necessarily at/above the warning threshold.
+        policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
+        outcome = self.admit_with_reservation(policy=policy, max_bound=100)
+        self.assertTrue(outcome["admitted"], outcome)
+        self.assertTrue(outcome.get("allowance_warning"))
+
     def test_above_hard_limit_denies_before_routing(self):
         policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
         with self.assertRaises(AdmissionDenied) as ctx:

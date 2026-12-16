@@ -206,7 +206,9 @@ fan-out is bounded by the declared `request_bound`: policies
 with a cap refuse unbounded operations
 (`fanout_unbounded`/`request_bound_exceeded`), and dispatch
 denies declared internal calls above the bound
-(`fanout_exceeded`) before any launch. Counting Delegist
+(`fanout_exceeded`) before any launch — and likewise denies a
+dispatch that omits the declaration entirely when a bound was
+recorded (`fanout_unbounded`). Counting Delegist
 launches alone is never treated as request accounting.
 
 ## Existing behavior vs this target
