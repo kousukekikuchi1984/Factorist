@@ -168,6 +168,7 @@ class HandoffMcpTest(VerificationTestCase):
         )
         response = self._call(adapter=expired)
         self.assertEqual(response["error"]["data"]["reason"], "grant_expired")
+        self.assertEqual(response["error"]["data"]["layer"], "handoff_grant")
         # Revocation between calls on the same adapter session.
         self.assertIn("result", self._call())
         self.handoff.revoke_grant(
@@ -240,6 +241,8 @@ class HandoffMcpTest(VerificationTestCase):
         )
         response = self._call(adapter=expired)
         self.assertEqual(response["error"]["code"], -32001, response)
+        self.assertEqual(response["error"]["data"]["reason"], "grant_expired")
+        self.assertEqual(response["error"]["data"]["layer"], "principal")
 
     def test_cross_principal_without_grant_denied(self):
         adapter = HandoffMcpAdapter(

@@ -240,13 +240,19 @@ class HandoffMcpAdapter:
             reason = exc.fields.get("reason", exc.code)
             if isinstance(exc, (Forbidden, GrantRevoked, GrantExpired)):
                 code = UNAUTHORIZED
+                layer = "principal"
             elif isinstance(exc, AdmissionDenied):
                 code = ACCESS_DENIED
+                layer = "handoff_grant"
             elif isinstance(exc, InvalidPayload):
                 code = INVALID_PARAMS
+                layer = "request"
             else:
                 code = ACCESS_DENIED
-            return self._error(request_id, code, exc.detail, reason=str(reason))
+                layer = "handoff_grant"
+            response = self._error(request_id, code, exc.detail, reason=str(reason))
+            response["error"].setdefault("data", {})["layer"] = layer
+            return response
         work = read["content"]["work"]
         return self._success(
             request_id,
