@@ -245,7 +245,11 @@ class AllowanceAdmissionTest(AdmissionTestCase):
         }
         if evidence_mutator:
             evidence_mutator(evidence)
-        return {"allowance_policy": policy, "allowance_evidence": evidence}
+        return {
+            "allowance_policy": policy,
+            "allowance_evidence": evidence,
+            "allowance_operation": {"operation_id": "op-synthetic-001", "max_bound": 10},
+        }
 
     def test_measurable_evidence_admits_and_routes(self):
         payload = self.admit_payload(**self.allowance_payload())

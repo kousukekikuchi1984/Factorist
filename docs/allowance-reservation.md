@@ -152,6 +152,25 @@ Allocist remains responsible for recommendation only; it never
 reserves. That implementation is outside this offline phase: no
 schema, ledger, or dispatch change is made here.
 
+## Product implementation (P12-O)
+
+Reservations are persisted in `allowance_reservations` (schema
+v13) and committed atomically with the slot claim inside
+`admit_reserved`'s transaction: capacity (confirmed in the
+settlement window + outstanding including carried, per
+applicable window) is rechecked under `BEGIN IMMEDIATE`, so
+simultaneous claims across connections cannot both commit
+against the last capacity. Each reservation binds the logical
+operation id (globally unique per allowance), actor/grant,
+approved budget digest, allowance key/unit/denominator, all
+applicable windows, and the proven max bound. Settlement,
+release, and unknown-resolution transitions are exactly-once
+store operations with actor ownership checks; retained-unknown
+reservations keep counting as outstanding (preserved exposure)
+and settle only via explicit resolution. Warning/pause/hard
+threshold *policy* enforcement at dispatch is P12-P; this step
+persists the accounting boundary it will govern.
+
 ## Existing behavior vs this target
 
 | Aspect | Today | Target (this spec) |

@@ -1,0 +1,300 @@
+"""P12-O: durable shared-allowance reservations bound to admission.
+
+Exercises src/factorist/store.py reservation persistence and the
+AdmissionService atomic slot+reservation commit with synthetic
+policies/evidence only.
+"""
+
+import copy
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.store import AdmissionDenied, DuplicateRequest  # noqa: E402
+from test_product_admission import NOW, AdmissionTestCase  # noqa: E402
+
+
+def fresh_doc(evaluated=1767225000, expires=1767228600):
+    import json
+
+    doc = json.loads(
+        (ROOT / "tests/fixtures/allocist-selected.input.json").read_text(encoding="utf-8")
+    )
+    doc["evaluated_at"] = evaluated
+    for kind in ("availability", "discovery"):
+        doc["state"]["resources"]["A"][kind]["expires_at"] = expires
+        doc["state"]["resources"]["A"][kind]["as_of"] = evaluated - 600
+    return doc
+
+
+class AllowanceReservationTest(AdmissionTestCase):
+    def policy(self, **overrides):
+        base = {
+            "mode": "windowed",
+            "allowance_key": "allowance:synthetic-shared-001",
+            "sharing": "shared",
+            "scope_id": "scope:factorist",
+            "unit": "request",
+            "denominator": 100,
+            "window": {
+                "kind": "fixed",
+                "start": "2025-01-01T00:00:00Z",
+                "end": "2030-01-01T00:00:00Z",
+            },
+            "enforcement": "provider_enforced",
+            "budget_revision_digest": self.store.get_plan(
+                self.actor(), self.plan["plan_id"], NOW
+            )["budget_digest"],
+        }
+        base.update(overrides)
+        return base
+
+    def evidence(self, **overrides):
+        base = {
+            "status": "measured",
+            "value": 3,
+            "unit": "request",
+            "coverage": "whole_attempt",
+            "source_kind": "provider_entitlement",
+            "observed_at": "2025-12-31T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "other_consumption": 0,
+        }
+        base.update(overrides)
+        return base
+
+    def admit_with_reservation(self, command_id="cmd-rsv-1", operation_id="op-1", max_bound=10, work_id="W2", policy=None, doc=None, now=NOW):
+        payload = self.admit_payload(
+            work_id=work_id,
+            required_account="acct",
+            allowance_policy=policy or self.policy(),
+            allowance_evidence=self.evidence(),
+            allowance_operation={"operation_id": operation_id, "max_bound": max_bound},
+        )
+        if doc is not None:
+            payload["allocist_input"] = doc
+        return self.service.admit(self.actor(), command_id, payload, now)
+
+    def test_admission_and_reservation_commit_together(self):
+        outcome = self.admit_with_reservation()
+        self.assertTrue(outcome["admitted"], outcome)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        self.assertIsNotNone(reservation)
+        self.assertEqual(reservation["state"], "outstanding")
+        self.assertEqual(reservation["max_bound"], 10)
+        self.assertEqual(reservation["admission_id"], outcome["admission_id"])
+        self.assertEqual(reservation["actor_id"], "olga")
+        balances = self.store.allowance_balances(
+            "allowance:synthetic-shared-001", reservation["window_key"]
+        )
+        self.assertEqual(balances["outstanding"], 10)
+        self.assertEqual(balances["confirmed"], 0)
+
+    def test_identical_replay_idempotent_no_double_reservation(self):
+        first = self.admit_with_reservation()
+        replay = self.admit_with_reservation()
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["admission_id"], first["admission_id"])
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
+
+    def test_unknown_max_bound_denies_before_routing(self):
+        payload = self.admit_payload(
+            required_account="acct",
+            allowance_policy=self.policy(),
+            allowance_evidence=self.evidence(),
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.admit(self.actor(), "cmd-rsv-nobound", payload, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "unknown_maximum_cost")
+        self.assertEqual(self.fake.calls, 0)
+        count = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
+
+    def test_exhausted_capacity_denies_before_routing(self):
+        first = self.admit_with_reservation(max_bound=90)
+        self.assertTrue(first["admitted"])
+        # Settle the first reservation for its full bound.
+        self.store.settle_allowance_reservation(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", 90, NOW,
+            window_key=self.store.get_allowance_reservation(
+                "allowance:synthetic-shared-001", "op-1"
+            )["window_key"],
+        )
+        # A second work admission with bound 20 exceeds denom 100
+        # (confirmed 90 + outstanding 0 + 20 > 100) -> deny.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(
+                command_id="cmd-rsv-2", operation_id="op-2", max_bound=20, work_id="W1"
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "insufficient_capacity")
+
+    def test_settle_exactly_once_and_actor_ownership(self):
+        self.admit_with_reservation()
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        # Wrong actor cannot settle.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor("os:carol"), "allowance:synthetic-shared-001", "op-1",
+                5, NOW, window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "actor_mismatch")
+        settled = self.store.settle_allowance_reservation(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", 7, NOW,
+            window_key=reservation["window_key"],
+        )
+        self.assertEqual(settled["state"], "settled")
+        self.assertEqual(settled["confirmed_amount"], 7)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 7, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "already_settled")
+        balances = self.store.allowance_balances(
+            "allowance:synthetic-shared-001", reservation["window_key"]
+        )
+        self.assertEqual(balances["confirmed"], 7)
+        self.assertEqual(balances["outstanding"], 0)
+
+    def test_unknown_retention_blocks_then_resolves_once(self):
+        self.admit_with_reservation()
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        self.store.mark_allowance_unknown(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", NOW
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.settle_allowance_reservation(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "retained_unknown")
+        resolved = self.store.resolve_allowance_unknown(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+            window_key=reservation["window_key"],
+        )
+        self.assertEqual(resolved["state"], "settled")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.resolve_allowance_unknown(
+                self.actor(), "allowance:synthetic-shared-001", "op-1", 5, NOW,
+                window_key=reservation["window_key"],
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "already_settled")
+
+    def test_rollover_carries_outstanding_and_settles_into_new_window(self):
+        # Window 1: fixed policy window ending at epoch X; reserve.
+        policy = self.policy(window={
+            "kind": "rolling",
+            "anchor_at": "2025-12-01T00:00:00Z",
+            "duration_seconds": 2592000,
+        })
+        first = self.admit_with_reservation(policy=policy, max_bound=40)
+        self.assertTrue(first["admitted"], first)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        first_window = reservation["window_key"]
+        # Next rolling window key: 30 days later.
+        start = int(first_window.split(":")[0])
+        next_window = f"{start + 2592000}:{start + 2 * 2592000}"
+        balances = self.store.allowance_balances(
+            "allowance:synthetic-shared-001", next_window
+        )
+        self.assertEqual(balances["confirmed"], 0)
+        self.assertEqual(balances["outstanding"], 40)  # carried, not reset
+        settled = self.store.settle_allowance_reservation(
+            self.actor(), "allowance:synthetic-shared-001", "op-1", 35, NOW,
+            window_key=next_window,
+        )
+        self.assertEqual(settled["settled_window_key"], next_window)
+        balances = self.store.allowance_balances(
+            "allowance:synthetic-shared-001", next_window
+        )
+        self.assertEqual(balances["confirmed"], 35)
+        self.assertEqual(balances["outstanding"], 0)
+
+    def test_restart_preserves_reservation(self):
+        self.admit_with_reservation()
+        db = self.db
+        self.store.close()
+        from factorist.store import RequestStore
+
+        reopened = RequestStore(db)
+        self.addCleanup(reopened.close)
+        reservation = reopened.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        self.assertIsNotNone(reservation)
+        self.assertEqual(reservation["state"], "outstanding")
+        self.assertEqual(reservation["max_bound"], 10)
+
+    def test_simultaneous_claims_across_connections_one_wins(self):
+        # Two service instances on separate connections race for
+        # the last capacity (denominator 100, bounds 60 + 60).
+        from factorist.admission import AdmissionService
+        from factorist.store import RequestStore
+        from test_product_admission import CATALOG
+        from test_product_execution import FakeAllocist
+
+        outcomes = []
+
+        def make_payload(operation_id, work_id):
+            return self.admit_payload(
+                work_id=work_id,
+                required_account="acct",
+                allowance_policy=self.policy(),
+                allowance_evidence=self.evidence(),
+                allowance_operation={"operation_id": operation_id, "max_bound": 60},
+            )
+
+        def claim(command_id, payload):
+            # Each connection is created inside its own thread
+            # (sqlite connections are thread-bound).
+            store = RequestStore(self.db)
+            service = AdmissionService(
+                store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600
+            )
+            try:
+                result = service.admit(self.actor(), command_id, payload, NOW)
+                outcomes.append(("admitted", result.get("admitted"), result.get("reason")))
+            except Exception as exc:  # noqa: BLE001 - asserted below
+                outcomes.append(
+                    ("raised", getattr(exc, "fields", {}).get("reason"), repr(exc))
+                )
+            finally:
+                store.close()
+
+        threads = [
+            threading.Thread(target=claim, args=("cmd-race-a", make_payload("op-a", "W2"))),
+            threading.Thread(target=claim, args=("cmd-race-b", make_payload("op-b", "W1"))),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in threads))
+        admitted = [o for o in outcomes if o[0] == "admitted" and o[1] is True]
+        self.assertEqual(len(admitted), 1, outcomes)
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

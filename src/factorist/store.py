@@ -459,6 +459,26 @@ CREATE TRIGGER IF NOT EXISTS admissions_no_update BEFORE UPDATE ON admissions
 BEGIN SELECT RAISE(ABORT, 'admissions are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS admissions_no_delete BEFORE DELETE ON admissions
 BEGIN SELECT RAISE(ABORT, 'admissions are immutable'); END;
+CREATE TABLE IF NOT EXISTS allowance_reservations (
+    reservation_id TEXT PRIMARY KEY,
+    admission_id TEXT NOT NULL UNIQUE,
+    operation_id TEXT NOT NULL,
+    allowance_key TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    budget_digest TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    denominator INTEGER,
+    windows_json TEXT NOT NULL,
+    window_key TEXT NOT NULL,
+    max_bound INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    confirmed_amount INTEGER,
+    settled_window_key TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(allowance_key, operation_id)
+);
 CREATE TABLE IF NOT EXISTS dispatch_intents (
     intent_id TEXT PRIMARY KEY,
     admission_id TEXT NOT NULL,
@@ -630,9 +650,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 12:
+        if existing_version > 13:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 12"
+                f"store schema version {existing_version} is newer than supported version 13"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -643,8 +663,8 @@ class RequestStore:
         self._migrate_admissions_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 12:
-            self._conn.execute("PRAGMA user_version=12")
+        if version < 13:
+            self._conn.execute("PRAGMA user_version=13")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -831,6 +851,13 @@ class RequestStore:
                 "intent_id", "admission_id", "request_id", "plan_id", "work_id",
                 "product_id", "resource", "selector", "account", "state",
                 "created_by", "grant_id", "created_at",
+            },
+            "allowance_reservations": {
+                "reservation_id", "admission_id", "operation_id",
+                "allowance_key", "actor_id", "grant_id", "budget_digest",
+                "unit", "denominator", "windows_json", "window_key",
+                "max_bound", "state", "confirmed_amount",
+                "settled_window_key", "created_at", "updated_at",
             },
             "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
             "pauses": {"product_id", "paused", "updated_by", "updated_at"},
@@ -2781,6 +2808,52 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("admission paused for this product", reason="paused"),
                 )
+            # P12-O: allowance capacity is rechecked inside this
+            # transaction (BEGIN IMMEDIATE serializes admissions
+            # across connections), so slot + reservation commit
+            # together or not at all.
+            reservation_spec = payload.get("allowance_reservation")
+            if reservation_spec is not None:
+                existing_op = conn.execute(
+                    "SELECT reservation_id FROM allowance_reservations"
+                    " WHERE allowance_key = ? AND operation_id = ?",
+                    (reservation_spec["allowance_key"], reservation_spec["operation_id"]),
+                ).fetchone()
+                if existing_op is not None:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        DuplicateRequest(
+                            "allowance operation already reserved",
+                            reason="duplicate_operation",
+                        ),
+                    )
+                for window in reservation_spec["windows"]:
+                    sums = self._allowance_sums(
+                        conn, reservation_spec["allowance_key"], window["key"]
+                    )
+                    if sums["units"] and set(sums["units"]) != {reservation_spec["unit"]}:
+                        conn.execute("ROLLBACK")
+                        raise self._deny(
+                            actor, command_id, now,
+                            AdmissionDenied(
+                                "allowance unit incompatible with existing reservations",
+                                reason="incompatible_unit",
+                            ),
+                        )
+                    denominator = reservation_spec.get("denominator")
+                    if denominator is not None and (
+                        sums["confirmed"] + sums["outstanding"] + reservation_spec["max_bound"]
+                        > denominator
+                    ):
+                        conn.execute("ROLLBACK")
+                        raise self._deny(
+                            actor, command_id, now,
+                            AdmissionDenied(
+                                "allowance capacity exhausted in window",
+                                reason="insufficient_capacity",
+                            ),
+                        )
             sequence = self._next_fact_seq(conn)
             admission_id = f"adm-{sequence}"
             intent_id = f"intent-{sequence}"
@@ -2836,6 +2909,26 @@ class RequestStore:
                     payload.get("max_snapshot_age_seconds"),
                 ),
             )
+            if reservation_spec is not None:
+                conn.execute(
+                    "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+                    " operation_id, allowance_key, actor_id, grant_id, budget_digest,"
+                    " unit, denominator, windows_json, window_key, max_bound, state,"
+                    " created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?)",
+                    (
+                        f"rsv-{sequence}", admission_id,
+                        reservation_spec["operation_id"],
+                        reservation_spec["allowance_key"],
+                        actor.principal_id, actor.grant_id,
+                        reservation_spec["budget_digest"],
+                        reservation_spec["unit"],
+                        reservation_spec.get("denominator"),
+                        json.dumps(reservation_spec["windows"], sort_keys=True),
+                        reservation_spec["windows"][0]["key"],
+                        reservation_spec["max_bound"], now_s, now_s,
+                    ),
+                )
             fact_sequence = self._append_fact(
                 conn, request_id=payload["request_id"], kind="admission_granted",
                 actor=actor, command_id=command_id, digest=digest, before=0, after=0,
@@ -2864,6 +2957,139 @@ class RequestStore:
             "sequence": sequence,
             "replayed": False,
         }
+
+    # -- Allowance reservations (P12-O) ---------------------------------
+    # Factorist owns reservations (Allocist only recommends). The
+    # reservation commits atomically with the slot claim above;
+    # settlement converts outstanding -> confirmed exactly once.
+
+    def _allowance_sums(self, conn, allowance_key, window_key):
+        confirmed = conn.execute(
+            "SELECT COALESCE(SUM(confirmed_amount), 0) FROM allowance_reservations"
+            " WHERE allowance_key = ? AND state = 'settled' AND settled_window_key = ?",
+            (allowance_key, window_key),
+        ).fetchone()[0]
+        outstanding = conn.execute(
+            "SELECT COALESCE(SUM(max_bound), 0) FROM allowance_reservations"
+            " WHERE allowance_key = ? AND state IN ('outstanding', 'retained_unknown')",
+            (allowance_key,),
+        ).fetchone()[0]
+        units = [
+            row[0]
+            for row in conn.execute(
+                "SELECT DISTINCT unit FROM allowance_reservations WHERE allowance_key = ?",
+                (allowance_key,),
+            ).fetchall()
+        ]
+        return {
+            "confirmed": int(confirmed),
+            "outstanding": int(outstanding),
+            "units": units,
+        }
+
+    def allowance_balances(self, allowance_key, window_key):
+        sums = self._allowance_sums(self._conn, allowance_key, window_key)
+        return {"allowance_key": allowance_key, "window_key": window_key, **sums}
+
+    def get_allowance_reservation(self, allowance_key, operation_id):
+        row = self._conn.execute(
+            "SELECT * FROM allowance_reservations"
+            " WHERE allowance_key = ? AND operation_id = ?",
+            (allowance_key, operation_id),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def _allowance_transition(self, actor, allowance_key, operation_id, now, action, actual=None, window_key=None):
+        try:
+            if not (isinstance(actual, int) and not isinstance(actual, bool) and actual is not None) and action in ("settle", "resolve_unknown"):
+                raise AdmissionDenied("settled amount must be a non-negative integer", reason="invalid_actual")
+        except StoreError as exc:
+            raise self._deny(actor, f"allowance:{operation_id}", now, exc) from exc
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT * FROM allowance_reservations"
+                " WHERE allowance_key = ? AND operation_id = ?",
+                (allowance_key, operation_id),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"allowance:{operation_id}", now,
+                    AdmissionDenied("unknown allowance reservation", reason="unknown_reservation"),
+                )
+            if row["actor_id"] != actor.principal_id:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"allowance:{operation_id}", now,
+                    AdmissionDenied("reservation belongs to another actor", reason="actor_mismatch"),
+                )
+            state = row["state"]
+            updates = {}
+            if action == "settle":
+                if state == "settled":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation already settled", reason="already_settled"))
+                if state == "released":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation already released", reason="reservation_released"))
+                if state == "retained_unknown":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("resolve_unknown is the only exit from retained state", reason="retained_unknown"))
+                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key}
+            elif action == "resolve_unknown":
+                if state == "settled":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation already settled", reason="already_settled"))
+                if state != "retained_unknown":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation is not retained unknown", reason="not_retained_unknown"))
+                updates = {"state": "settled", "confirmed_amount": actual, "settled_window_key": window_key}
+            elif action == "release":
+                if state == "settled":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation already settled", reason="already_settled"))
+                if state == "released":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("reservation already released", reason="already_released"))
+                if state == "retained_unknown":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("unknown effects must be resolved explicitly", reason="unknown_effects_outstanding"))
+                updates = {"state": "released"}
+            elif action == "mark_unknown":
+                if state != "outstanding":
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("only outstanding reservations can be marked unknown", reason="invalid_transition"))
+                updates = {"state": "retained_unknown"}
+            assignments = ", ".join(f"{k} = ?" for k in updates)
+            conn.execute(
+                f"UPDATE allowance_reservations SET {assignments}, updated_at = ?"
+                " WHERE reservation_id = ?",
+                (*updates.values(), now_s, row["reservation_id"]),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return self.get_allowance_reservation(allowance_key, operation_id)
+
+    def settle_allowance_reservation(self, actor, allowance_key, operation_id, actual, now, window_key):
+        return self._allowance_transition(actor, allowance_key, operation_id, now, "settle", actual=actual, window_key=window_key)
+
+    def resolve_allowance_unknown(self, actor, allowance_key, operation_id, actual, now, window_key):
+        return self._allowance_transition(actor, allowance_key, operation_id, now, "resolve_unknown", actual=actual, window_key=window_key)
+
+    def release_allowance_reservation(self, actor, allowance_key, operation_id, now):
+        return self._allowance_transition(actor, allowance_key, operation_id, now, "release")
+
+    def mark_allowance_unknown(self, actor, allowance_key, operation_id, now):
+        return self._allowance_transition(actor, allowance_key, operation_id, now, "mark_unknown")
 
     def set_pause(self, actor, command_id, payload, now, reason=None, expected_head_sequence=None):
         try:

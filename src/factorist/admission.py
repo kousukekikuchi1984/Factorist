@@ -21,7 +21,7 @@ from .entitlement import (
     evaluate_entitlement,
     normalize_allowance_policy,
 )
-from .freshness import evaluate_freshness, valid_policy
+from .freshness import evaluate_freshness, to_epoch, valid_policy
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -294,6 +294,7 @@ class AdmissionService:
                     reason="freshness_policy_missing",
                 ),
             )
+        allowance_reservation = None
         if payload.get("allowance_policy") is not None:
             # P12-L: when the host supplies an allowance policy, it
             # must be bound to this plan's approved budget revision
@@ -337,6 +338,79 @@ class AdmissionService:
                         reason=result["reasons"][0],
                     ),
                 )
+            # P12-O: a proven maximum bound is required to reserve.
+            # Capacity is pre-checked here and rechecked inside the
+            # admission transaction (atomic with the slot claim).
+            operation = payload.get("allowance_operation")
+            if not isinstance(operation, dict):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance operation is required with an allowance policy",
+                        reason="unknown_maximum_cost",
+                    ),
+                )
+            operation_id = operation.get("operation_id")
+            max_bound = operation.get("max_bound")
+            if not (isinstance(operation_id, str) and operation_id.strip()) or not (
+                isinstance(max_bound, int) and not isinstance(max_bound, bool) and max_bound >= 0
+            ):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "allowance operation requires an id and a proven maximum bound",
+                        reason="unknown_maximum_cost",
+                    ),
+                )
+            decided_epoch = to_epoch(now)
+            if policy["mode"] == "fixed_request_count":
+                windows = [{"kind": "fixed_request_count", "key": "fixed"}]
+            elif policy["window"]["kind"] == "fixed":
+                w = policy["window"]
+                windows = [{
+                    "kind": "fixed",
+                    "key": f"{int(w['start'])}:{int(w['end'])}",
+                    "start": int(w["start"]), "end": int(w["end"]),
+                }]
+            else:
+                w = policy["window"]
+                offset = int((decided_epoch - w["anchor"]) // w["duration_seconds"])
+                wstart = int(w["anchor"]) + offset * w["duration_seconds"]
+                windows = [{
+                    "kind": "rolling",
+                    "key": f"{wstart}:{wstart + w['duration_seconds']}",
+                    "start": wstart, "end": wstart + w["duration_seconds"],
+                }]
+            for window in windows:
+                balances = self.store.allowance_balances(policy["allowance_key"], window["key"])
+                if balances["units"] and set(balances["units"]) != {policy["unit"]}:
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "allowance unit incompatible with existing reservations",
+                            reason="incompatible_unit",
+                        ),
+                    )
+                if policy["denominator"] is not None and (
+                    balances["confirmed"] + balances["outstanding"] + max_bound
+                    > policy["denominator"]
+                ):
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "allowance capacity exhausted in window",
+                            reason="insufficient_capacity",
+                        ),
+                    )
+            allowance_reservation = {
+                "operation_id": operation_id,
+                "allowance_key": policy["allowance_key"],
+                "budget_digest": plan["budget_digest"],
+                "unit": policy["unit"],
+                "denominator": policy["denominator"],
+                "windows": windows,
+                "max_bound": max_bound,
+            }
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:
             return {
@@ -508,6 +582,7 @@ class AdmissionService:
                 "adapter_executable": entry["adapter_executable"],
                 "adapter_version": entry["adapter_version"],
                 "max_snapshot_age_seconds": self.max_snapshot_age_seconds,
+                "allowance_reservation": allowance_reservation,
             },
             now,
             reason=reason,

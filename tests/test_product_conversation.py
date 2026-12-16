@@ -644,7 +644,7 @@ class SchemaV3MigrationTest(ConversationTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 12)
+        self.assertEqual(version, 13)
         # Pre-existing v2 data survives the migration.
         request = reopened.get_request(self.actor(), "R1", NOW)
         self.assertEqual(request["title"], "Shorten manifest display")
