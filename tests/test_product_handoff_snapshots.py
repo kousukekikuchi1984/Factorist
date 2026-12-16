@@ -139,6 +139,79 @@ class HandoffSnapshotTest(VerificationTestCase):
             self.build(contextist_bundle={"status": "blocked", "contextist": {"revision": 1}})
         self.assertEqual(ctx.exception.fields["reason"], "snapshot_unresolved")
 
+    def test_bundle_binding_positive_and_cross_product_rejected(self):
+        self._accepted_w1()
+        link = self.store._conn.execute(
+            "SELECT contextist_work_id, head_revision, head_generation"
+            " FROM context_links WHERE request_id = 'R1'"
+        ).fetchone()
+        bundle = {
+            "status": "ready",
+            "request_id": "R1",
+            "product_id": "factorist",
+            "contextist": {
+                "work_id": link["contextist_work_id"],
+                "revision": link["head_revision"],
+                "generation": link["head_generation"],
+                "mandatory": {
+                    "objectives": ["Keep the manifest validator stable"],
+                    "constraints": ["No network access"],
+                    "questions": ["Is the greeting text final?"],
+                },
+            },
+        }
+        snapshot = self.build(contextist_bundle=bundle)
+        self.assertEqual(
+            snapshot["content"]["objectives"], ["Keep the manifest validator stable"]
+        )
+        self.assertEqual(snapshot["content"]["open_questions"], ["Is the greeting text final?"])
+        # A bundle bound to another product/request/work never enters.
+        bundle["product_id"] = "other-product"
+        with self.assertRaises(Exception) as ctx:
+            self.build(contextist_bundle=bundle)
+        self.assertEqual(ctx.exception.fields["reason"], "snapshot_unresolved")
+
+    def test_run_grant_for_other_work_excluded(self):
+        self._accepted_w1()
+        plan_id = self.build()["content"]["work"]["plan_id"]
+        self.store._conn.execute(
+            "INSERT INTO grants (grant_id, plan_id, request_id, product_id, kind,"
+            " subject_digest, work_id, approved_by, approver_kind, created_at)"
+            " VALUES ('grant-w2', ?, 'R1', 'factorist', 'run', 'digest-w2', 'W2',"
+            " 'olga', 'human', ?)",
+            (plan_id, NOW),
+        )
+        self.store._conn.commit()
+        snapshot = self.build()
+        grant_ids = [g["grant_id"] for g in snapshot["content"]["approved_decisions"]]
+        self.assertNotIn("grant-w2", grant_ids)
+
+    def test_attempt_ordering_is_numeric_latest_is_artifact_status(self):
+        self._accepted_w1()
+        existing = dict(
+            self.store._conn.execute(
+                "SELECT * FROM attempts ORDER BY CAST(substr(attempt_id, 9) AS INTEGER) DESC LIMIT 1"
+            ).fetchone()
+        )
+        columns = ", ".join(existing)
+        marks = ", ".join("?" for _ in existing)
+        for suffix, digest in (("9", "sha256:old-tree"), ("100", "sha256:new-tree")):
+            row = dict(existing)
+            row["attempt_id"] = f"attempt-{suffix}"
+            row["tree_digest_after"] = digest
+            self.store._conn.execute(
+                f"INSERT INTO attempts ({columns}) VALUES ({marks})",
+                tuple(row.values()),
+            )
+        self.store._conn.commit()
+        snapshot = self.build()
+        ids = [a["attempt_id"] for a in snapshot["content"]["execution"]]
+        self.assertLess(ids.index("attempt-9"), ids.index("attempt-100"))
+        self.assertEqual(
+            snapshot["content"]["artifact_status"]["tree_digest_after"],
+            "sha256:new-tree",
+        )
+
     def test_generation_alone_grants_no_reader_access(self):
         self._accepted_w1()
         snapshot = self.build()

@@ -2,8 +2,8 @@
 
 Builds a content-addressed snapshot of one authorized work item
 from pinned store/Contextist evidence using an explicit field
-allowlist. Generation alone grants no reader access: snapshots
-start private and unpublished, and disclosure is governed by
+allowlist. Generation alone grants no reader access: snapshots are
+internal product-scoped records, and disclosure is governed by
 the separate owner-approval and read-grant steps (P12-T/U).
 Chat history, prompts, raw logs, credentials, unrelated work,
 and unapproved content are excluded by construction — the
@@ -13,7 +13,7 @@ builder only reads the allowlisted summaries below.
 import hashlib
 import json
 
-from .store import AdmissionDenied, NotFound, authorize
+from .store import AdmissionDenied, NotFound, StoreError, authorize
 
 
 def _canonical_digest(content):
@@ -26,15 +26,35 @@ def _canonical_digest(content):
 def _check_summary(checks_json):
     try:
         checks = json.loads(checks_json or "[]")
-    except (TypeError, ValueError):
-        return []
+    except (TypeError, ValueError) as exc:
+        raise ValueError("malformed checks_json") from exc
     if not isinstance(checks, list):
-        return []
+        raise ValueError("malformed checks_json")
     summary = []
     for check in checks:
-        if isinstance(check, dict) and isinstance(check.get("id"), str):
-            summary.append({"id": check["id"], "status": check.get("status")})
+        if not isinstance(check, dict) or not isinstance(check.get("id"), str):
+            raise ValueError("malformed check entry")
+        if not isinstance(check.get("status"), str):
+            raise ValueError("malformed check status")
+        summary.append({"id": check["id"], "status": check["status"]})
     return summary
+
+
+def _json_list(raw, field):
+    try:
+        value = json.loads(raw or "[]")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"malformed {field}") from exc
+    if not isinstance(value, list):
+        raise ValueError(f"malformed {field}")
+    return value
+
+
+def _rev_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class HandoffService:
@@ -65,8 +85,15 @@ class HandoffService:
             )
         try:
             authorize(actor, "read_request", None, now)
-        except Exception as exc:
+        except StoreError as exc:
             raise self.store._deny(actor, f"handoff:{request_id}", now, exc) from exc
+        # Product scope is checked before any source fetch.
+        request_row = self.store.fetch_request_row(request_id)
+        if request_row is None or request_row["product_id"] not in actor.products:
+            raise self.store._deny(
+                actor, f"handoff:{request_id}", now,
+                NotFound(f"work {work_id} not found for request {request_id}"),
+            )
         source = self.store.fetch_handoff_source(request_id, work_id)
         if source is None:
             raise self.store._deny(
@@ -74,10 +101,13 @@ class HandoffService:
                 NotFound(f"work {work_id} not found for request {request_id}"),
             )
         plan = source["plan"]
-        if plan["product_id"] not in actor.products:
+        if plan["product_id"] != request_row["product_id"]:
             raise self.store._deny(
                 actor, f"handoff:{request_id}", now,
-                NotFound(f"work {work_id} not found for request {request_id}"),
+                AdmissionDenied(
+                    "plan product does not match the request product",
+                    reason="snapshot_unresolved",
+                ),
             )
         link = source["context_link"]
         if link is None:
@@ -92,26 +122,54 @@ class HandoffService:
         questions = []
         objectives = []
         if contextist_bundle is not None:
-            if contextist_bundle.get("status") != "ready":
-                raise self.store._deny(
+            def _unresolved(message):
+                return self.store._deny(
                     actor, f"handoff:{request_id}", now,
-                    AdmissionDenied(
-                        "context bundle is not ready", reason="snapshot_unresolved"
-                    ),
+                    AdmissionDenied(message, reason="snapshot_unresolved"),
                 )
-            bundle_contextist = contextist_bundle.get("contextist") or {}
-            if bundle_contextist.get("revision") != link["head_revision"]:
-                raise self.store._deny(
-                    actor, f"handoff:{request_id}", now,
-                    AdmissionDenied(
-                        "context bundle revision does not match the stored link",
-                        reason="snapshot_unresolved",
-                    ),
+
+            if not isinstance(contextist_bundle, dict) or contextist_bundle.get("status") != "ready":
+                raise _unresolved("context bundle is not ready")
+            bundle_contextist = contextist_bundle.get("contextist")
+            if not isinstance(bundle_contextist, dict):
+                raise _unresolved("context bundle is malformed")
+            # The bundle is bound to this request/product/work and
+            # to the stored link: a bundle read for another
+            # product/request/work can never enter the snapshot.
+            if (
+                contextist_bundle.get("request_id") != request_id
+                or contextist_bundle.get("product_id") != plan["product_id"]
+                or bundle_contextist.get("work_id") != link["contextist_work_id"]
+            ):
+                raise _unresolved("context bundle is bound to another request/product/work")
+            bundle_revision = _rev_int(bundle_contextist.get("revision"))
+            link_revision = _rev_int(link["head_revision"])
+            bundle_generation = _rev_int(bundle_contextist.get("generation"))
+            link_generation = _rev_int(link["head_generation"])
+            if (
+                bundle_revision is None
+                or link_revision is None
+                or bundle_revision < link_revision
+                or (bundle_generation is not None and link_generation is not None and bundle_generation < link_generation)
+            ):
+                raise _unresolved(
+                    "context bundle revision does not match or is older than the stored link"
                 )
             mandatory = bundle_contextist.get("mandatory") or {}
-            objectives = list(mandatory.get("objectives") or [])
-            constraints = list(mandatory.get("constraints") or [])
-            questions = list(mandatory.get("questions") or [])
+            if not isinstance(mandatory, dict):
+                raise _unresolved("context bundle mandatory sections are malformed")
+
+            def _texts(key):
+                rows = mandatory.get(key) or []
+                if not isinstance(rows, list) or not all(
+                    isinstance(r, str) and r.strip() and len(r) <= 2000 for r in rows
+                ):
+                    raise _unresolved(f"context bundle {key} entries are malformed")
+                return list(rows)
+
+            objectives = _texts("objectives")
+            constraints = _texts("constraints")
+            questions = _texts("questions")
 
         attempts_by_id = {a["attempt_id"]: a for a in source["attempts"]}
         for verification in source["verifications"]:
@@ -120,6 +178,15 @@ class HandoffService:
                     actor, f"handoff:{request_id}", now,
                     AdmissionDenied(
                         "verification references an unknown attempt",
+                        reason="snapshot_unresolved",
+                    ),
+                )
+        for observation in source["observations"]:
+            if len(observation.get("evidence_source") or "") > 256:
+                raise self.store._deny(
+                    actor, f"handoff:{request_id}", now,
+                    AdmissionDenied(
+                        "observation evidence_source label is oversized",
                         reason="snapshot_unresolved",
                     ),
                 )
@@ -133,6 +200,20 @@ class HandoffService:
                     ),
                 )
 
+        try:
+            _json_list(source["work"]["depends_on_json"], "depends_on_json")
+            for _attempt in source["attempts"]:
+                _json_list(_attempt["hold_reasons_json"], "hold_reasons_json")
+                _json_list(_attempt["patch_paths_json"], "patch_paths_json")
+            _summaries = [_check_summary(v["checks_json"]) for v in source["verifications"]]
+        except ValueError as exc:
+            raise self.store._deny(
+                actor, f"handoff:{request_id}", now,
+                AdmissionDenied(
+                    f"stored evidence is malformed: {exc}",
+                    reason="snapshot_unresolved",
+                ),
+            ) from exc
         latest_attempt = source["attempts"][-1] if source["attempts"] else None
         content = {
             "schema_version": 1,
@@ -143,7 +224,7 @@ class HandoffService:
                 "request_id": request_id,
                 "product_id": plan["product_id"],
                 "title": source["work"]["title"],
-                "depends_on": json.loads(source["work"]["depends_on_json"] or "[]"),
+                "depends_on": _json_list(source["work"]["depends_on_json"], "depends_on_json"),
             },
             "requirements": {
                 "requirements_digest": plan["requirements_digest"],
@@ -174,10 +255,10 @@ class HandoffService:
                     "selector": a["selector"],
                     "receipt_status": a["receipt_status"],
                     "identity_evidence": a["identity_evidence"],
-                    "hold_reasons": json.loads(a["hold_reasons_json"] or "[]"),
+                    "hold_reasons": _json_list(a["hold_reasons_json"], "hold_reasons_json"),
                     "tree_digest_after": a["tree_digest_after"],
                     "patch_digest": a["patch_digest"],
-                    "patch_paths": json.loads(a["patch_paths_json"] or "[]"),
+                    "patch_paths": _json_list(a["patch_paths_json"], "patch_paths_json"),
                     "report_digest": a["report_digest"],
                     "created_at": a["created_at"],
                     "finished_at": a["finished_at"],
@@ -201,6 +282,7 @@ class HandoffService:
                 {
                     "acceptance_id": a["acceptance_id"],
                     "attempt_id": a["attempt_id"],
+                    "verification_id": a["verification_id"],
                     "tree_digest": a["tree_digest"],
                     "accepted_by": a["accepted_by"],
                     "created_at": a["created_at"],
@@ -226,7 +308,6 @@ class HandoffService:
                     "scope_type": s["scope_type"],
                     "scope_id": s["scope_id"],
                     "authority_class": s["authority_class"],
-                    "selector": s.get("selector"),
                 }
                 for s in source["sources"]
             ],

@@ -1684,7 +1684,7 @@ class RequestStore:
             dict(r)
             for r in conn.execute(
                 "SELECT * FROM attempts WHERE plan_id = ? AND work_id = ?"
-                " ORDER BY attempt_id",
+                " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER)",
                 (plan["plan_id"], work_id),
             ).fetchall()
         ]
@@ -1724,8 +1724,10 @@ class RequestStore:
             for r in conn.execute(
                 "SELECT grant_id, kind, subject_digest, work_id, approved_by,"
                 " approver_kind, created_at FROM grants WHERE plan_id = ?"
+                " AND kind != 'rejection'"
+                " AND (work_id IS NULL OR work_id = ?)"
                 " ORDER BY created_at, grant_id",
-                (plan["plan_id"],),
+                (plan["plan_id"], work_id),
             ).fetchall()
         ]
         return {
@@ -1741,26 +1743,51 @@ class RequestStore:
         }
 
     def create_handoff_snapshot(self, actor, content, digest, now):
-        """Persist a snapshot by content digest (idempotent)."""
+        """Persist a snapshot by content digest (idempotent, scoped)."""
+        try:
+            authorize(actor, "read_request", None, now)
+        except StoreError as exc:
+            raise self._deny(actor, f"snapshot:{digest[:16]}", now, exc) from exc
+        product_id = content["work"]["product_id"]
+        if product_id not in actor.products:
+            raise self._deny(
+                actor, f"snapshot:{digest[:16]}", now,
+                NotFound(f"handoff snapshot snap-{digest[:16]} not found"),
+            )
         snapshot_id = f"snap-{digest[:16]}"
         existing = self._conn.execute(
-            "SELECT * FROM handoff_snapshots WHERE digest = ?", (digest,)
+            "SELECT * FROM handoff_snapshots WHERE digest = ? AND product_id = ?",
+            (digest, product_id),
         ).fetchone()
         if existing is not None:
-            return {**dict(existing), "replayed": True}
-        self._conn.execute(
-            "INSERT INTO handoff_snapshots (snapshot_id, digest, work_id, plan_id,"
-            " request_id, product_id, content_json, created_by, grant_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                snapshot_id, digest, content["work"]["work_id"],
-                content["work"]["plan_id"], content["work"]["request_id"],
-                content["work"]["product_id"],
-                json.dumps(content, sort_keys=True, separators=(",", ":")),
-                actor.principal_id, actor.grant_id, format_time(now),
-            ),
-        )
-        self._conn.commit()
+            row = dict(existing)
+            row["content"] = json.loads(row.pop("content_json"))
+            return {**row, "replayed": True}
+        try:
+            self._conn.execute(
+                "INSERT INTO handoff_snapshots (snapshot_id, digest, work_id, plan_id,"
+                " request_id, product_id, content_json, created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    snapshot_id, digest, content["work"]["work_id"],
+                    content["work"]["plan_id"], content["work"]["request_id"],
+                    product_id,
+                    json.dumps(content, sort_keys=True, separators=(",", ":")),
+                    actor.principal_id, actor.grant_id, format_time(now),
+                ),
+            )
+            self._conn.commit()
+        except sqlite3.IntegrityError:
+            # Concurrent identical build won the race; replay its row.
+            existing = self._conn.execute(
+                "SELECT * FROM handoff_snapshots WHERE digest = ? AND product_id = ?",
+                (digest, product_id),
+            ).fetchone()
+            if existing is None:
+                raise
+            row = dict(existing)
+            row["content"] = json.loads(row.pop("content_json"))
+            return {**row, "replayed": True}
         row = self.get_handoff_snapshot(actor, snapshot_id, now)
         return {**row, "replayed": False}
 

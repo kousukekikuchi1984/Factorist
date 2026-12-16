@@ -3,15 +3,19 @@
 Basis: managing revision `917137f48ab4f39df92d97bf2ecd5566ca02917e`
 (P12-R merged). A handoff snapshot is a private, unpublished,
 content-addressed record of one authorized work item's pinned
-evidence. Generation alone grants no reader access: disclosure
-requires the separate owner approval (P12-T) and read grant
-(P12-U) steps, exposed through the offline MCP adapter (P12-V).
+evidence. Generation alone grants no reader access: snapshots
+are internal product-scoped records (readable only by product
+members holding `read_request` through internal APIs), and
+disclosure to a replacement principal requires the separate
+owner approval (P12-T) and read grant (P12-U) steps, exposed
+through the offline MCP adapter (P12-V).
 
 ## Construction (`factorist.handoff.HandoffService`)
 
 `build_snapshot(actor, {request_id, work_id}, now, contextist_bundle=None)`
-resolves the current plan revision for the request and collects
-only allowlisted summaries:
+resolves the **current** plan revision for the request (older
+revisions' attempts are not carried into a current-revision
+snapshot) and collects only allowlisted summaries:
 
 - work identity (ids, title, dependencies) and plan digests
   (requirements/criteria/target/budget/plan — texts are not
@@ -42,7 +46,8 @@ to actors outside its product scope.
 ## Identity and immutability
 
 The snapshot id is `snap-<first 16 hex of digest>` where the
-digest is SHA-256 over the canonical JSON content: identical
+digest is SHA-256 over canonical JSON (`sort_keys`, compact
+separators, UTF-8, `ensure_ascii=False`): identical
 input reproduces the identical snapshot (idempotent replay),
 any content change produces a distinct digest, and stored
 snapshots are immutable (update/delete triggers) so later
