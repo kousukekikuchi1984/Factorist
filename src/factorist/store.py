@@ -2437,6 +2437,13 @@ class RequestStore:
             return self._deny(actor, f"handoff-read:{snapshot_id}", now, exc)
 
         try:
+            now_epoch = parse_time(now).timestamp()
+        except (ValueError, TypeError, AttributeError):
+            # The audit/authorize paths themselves parse `now`, so
+            # an unparseable clock cannot be audit-denied; surface
+            # the payload error directly instead of a ValueError.
+            raise InvalidPayload("now is unparseable") from None
+        try:
             authorize(actor, "read_request", None, now)
         except StoreError as exc:
             raise _deny_now(exc) from exc
@@ -2446,10 +2453,6 @@ class RequestStore:
             isinstance(limit, int) and not isinstance(limit, bool) and limit > 0
         ):
             raise _deny_now(InvalidPayload("limit must be a positive integer"))
-        try:
-            now_epoch = parse_time(now).timestamp()
-        except (ValueError, TypeError, AttributeError):
-            raise _deny_now(InvalidPayload("now is unparseable")) from None
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:

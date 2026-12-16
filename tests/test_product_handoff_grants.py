@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.handoff import HandoffService  # noqa: E402
-from factorist.store import AdmissionDenied, ChangedPayload, Forbidden  # noqa: E402
+from factorist.store import AdmissionDenied, ChangedPayload, Forbidden, InvalidPayload  # noqa: E402
 from test_product_verification import NOW, VerificationTestCase, patched_validator  # noqa: E402
 
 EXPIRES = "2027-01-01T00:00:00Z"
@@ -392,6 +392,14 @@ class HandoffGrantTest(VerificationTestCase):
         payload = json.loads(result.stdout)
         self.assertTrue(payload["ok"], payload)
         self.assertEqual(payload["digest"], snapshot["digest"])
+
+    def test_read_with_unparseable_clock_denies_cleanly(self):
+        _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
+        self._issue(snapshot)
+        with self.assertRaises(InvalidPayload):
+            self.handoff.read_granted(
+                self.actor("os:reader"), snapshot["snapshot_id"], "not-a-time"
+            )
 
     def test_non_owner_cannot_issue_grant(self):
         _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
