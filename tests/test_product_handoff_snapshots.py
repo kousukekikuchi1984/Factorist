@@ -253,8 +253,29 @@ class HandoffSnapshotTest(VerificationTestCase):
                 other_actor, foreign_content, snapshot["digest"], NOW
             )
         self.assertEqual(ctx.exception.fields["reason"], "snapshot_digest_mismatch")
-        # Latest-decision reads are product-scoped too: a foreign
-        # snapshot reads as no decision, never its row.
+        # Latest-decision reads are product-scoped too: record a
+        # decision first so the None below is discriminating
+        # (owning actor sees the row, foreign actor does not).
+        self.store._conn.execute(
+            "INSERT INTO handoff_approvals (approval_id, snapshot_id, digest,"
+            " work_id, plan_id, request_id, product_id, recipient_principal_id,"
+            " decision, expected_version, approver_id, approver_kind, reason,"
+            " grant_id, created_at) VALUES ('handoff-approval-1', ?, ?, 'W1', ?,"
+            " 'R1', 'factorist', 'reader', 'approved', 0, 'owner', 'human',"
+            " 'test', 'grant-owner', ?)",
+            (
+                snapshot["snapshot_id"],
+                snapshot["digest"],
+                snapshot["content"]["work"]["plan_id"],
+                NOW,
+            ),
+        )
+        self.store._conn.commit()
+        own = self.store.latest_handoff_decision(
+            self.actor("os:olga"), snapshot["snapshot_id"], NOW
+        )
+        self.assertIsNotNone(own)
+        self.assertEqual(own["decision"], "approved")
         self.assertIsNone(
             self.store.latest_handoff_decision(
                 other_actor, snapshot["snapshot_id"], NOW
