@@ -253,6 +253,10 @@ def _valid_window_key(key):
         start, end = int(parts[0]), int(parts[1])
     except ValueError:
         return False
+    # Canonical spelling only: no signs, padding, or leading zeros,
+    # so a settlement key always matches canonical window queries.
+    if [str(start), str(end)] != parts:
+        return False
     return 0 <= start < end
 
 
@@ -3088,7 +3092,7 @@ class RequestStore:
                     and 0 <= actual <= 2**63 - 1
                 ):
                     conn.execute("ROLLBACK")
-                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settled amount must be a non-negative integer", reason="invalid_actual"))
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settled amount must be a non-negative integer within the SQLite INTEGER range", reason="invalid_actual"))
                 if not _valid_window_key(window_key):
                     conn.execute("ROLLBACK")
                     raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settlement window key is malformed", reason="invalid_window_key"))
