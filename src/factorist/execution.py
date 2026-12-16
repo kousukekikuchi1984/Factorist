@@ -296,6 +296,26 @@ class ExecutionService:
                         reason=reasons[0],
                     ),
                 )
+        # P12-P: serialized threshold/fan-out gate against dispatch.
+        # The gate reads current balances under BEGIN IMMEDIATE;
+        # the attempt's own bound is already counted outstanding.
+        # The lock releases before workspace creation/launch, so
+        # concurrent admissions/settlements in between can still
+        # move projected totals (bounded by their reservations,
+        # except overrun settlements).
+        gate = self.store.allowance_dispatch_gate(
+            admission["admission_id"],
+            internal_calls=payload.get("internal_calls"),
+            now=now,
+        )
+        if gate["outcome"] == "deny":
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "allowance dispatch gate denied execution",
+                    reason=gate["reason"],
+                ),
+            )
         expected_base = target.get("base_commit")
         if not (
             isinstance(expected_base, str)

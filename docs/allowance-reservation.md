@@ -183,6 +183,34 @@ and settle only via explicit resolution. Warning/pause/hard
 threshold *policy* enforcement at dispatch is P12-P; this step
 persists the accounting boundary it will govern.
 
+## Product implementation (P12-P)
+
+Thresholds are policy fields bound at admission
+(`warning_threshold`, `hard_limit`, `pause_on_threshold`,
+`max_requests_per_operation`) and persisted on the reservation
+(schema v14). Warning-only policies admit at/above the warning
+threshold with an `allowance_warning` flag; pause-on-threshold
+policies deny at/above it (`threshold_pause`) until exposure
+drops via settle/release/rollover or the policy is amended —
+resume (clearing an operator pause) revalidates grants,
+exposure, and thresholds on the next admission and never
+overrides them. The hard limit denies above it at admission
+(pre-check and transactional recheck) and again at the
+serialized dispatch gate (`allowance_dispatch_gate`, read under
+`BEGIN IMMEDIATE` before workspace creation; the lock releases
+before the Delegist subprocess runs, so concurrent admissions
+or overrun settlements in between can still move projected
+totals — bounded by their reservations except overruns).
+Per-operation
+fan-out is bounded by the declared `request_bound`: policies
+with a cap refuse unbounded operations
+(`fanout_unbounded`/`request_bound_exceeded`), and dispatch
+denies declared internal calls above the bound
+(`fanout_exceeded`) before any launch — and likewise denies a
+dispatch that omits the declaration entirely when a bound was
+recorded (`fanout_unbounded`). Counting Delegist
+launches alone is never treated as request accounting.
+
 ## Existing behavior vs this target
 
 | Aspect | Today | Target (this spec) |

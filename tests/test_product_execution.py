@@ -179,7 +179,7 @@ class ExecutionTestCase(unittest.TestCase):
             json.dumps(
                 {
                     "principals": [
-                        entry("os:carol", "carol", BASE_OPS + ["create_plan"]),
+                        entry("os:carol", "carol", BASE_OPS + ["create_plan", "amend_plan"]),
                         entry(
                             "os:paula",
                             "paula",
@@ -190,7 +190,7 @@ class ExecutionTestCase(unittest.TestCase):
                             "os:olga",
                             "olga",
                             BASE_OPS
-                            + ["approve_run", "record_work_pass", "admit", "execute", "set_pause", "record_observation"],
+                            + ["approve_run", "record_work_pass", "admit", "execute", "set_pause", "record_observation", "reconcile_attempt", "stop_attempt", "confirm_containment", "inspect_attempt"],
                         ),
                     ]
                 }
@@ -530,6 +530,129 @@ class ExecutionTestCase(unittest.TestCase):
         )
         self.assertEqual(self.launches(), 0)
         self.assertIsNone(self.store.find_attempt_by_work(self.plan_id, "W1"))
+
+    def test_fanout_above_bound_denied_before_sender(self):
+        # P12-P: admission records request_bound=1; a dispatch
+        # declaring 2 internal calls is denied before any launch.
+        # Free the single slot first: execute + reconcile the
+        # harness's rev1 W1 admission.
+        first = self.service.execute(
+            self.actor(), "cmd-exec-w1-prelude", self.execute_payload(), NOW
+        )
+        self.assertEqual(first["state"], "completed")
+        self.service.reconcile(
+            self.actor(), "cmd-reconcile-w1", first["attempt_id"],
+            "accept_outcome", NOW,
+        )
+        # Add W2 by amending the plan (revision bump), then
+        # authorize it so the allowance admission can target it.
+        amended = self.approvals.amend_plan(
+            self.actor("os:carol"),
+            "cmd-plan-amend-w2",
+            {
+                "plan_id": self.plan_id,
+                "request_id": "R1",
+                "product_id": "factorist",
+                "mode": "supervised",
+                "requirements": ["Compact display"],
+                "specification_refs": [
+                    {
+                        "source_id": "manifest-rule",
+                        "revision": 1,
+                        "digest": hashlib.sha256(b"rule").hexdigest(),
+                    }
+                ],
+                "criteria": ["summary stable"],
+                "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
+                "budget": {"cap": "25", "currency": "USD"},
+                "work_items": [
+                    {"work_id": "W1", "title": "Implement", "depends_on": []},
+                    {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},
+                ],
+            },
+            NOW,
+        )
+        new_plan_id = amended["plan_id"]
+        self.approvals.approve_requirement(
+            self.actor("os:paula"), "cmd-req-w2", new_plan_id, NOW
+        )
+        self.approvals.approve_plan(
+            self.actor("os:leo"), "cmd-planok-w2", new_plan_id, NOW
+        )
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1-rev2", new_plan_id, "W1", NOW
+        )
+        self.approvals.record_work_pass(
+            self.actor("os:olga"), "cmd-pass-w1", new_plan_id, "W1", NOW
+        )
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w2", new_plan_id, "W2", NOW
+        )
+        policy = {
+            "mode": "windowed",
+            "allowance_key": "allowance:synthetic-shared-001",
+            "sharing": "shared",
+            "scope_id": "scope:factorist",
+            "unit": "request",
+            "denominator": 100,
+            "window": {
+                "kind": "fixed",
+                "start": "2025-01-01T00:00:00Z",
+                "end": "2030-01-01T00:00:00Z",
+            },
+            "enforcement": "provider_enforced",
+            "budget_revision_digest": self.store.get_plan(
+                self.actor(), new_plan_id, NOW
+            )["budget_digest"],
+            "max_requests_per_operation": 3,
+        }
+        evidence = {
+            "status": "measured",
+            "value": 1,
+            "unit": "request",
+            "coverage": "whole_attempt",
+            "source_kind": "provider_entitlement",
+            "observed_at": "2025-12-31T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "other_consumption": 0,
+        }
+        admitted = self.admission.admit(
+            self.actor(),
+            "cmd-admit-w2-fanout",
+            {
+                "request_id": "R1",
+                "plan_id": new_plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "required_account": "acct",
+                "allocist_input": FIXTURE,
+                "allowance_policy": policy,
+                "allowance_evidence": evidence,
+                "allowance_operation": {
+                    "operation_id": "op-fanout-1",
+                    "max_bound": 10,
+                    "request_bound": 1,
+                },
+            },
+            NOW,
+        )
+        self.assertTrue(admitted["admitted"], admitted)
+        payload = self.execute_payload(
+            admission_id=admitted["admission_id"], plan_id=new_plan_id,
+            work_id="W2", internal_calls=2,
+        )
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.execute(self.actor(), "cmd-exec-fanout", payload, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "fanout_exceeded")
+        # Only the prelude W1 launch happened; fan-out never launched.
+        self.assertEqual(self.launches(), 1)
+        # Within the bound, the same admission dispatches once.
+        payload["internal_calls"] = 1
+        outcome = self.service.execute(
+            self.actor(), "cmd-exec-fanout-ok", payload, NOW
+        )
+        self.assertEqual(outcome["state"], "completed")
+        self.assertEqual(self.launches(), 2)
 
     def test_paused_denied_before_launch(self):
         self.admission.set_pause(self.actor(), "cmd-pause", "factorist", True, NOW)

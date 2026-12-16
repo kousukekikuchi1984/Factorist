@@ -370,7 +370,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 13)
+        self.assertEqual(version, 14)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(admissions)")
@@ -390,7 +390,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 13)
+        self.assertEqual(version, 14)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -426,7 +426,7 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("overrun", columns)
         self.assertEqual(
-            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 13
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 14
         )
         self.assertEqual(len(reopened.list_facts()), 1)
         row = reopened._conn.execute(
@@ -434,6 +434,44 @@ class SchemaGuardTest(StoreTestCase):
             " WHERE reservation_id = 'rsv-1'"
         ).fetchone()
         self.assertEqual(tuple(row), ("outstanding", 0))
+
+    def test_v13_store_migrates_to_v14_preserving_reservations(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        db_path = self.db
+        store.close()
+        raw = sqlite3.connect(db_path)
+        raw.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state,"
+            " confirmed_amount, settled_window_key, overrun, created_at, updated_at)"
+            " VALUES ('rsv-1', 'adm-1', 'op-1', 'allowance:synthetic', 'alice',"
+            " 'grant-alice', 'digest', 'request', 100, '[]', 'fixed', 10,"
+            " 'settled', 10, 'fixed', 1, '2026-01-01T00:00:00Z',"
+            " '2026-01-01T00:00:00Z')"
+        )
+        for column in (
+            "request_bound",
+            "warning_threshold",
+            "hard_limit",
+            "pause_on_threshold",
+            "allowance_warning",
+        ):
+            raw.execute(f"ALTER TABLE allowance_reservations DROP COLUMN {column}")
+        raw.execute("PRAGMA user_version=13")
+        raw.commit()
+        raw.close()
+        reopened = self.open_store()
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 14)
+        row = reopened._conn.execute(
+            "SELECT state, confirmed_amount, overrun, warning_threshold,"
+            " allowance_warning FROM allowance_reservations"
+            " WHERE reservation_id = 'rsv-1'"
+        ).fetchone()
+        self.assertEqual(tuple(row), ("settled", 10, 1, None, 0))
+        self.assertEqual(len(reopened.list_facts()), 1)
 
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
