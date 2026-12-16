@@ -115,6 +115,11 @@ class AllowanceReservationTest(AdmissionTestCase):
         outcome = self.admit_with_reservation(policy=policy, max_bound=80)
         self.assertTrue(outcome["admitted"], outcome)
         self.assertTrue(outcome.get("allowance_warning"))
+        # Identical replay restores the warning flag from the
+        # persisted reservation instead of dropping it.
+        replay = self.admit_with_reservation(policy=policy, max_bound=80)
+        self.assertTrue(replay["replayed"], replay)
+        self.assertTrue(replay.get("allowance_warning"))
 
     def test_below_warning_no_flag_and_at_hard_admits(self):
         policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
@@ -183,6 +188,10 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertTrue(outcome["admitted"], outcome)
         gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=2)
         self.assertEqual(gate["outcome"], "allow")
+        # Omitting the fan-out declaration when a bound exists denies.
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"])
+        self.assertEqual(gate["outcome"], "deny")
+        self.assertEqual(gate["reason"], "fanout_unbounded")
         gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=3)
         self.assertEqual(gate["outcome"], "deny")
         self.assertEqual(gate["reason"], "fanout_exceeded")
@@ -205,6 +214,42 @@ class AllowanceReservationTest(AdmissionTestCase):
         gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=1)
         self.assertEqual(gate["outcome"], "deny")
         self.assertEqual(gate["reason"], "hard_limit_exceeded")
+
+    def test_dispatch_gate_threshold_pause_survives_restart(self):
+        policy = self.policy(
+            warning_threshold=80, hard_limit=1000, denominator=1000,
+            pause_on_threshold=True,
+        )
+        outcome = self.admit_with_reservation(policy=policy, max_bound=60)
+        self.assertTrue(outcome["admitted"], outcome)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        self.store._conn.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at,"
+            " updated_at) VALUES ('rsv-y', 'adm-y', 'op-y',"
+            " 'allowance:synthetic-shared-001', 'olga', 'grant-olga', 'digest',"
+            " 'request', 1000, '[]', ?, 30, 'outstanding', ?, ?)",
+            (reservation["window_key"], NOW, NOW),
+        )
+        self.store._conn.commit()
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"])
+        self.assertEqual(gate["reason"], "threshold_pause")
+        # Restart: thresholds persist and the gate still denies.
+        from factorist.store import RequestStore
+
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        persisted = reopened.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-1"
+        )
+        self.assertEqual(persisted["warning_threshold"], 80)
+        self.assertEqual(persisted["pause_on_threshold"], 1)
+        gate = reopened.allowance_dispatch_gate(outcome["admission_id"])
+        self.assertEqual(gate["reason"], "threshold_pause")
 
     def test_unknown_max_bound_denies_before_routing(self):
         payload = self.admit_payload(

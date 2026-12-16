@@ -51,7 +51,13 @@ def _present(value):
 
 
 def _valid_amount(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    # Bounded to the SQLite INTEGER range so persisted policy
+    # amounts can never overflow at insert time.
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= 2**63 - 1
+    )
 
 
 def _to_epoch(value):
@@ -131,6 +137,10 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
     if not isinstance(pause_on_threshold, bool):
         reasons.append("policy_malformed")
         pause_on_threshold = False
+    if pause_on_threshold and not _valid_amount(warning):
+        # A pause policy without a threshold could never pause:
+        # reject it instead of silently accepting a no-op policy.
+        reasons.append("policy_malformed")
 
     window = raw.get("window")
     normalized_window = None

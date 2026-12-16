@@ -197,7 +197,11 @@ exposure, and thresholds on the next admission and never
 overrides them. The hard limit denies above it at admission
 (pre-check and transactional recheck) and again at the
 serialized dispatch gate (`allowance_dispatch_gate`, read under
-`BEGIN IMMEDIATE` immediately before launch). Per-operation
+`BEGIN IMMEDIATE` before workspace creation; the lock releases
+before the Delegist subprocess runs, so concurrent admissions
+or overrun settlements in between can still move projected
+totals — bounded by their reservations except overruns).
+Per-operation
 fan-out is bounded by the declared `request_bound`: policies
 with a cap refuse unbounded operations
 (`fanout_unbounded`/`request_bound_exceeded`), and dispatch

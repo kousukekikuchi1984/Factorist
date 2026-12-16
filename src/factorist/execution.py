@@ -298,11 +298,15 @@ class ExecutionService:
                 )
         # P12-P: serialized threshold/fan-out gate against dispatch.
         # The gate reads current balances under BEGIN IMMEDIATE;
-        # the attempt's own bound is already counted outstanding,
-        # so crossing by concurrent settlements is the only residual
-        # movement and is bounded by already-reserved exposure.
+        # the attempt's own bound is already counted outstanding.
+        # The lock releases before workspace creation/launch, so
+        # concurrent admissions/settlements in between can still
+        # move projected totals (bounded by their reservations,
+        # except overrun settlements).
         gate = self.store.allowance_dispatch_gate(
-            admission["admission_id"], internal_calls=payload.get("internal_calls")
+            admission["admission_id"],
+            internal_calls=payload.get("internal_calls"),
+            now=now,
         )
         if gate["outcome"] == "deny":
             raise self.store._deny(

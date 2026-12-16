@@ -191,7 +191,7 @@ class AdmissionService:
                             f"command {command_id} already used with a changed payload"
                         ),
                     )
-                return {
+                replayed = {
                     "admitted": True,
                     "outcome": "selected",
                     "admission_id": admission["admission_id"],
@@ -202,6 +202,12 @@ class AdmissionService:
                     "sequence": prior["outcome_sequence"],
                     "replayed": True,
                 }
+                reservation = self.store.get_allowance_reservation_by_admission(
+                    admission["admission_id"]
+                )
+                if reservation is not None and reservation.get("allowance_warning"):
+                    replayed["allowance_warning"] = True
+                return replayed
             evaluation_row = self.store.evaluation_by_sequence(prior["outcome_sequence"])
             if evaluation_row is not None:
                 evaluation = self.store.get_evaluation(
@@ -501,6 +507,7 @@ class AdmissionService:
                 "warning_threshold": policy.get("warning_threshold"),
                 "hard_limit": policy.get("hard_limit"),
                 "pause_on_threshold": bool(policy.get("pause_on_threshold")),
+                "allowance_warning": allowance_warning,
             }
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:

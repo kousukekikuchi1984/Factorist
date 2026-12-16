@@ -500,6 +500,7 @@ CREATE TABLE IF NOT EXISTS allowance_reservations (
     warning_threshold INTEGER,
     hard_limit INTEGER,
     pause_on_threshold INTEGER,
+    allowance_warning INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(allowance_key, operation_id)
@@ -753,6 +754,7 @@ class RequestStore:
             ("warning_threshold", "INTEGER"),
             ("hard_limit", "INTEGER"),
             ("pause_on_threshold", "INTEGER"),
+            ("allowance_warning", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in columns:
                 try:
@@ -915,6 +917,7 @@ class RequestStore:
                 "max_bound", "state", "confirmed_amount",
                 "settled_window_key", "overrun", "request_bound",
                 "warning_threshold", "hard_limit", "pause_on_threshold",
+                "allowance_warning",
                 "created_at", "updated_at",
             },
             "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
@@ -3012,8 +3015,8 @@ class RequestStore:
                     " operation_id, allowance_key, actor_id, grant_id, budget_digest,"
                     " unit, denominator, windows_json, window_key, max_bound, state,"
                     " request_bound, warning_threshold, hard_limit, pause_on_threshold,"
-                    " created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?)",
+                    " allowance_warning, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?)",
                     (
                         f"rsv-{sequence}", admission_id,
                         reservation_spec["operation_id"],
@@ -3029,6 +3032,7 @@ class RequestStore:
                         reservation_spec.get("warning_threshold"),
                         reservation_spec.get("hard_limit"),
                         1 if reservation_spec.get("pause_on_threshold") else 0,
+                        1 if reservation_spec.get("allowance_warning") else 0,
                         now_s, now_s,
                     ),
                 )
@@ -3099,6 +3103,13 @@ class RequestStore:
     def allowance_balances(self, allowance_key, window_key):
         sums = self._allowance_sums(self._conn, allowance_key, window_key)
         return {"allowance_key": allowance_key, "window_key": window_key, **sums}
+
+    def get_allowance_reservation_by_admission(self, admission_id):
+        row = self._conn.execute(
+            "SELECT * FROM allowance_reservations WHERE admission_id = ?",
+            (admission_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     def get_allowance_reservation(self, allowance_key, operation_id):
         row = self._conn.execute(
@@ -3210,17 +3221,29 @@ class RequestStore:
     def mark_allowance_unknown(self, actor, allowance_key, operation_id, now):
         return self._allowance_transition(actor, allowance_key, operation_id, now, "mark_unknown")
 
-    def allowance_dispatch_gate(self, admission_id, internal_calls=None):
+    def allowance_dispatch_gate(self, admission_id, internal_calls=None, now=None):
         """Revalidate allowance thresholds against current balances.
 
-        Runs in a short BEGIN IMMEDIATE transaction so the check
+        Fast path: admissions without a reservation return allow
+        without taking a write transaction. Otherwise the check
+        runs in a short BEGIN IMMEDIATE transaction so it
         serializes against concurrent admissions/reservations.
         Returns {outcome: allow|deny, reason, projected}. The
         reservation's own bound is already inside outstanding, so
         projected includes it exactly once. No reservation is
-        created or mutated here.
+        created or mutated here. The gate releases its lock
+        before the Delegist subprocess launches; concurrent
+        admissions after the gate are still bounded by their own
+        reservations, while overrun settlements are the residual
+        movement (documented in the P12-P spec).
         """
         conn = self._conn
+        probe = conn.execute(
+            "SELECT reservation_id FROM allowance_reservations WHERE admission_id = ?",
+            (admission_id,),
+        ).fetchone()
+        if probe is None:
+            return {"outcome": "allow", "reason": None, "projected": None}
         conn.execute("BEGIN IMMEDIATE")
         try:
             row = conn.execute(
@@ -3236,19 +3259,43 @@ class RequestStore:
             if row["state"] != "outstanding":
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "reservation_not_outstanding", "projected": None}
-            if row["request_bound"] is not None and internal_calls is not None:
+            # Current window key: for rolling windows that have
+            # rolled over since admission, recompute the active
+            # window from the persisted span length.
+            window_key = row["window_key"]
+            windows = json.loads(row["windows_json"] or "[]")
+            if windows and windows[0].get("kind") == "rolling" and now is not None:
+                from .freshness import to_epoch as _to_epoch
+
+                epoch = _to_epoch(now)
+                start0, end0 = windows[0].get("start"), windows[0].get("end")
+                if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
+                    if epoch >= end0:
+                        duration = end0 - start0
+                        offset = int((epoch - start0) // duration)
+                        window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+            sums = self._allowance_sums(conn, row["allowance_key"], window_key)
+            if sums.get("retained_unknown"):
+                conn.execute("COMMIT")
+                return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
+            if row["request_bound"] is not None:
+                if internal_calls is None:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "fanout_unbounded", "projected": None}
                 if not (
                     isinstance(internal_calls, int)
                     and not isinstance(internal_calls, bool)
-                    and internal_calls >= 0
+                    and 0 <= internal_calls <= 2**63 - 1
                 ):
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "fanout_malformed", "projected": None}
                 if internal_calls > row["request_bound"]:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "fanout_exceeded", "projected": None}
-            sums = self._allowance_sums(conn, row["allowance_key"], row["window_key"])
             projected = sums["confirmed"] + sums["outstanding"]
+            if row["denominator"] is not None and projected > row["denominator"]:
+                conn.execute("COMMIT")
+                return {"outcome": "deny", "reason": "insufficient_capacity", "projected": projected}
             if row["hard_limit"] is not None and projected > row["hard_limit"]:
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": projected}
