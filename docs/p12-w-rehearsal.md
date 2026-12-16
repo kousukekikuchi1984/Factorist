@@ -26,7 +26,13 @@ fake clock `NOW`):
    MCP payload alone: (Q1) which work/plan/request the
    snapshot belongs to — from scoped citations; (Q2) the
    verification result and tree digest — from frozen snapshot
-   content. No previous chat is involved.
+   content. No previous chat is involved. These are the
+   snapshot-answerable analogues of the trial continuity pair
+   in `docs/product/trial.md` ("Can I now pin a 12-character
+   revision? Has the change shipped?"), which remains the
+   P11 runner's question pair (`tests/run_product_p11.py`);
+   the snapshot carries work identity and verification/tree
+   evidence, not manifest pins or release status.
 6. State survives restart (reopened store: settled
    reservation, grant, digest unchanged). Fake-clock expiry
    and revocation then end access; independent acceptance
@@ -57,13 +63,13 @@ unverified by design.
 | D1 | Approved account optional | `test_product_admission.py` (`approved_account_missing` before routing) | product check | Operator supplies the approved account reference per run |
 | D2 | Binding vs resource document | `test_product_admission.py`, `test_route_identity.py` | product check over Allocist reference output | Real Allocist routing output equality in live runs |
 | D3 | Adapter version/profile consistency | `test_product_admission.py`, `test_route_identity.py` | product check | Real discovery adapter behavior |
-| D4 | Report presence ≠ identity | `test_model_identity_verdict.py`, `test_product_execution.py` | product check over Delegist reference reports | Provider/account observations are unavailable in pinned reports (advisory only) |
+| D4 | Report presence ≠ identity | `test_model_identity_verdict.py`, `test_product_execution.py`, `test_product_rehearsal_p12w.py` (identity present; substitution held) | product check over Delegist reference reports | Provider/account observations are unavailable in pinned reports (advisory only) |
 | D5 | No external launch/billing keys in schema | `test_product_reconciliation.py`, `test_product_rehearsal_p12w.py` | product check with synthetic adapters | Real provider billing/launch records; key custody stays with the operator |
-| D6 | Snapshot-age bound opt-in/unset | `test_product_admission.py` (`stale_snapshot`, boundary admitted) | product check (operator-configured bound) | Operator sets and reviews the bound; clock trust |
-| D7 | Freshness evidence optional | `test_product_admission.py`, `test_product_execution.py` | product check | Allocist/Contextist evidence freshness in live runs |
+| D6 | Snapshot-age bound opt-in/unset | `test_product_admission.py` (`stale_snapshot`, boundary admitted), `test_product_rehearsal_p12w.py` (stale trace) | product check (operator-configured bound) | Operator sets and reviews the bound; clock trust |
+| D7 | Freshness evidence optional | `test_product_admission.py`, `test_product_execution.py` | product check | Allocist availability/discovery evidence freshness in live runs |
 
 Operator rehearsal (this document and the P11 runner,
-`tests/run_integration_*.py`) exercises the operator-facing
+`tests/run_product_p11.py`) exercises the operator-facing
 sequence offline. It does not verify external effects:
 provider sends, billing accuracy, real MCP clients, OAuth
 identity binding, and credential issuance remain unverified
@@ -74,6 +80,8 @@ and unauthorized.
 ```sh
 python3 -m unittest tests.test_product_rehearsal_p12w
 ./scripts/check.sh
+# Existing P11 rehearsal (unchanged; also a CI job):
+python3 tests/run_product_p11.py
 ```
 
 CI discovers the rehearsal through the standard unittest

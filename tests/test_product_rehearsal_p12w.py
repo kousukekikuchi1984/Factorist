@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from factorist.acceptance import AcceptanceService  # noqa: E402
 from factorist.admission import AdmissionService  # noqa: E402
 from factorist.handoff import HandoffService  # noqa: E402
 from factorist.handoff_mcp import HandoffMcpAdapter, StaticIdentityProvider  # noqa: E402
@@ -273,6 +274,16 @@ class P12WRehearsalTest(VerificationTestCase):
         reservation = self.store.get_allowance_reservation(ALLOWANCE_KEY, "op-rehearsal-1")
         self.assertEqual(reservation["state"], "settled")
         self.assertEqual(reservation["confirmed_amount"], 3)
+        # Settlement is exactly-once: a replayed reconciliation
+        # reports already-settled and balances do not double count.
+        replay = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-billing-rehearsal-2", attempt["attempt_id"], NOW
+        )
+        self.assertEqual(replay["status"], "matched")
+        self.assertTrue(replay.get("already_settled"))
+        balances = self.store.allowance_balances(ALLOWANCE_KEY, reservation["window_key"])
+        self.assertEqual(balances["confirmed"], 3)
+        self.assertEqual(balances["outstanding"], 0)
 
         # Snapshot -> owner approval -> read grant. (Handoff reads
         # happen before independent acceptance: completion ends
@@ -325,7 +336,11 @@ class P12WRehearsalTest(VerificationTestCase):
         )
         self.assertIn("work=W2", answer_q1)
         self.assertIn(f"plan={self._recon_plan_id}", answer_q1)
-        verdict = payload["content"]["verification"][0]
+        self.assertIn("request=R1", answer_q1)
+        verdict = next(
+            v for v in payload["content"]["verification"]
+            if v["verification_id"] == verification["verification_id"]
+        )
         answer_q2 = f"result={verdict['result']} tree={verdict['tree_digest']}"
         self.assertEqual(verdict["result"], "passed")
         self.assertEqual(verdict["tree_digest"], attempt["tree_digest_after"])
@@ -363,11 +378,11 @@ class P12WRehearsalTest(VerificationTestCase):
         )
         self.assertEqual(response["error"]["data"]["reason"], "grant_revoked")
 
+        self.assertEqual(self.fake.calls, 2)
+
         # Independent acceptance seals the rehearsal (matched
         # reconciliation guard satisfied); it does not depend on
         # the now-ended handoff grant.
-        from factorist.acceptance import AcceptanceService
-
         accepted = AcceptanceService(reopened, self.sync_adapter).accept_and_sync(
             self.actor("os:rhea"),
             "cmd-accept-rehearsal",
@@ -376,6 +391,38 @@ class P12WRehearsalTest(VerificationTestCase):
             NOW,
         )
         self.assertTrue(accepted["acceptance_id"], accepted)
+
+        # Post-completion access is denied even under a fresh
+        # approval and grant: completion ends reader access.
+        handoff_reopened = HandoffService(reopened)
+        handoff_reopened.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-post-accept",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "approved",
+            },
+            NOW,
+            "Post-completion access attempt",
+        )
+        handoff_reopened.issue_grant(
+            self.actor("os:owner"),
+            "cmd-grant-post-accept",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expires_at": "2027-01-01T00:00:00Z",
+            },
+            NOW,
+        )
+        response = self._mcp_read(
+            self._mcp_adapter(store=reopened), snapshot["snapshot_id"]
+        )
+        self.assertEqual(response["error"]["data"]["reason"], "evaluation_complete")
 
     # -- negative traces ---------------------------------------------------
 
@@ -513,6 +560,7 @@ class P12WRehearsalTest(VerificationTestCase):
                 "Tampered digest approval attempt",
             )
         self.assertEqual(ctx.exception.fields["reason"], "handoff_digest_mismatch")
+        self.assertEqual(self.fake.calls, 1)
 
 
 if __name__ == "__main__":

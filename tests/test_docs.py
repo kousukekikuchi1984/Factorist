@@ -22,6 +22,7 @@ DOCS = [
     "docs/model-identity-verdict.md",
     "docs/billing-reconciliation.md",
     "docs/handoff-snapshots.md",
+    "docs/p12-w-rehearsal.md",
 ]
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 SCRIPT_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+")
