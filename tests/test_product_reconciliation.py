@@ -137,7 +137,7 @@ class BillingReconciliationTest(VerificationTestCase):
             (ROOT / "tests/fixtures/allocist-selected.input.json").read_text(encoding="utf-8")
         )
 
-    def _execute_and_verify_w2(self, admitted):
+    def _execute_and_verify_w2(self, admitted, do_verify=True):
         self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
         outcome = self.execution.execute(
             self.actor("os:olga"),
@@ -164,6 +164,8 @@ class BillingReconciliationTest(VerificationTestCase):
             NOW,
         )
         self.assertEqual(outcome["state"], "completed", outcome)
+        if not do_verify:
+            return outcome, None
         verification = self.verify(outcome["attempt_id"])
         self.assertEqual(verification["result"], "passed", verification)
         return outcome, verification
@@ -187,7 +189,7 @@ class BillingReconciliationTest(VerificationTestCase):
             {"kind": "receipt_report", "record_id": "receipt:synthetic-001", "digest": attempt["report_digest"], "launch_id": "launch:synthetic-001", "status": "completed"},
             {"kind": "artifact_verdict", "record_id": "verdict:synthetic-001", "artifact_digest": artifact_digest or attempt["tree_digest_after"]},
             {"kind": "contextist_record", "record_id": "contextist:synthetic-001", "revision": (str(link["head_revision"]) if link and link["head_revision"] else "ctx-syn-7")},
-            {"kind": "billing_line", "record_id": "billing:synthetic-001", "account": "acct", "model": "m", "amount": billing_amount, "currency": "USD", "status": "measured", "usage_scope": "whole_attempt", "window_start": WINDOW["start"], "window_end": WINDOW["end"], "reported_at": reported_at},
+            {"kind": "billing_line", "record_id": "billing:synthetic-001", "account": "acct", "model": "m", "amount": billing_amount, "currency": "USD", "unit": "request", "status": "measured", "usage_scope": "whole_attempt", "window_start": WINDOW["start"], "window_end": WINDOW["end"], "reported_at": reported_at},
         ]
         for i, record in enumerate(records):
             if record["kind"] in skip_kinds:
@@ -222,10 +224,19 @@ class BillingReconciliationTest(VerificationTestCase):
         )
         self.assertEqual(balances["confirmed"], 3)
         self.assertEqual(balances["outstanding"], 0)
+        # Final acceptance is the separate step after reconciliation.
+        accepted = self.acceptance.accept_and_sync(
+            self.actor("os:rhea"),
+            "cmd-accept-recon",
+            attempt["attempt_id"],
+            _verification["verification_id"],
+            NOW,
+        )
+        self.assertTrue(accepted["acceptance_id"], accepted)
 
     def test_missing_billing_preserves_reservation(self):
         admitted = self._admit_w2_with_reservation()
-        attempt, _verification = self._execute_and_verify_w2(admitted)
+        attempt, verification = self._execute_and_verify_w2(admitted)
         self._record_all(attempt, admitted, skip_kinds=("billing_line",))
         result = self.execution.reconcile_billing_evidence(
             self.actor("os:olga"), "cmd-recon-missing", attempt["attempt_id"], NOW
@@ -237,6 +248,56 @@ class BillingReconciliationTest(VerificationTestCase):
             "allowance:synthetic-shared-001", "op-recon-1"
         )
         self.assertEqual(reservation["state"], "outstanding")
+        # Acceptance is refused until reconciliation matches.
+        from factorist.store import PrerequisiteMissing
+
+        with self.assertRaises(PrerequisiteMissing):
+            self.acceptance.accept(
+                self.actor("os:rhea"),
+                "cmd-accept-before-recon",
+                attempt["attempt_id"],
+                verification["verification_id"],
+                NOW,
+            )
+
+    def test_evidence_replay_conflict_and_held_collection(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted, do_verify=False)
+        # Evidence may be collected before verification exists.
+        self.store.record_reconciliation_evidence(
+            self.actor("os:olga"),
+            "cmd-ev-held-launch",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "kind": "external_launch",
+                "record_id": "launch:synthetic-001",
+                "selector": "demo/m",
+                "account": "acct",
+                "started_at": STARTED,
+                "ended_at": ENDED,
+            },
+            NOW,
+        )
+        evaluation = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(evaluation["status"], "unresolved")
+        self.assertIn("missing_record:billing_line", evaluation["reasons"])
+        # Same record id with different content conflicts, not replays.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.record_reconciliation_evidence(
+                self.actor("os:olga"),
+                "cmd-ev-held-conflict",
+                {
+                    "attempt_id": attempt["attempt_id"],
+                    "kind": "external_launch",
+                    "record_id": "launch:synthetic-001",
+                    "selector": "demo/other",
+                    "account": "acct",
+                    "started_at": STARTED,
+                    "ended_at": ENDED,
+                },
+                NOW,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "evidence_conflict")
 
     def test_delayed_billing_unresolved_then_matched(self):
         admitted = self._admit_w2_with_reservation()

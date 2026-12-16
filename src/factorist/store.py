@@ -655,6 +655,7 @@ CREATE TABLE IF NOT EXISTS reconciliation_evidence (
     admission_id TEXT,
     amount INTEGER,
     currency TEXT,
+    unit TEXT,
     usage_scope TEXT,
     window_start INTEGER,
     window_end INTEGER,
@@ -667,6 +668,10 @@ CREATE TABLE IF NOT EXISTS reconciliation_evidence (
     created_at TEXT NOT NULL,
     UNIQUE(kind, record_id)
 );
+CREATE TRIGGER IF NOT EXISTS reconciliation_evidence_no_update BEFORE UPDATE ON reconciliation_evidence
+BEGIN SELECT RAISE(ABORT, 'reconciliation evidence is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS reconciliation_evidence_no_delete BEFORE DELETE ON reconciliation_evidence
+BEGIN SELECT RAISE(ABORT, 'reconciliation evidence is immutable'); END;
 CREATE TABLE IF NOT EXISTS reconciliation_results (
     result_id TEXT PRIMARY KEY,
     attempt_id TEXT NOT NULL,
@@ -676,6 +681,10 @@ CREATE TABLE IF NOT EXISTS reconciliation_results (
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_update BEFORE UPDATE ON reconciliation_results
+BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS reconciliation_results_no_delete BEFORE DELETE ON reconciliation_results
+BEGIN SELECT RAISE(ABORT, 'reconciliation results are immutable'); END;
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -725,6 +734,7 @@ class RequestStore:
         self._migrate_attempts_columns()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
+        self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 15:
@@ -801,6 +811,20 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+
+    def _migrate_reconciliation_evidence_columns(self):
+        columns = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(reconciliation_evidence)")
+        }
+        if columns and "unit" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE reconciliation_evidence ADD COLUMN unit TEXT"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -993,7 +1017,7 @@ class RequestStore:
                 "evidence_id", "attempt_id", "kind", "record_id", "digest",
                 "account", "model", "selector", "artifact_digest", "revision",
                 "launch_id", "decision_id", "admission_id", "amount", "currency",
-                "usage_scope", "window_start", "window_end", "started_at",
+                "unit", "usage_scope", "window_start", "window_end", "started_at",
                 "ended_at", "reported_at", "status", "created_by", "grant_id",
                 "created_at",
             },
@@ -3389,7 +3413,7 @@ class RequestStore:
     _EVIDENCE_STR_FIELDS = (
         "digest", "account", "model", "selector", "artifact_digest",
         "revision", "launch_id", "decision_id", "admission_id",
-        "currency", "usage_scope", "status",
+        "currency", "usage_scope", "status", "unit",
     )
 
     def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
@@ -3424,8 +3448,10 @@ class RequestStore:
                     raise AdmissionDenied(f"evidence field {field} must be a non-negative integer", reason="evidence_malformed")
             for field in self._EVIDENCE_STR_FIELDS:
                 value = payload.get(field)
-                if value is not None and not (isinstance(value, str) and value.strip()):
-                    raise AdmissionDenied(f"evidence field {field} must be a non-empty string", reason="evidence_malformed")
+                if value is not None and not (
+                    isinstance(value, str) and value.strip() and len(value) <= 512
+                ):
+                    raise AdmissionDenied(f"evidence field {field} must be a non-empty string up to 512 chars", reason="evidence_malformed")
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
@@ -3462,12 +3488,16 @@ class RequestStore:
                             reason="cross_attempt_reuse",
                         ),
                     )
-                if existing["digest"] != digest:
+                changed = existing["digest"] != digest or any(
+                    existing[field] != payload.get(field)
+                    for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS
+                )
+                if changed:
                     conn.execute("ROLLBACK")
                     raise self._deny(
                         actor, command_id, now,
                         AdmissionDenied(
-                            "evidence record already recorded with a different digest",
+                            "evidence record already recorded with different content",
                             reason="evidence_conflict",
                         ),
                     )
@@ -3535,7 +3565,8 @@ class RequestStore:
             "SELECT * FROM admissions WHERE admission_id = ?", (attempt["admission_id"],)
         ).fetchone()
         verification = conn.execute(
-            "SELECT * FROM verifications WHERE attempt_id = ? ORDER BY verification_id DESC LIMIT 1",
+            "SELECT * FROM verifications WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(verification_id, 14) AS INTEGER) DESC LIMIT 1",
             (attempt_id,),
         ).fetchone()
         link = conn.execute(
@@ -3578,18 +3609,22 @@ class RequestStore:
             if admission_ev.get("record_id") != admission["admission_id"]:
                 reasons.append("admission_reference_mismatch")
         if launch_ev is not None and admission is not None:
-            if launch_ev.get("selector") is not None and launch_ev["selector"] != admission["selector"]:
+            # Omitted selector/account fail the join (None != expected),
+            # never skip it.
+            if launch_ev.get("selector") != admission["selector"]:
                 reasons.append("launch_selector_mismatch")
-            if launch_ev.get("account") is not None and launch_ev["account"] != admission["account"]:
+            if launch_ev.get("account") != admission["account"]:
                 reasons.append("launch_account_mismatch")
             if launch_ev.get("started_at") is None or launch_ev.get("ended_at") is None or launch_ev["started_at"] > launch_ev["ended_at"]:
                 reasons.append("launch_interval_invalid")
         if receipt_ev is not None:
-            if receipt_ev.get("digest") is not None and attempt["report_digest"] is not None and receipt_ev["digest"] != attempt["report_digest"]:
+            # Digest/launch/status are required join fields: absent
+            # values mismatch instead of skipping the check.
+            if receipt_ev.get("digest") != attempt["report_digest"]:
                 reasons.append("receipt_digest_mismatch")
-            if launch_ev is not None and receipt_ev.get("launch_id") is not None and receipt_ev["launch_id"] != launch_ev["record_id"]:
+            if launch_ev is not None and receipt_ev.get("launch_id") != launch_ev["record_id"]:
                 reasons.append("receipt_launch_mismatch")
-            if receipt_ev.get("status") is not None and receipt_ev["status"] != "completed":
+            if receipt_ev.get("status") != "completed":
                 reasons.append("receipt_not_completed")
         if verdict_ev is not None:
             if verification is None:
@@ -3627,8 +3662,38 @@ class RequestStore:
             if reported_at is not None and reported_at > evaluated_epoch:
                 reasons.append("billing_delayed")
 
+        if billing_ev is not None:
+            reservation_row = conn.execute(
+                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                (attempt["admission_id"],),
+            ).fetchone()
+            if (
+                reservation_row is not None
+                and billing_ev.get("unit") is not None
+                and billing_ev["unit"] != reservation_row["unit"]
+            ):
+                reasons.append("unit_incompatible")
+        else:
+            reservation_row = conn.execute(
+                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                (attempt["admission_id"],),
+            ).fetchone()
         status = "matched" if not reasons else "unresolved"
+        if status == "unresolved" and reservation_row is not None and reservation_row["state"] == "settled":
+            reasons.append("settled_reservation_unresolved")
         return {"status": status, "reasons": reasons, "block_work": status != "matched"}
+
+    def latest_reconciliation_result(self, attempt_id):
+        row = self._conn.execute(
+            "SELECT * FROM reconciliation_results WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(result_id, 5) AS INTEGER) DESC LIMIT 1",
+            (attempt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["reasons"] = json.loads(row["reasons_json"])
+        return result
 
     def record_reconciliation_result(self, actor, attempt_id, status, reasons, now):
         now_s = format_time(now)
@@ -4750,6 +4815,27 @@ class RequestStore:
                         missing="selector_evidence",
                     )
                 )
+            # P12-R ordering: attempts carrying an allowance
+            # reservation must have a matched reconciliation result
+            # before final acceptance (settlement precedes accept).
+            reservation_row = conn.execute(
+                "SELECT reservation_id FROM allowance_reservations"
+                " WHERE admission_id = ?",
+                (attempt_row["admission_id"],),
+            ).fetchone()
+            if reservation_row is not None:
+                latest = conn.execute(
+                    "SELECT status FROM reconciliation_results WHERE attempt_id = ?"
+                    " ORDER BY CAST(substr(result_id, 5) AS INTEGER) DESC LIMIT 1",
+                    (attempt_id,),
+                ).fetchone()
+                if latest is None or latest["status"] != "matched":
+                    raise refuse(
+                        PrerequisiteMissing(
+                            "billing reconciliation has not matched for this attempt",
+                            missing="billing_reconciliation",
+                        )
+                    )
             existing_acceptance = conn.execute(
                 "SELECT * FROM acceptances WHERE attempt_id = ? ORDER BY acceptance_id LIMIT 1",
                 (attempt_id,),

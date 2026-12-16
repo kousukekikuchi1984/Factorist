@@ -880,7 +880,7 @@ class ExecutionService:
         held; this reconciliation joins them with the external
         launch/billing evidence; only a matched join settles the
         allowance reservation (for the measured billing amount,
-        window-keyed by the billing window). Final acceptance
+        credited to the reservation's policy window). Final acceptance
         remains a separate step after reconciliation. Unresolved
         joins persist their reasons, preserve reservations, and
         never authorize a retry. Replaying a matched call returns
@@ -892,45 +892,77 @@ class ExecutionService:
         except StoreError as exc:
             raise self.store._deny(actor, command_id, now, exc) from exc
         evaluation = self.store.evaluate_reconciliation(attempt_id, now)
-        persisted = self.store.record_reconciliation_result(
-            actor, attempt_id, evaluation["status"], evaluation["reasons"], now
-        )
-        result = {**evaluation, **persisted}
-        if evaluation["status"] != "matched":
-            return result
         reservation = self.store.get_allowance_reservation_by_admission(
             attempt["admission_id"]
         )
-        if reservation is None:
-            result["settled_reservation"] = None
+        if evaluation["status"] == "matched":
+            if reservation is not None and reservation["state"] == "settled":
+                latest = self.store.latest_reconciliation_result(attempt_id)
+                if latest is not None and latest["status"] == "matched":
+                    return {
+                        **latest,
+                        "status": "matched",
+                        "block_work": False,
+                        "settled_reservation": reservation["reservation_id"],
+                        "already_settled": True,
+                        "replayed": True,
+                    }
+            billing = next(
+                (
+                    e
+                    for e in self.store.list_reconciliation_evidence(attempt_id)
+                    if e["kind"] == "billing_line"
+                ),
+                None,
+            )
+            settled = None
+            if reservation is not None:
+                amount = billing["amount"] if billing else reservation["max_bound"]
+                # Settlement credits the reservation's policy window
+                # (rolling windows recomputed at settlement time);
+                # the billing window is a containment check, not
+                # the ledger window.
+                window_key = reservation["window_key"]
+                windows = json.loads(reservation["windows_json"] or "[]")
+                if windows and windows[0].get("kind") == "rolling":
+                    from .freshness import to_epoch as _to_epoch
+
+                    epoch = _to_epoch(now)
+                    start0, end0 = windows[0].get("start"), windows[0].get("end")
+                    if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
+                        duration = end0 - start0
+                        offset = int((epoch - start0) // duration)
+                        window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                # Settle FIRST: a matched result is persisted only
+                # after settlement succeeds, so a failed settle
+                # (actor mismatch, retained, ...) never leaves a
+                # false matched row behind.
+                settled = self.store.settle_allowance_reservation(
+                    actor,
+                    reservation["allowance_key"],
+                    reservation["operation_id"],
+                    amount,
+                    now,
+                    window_key=window_key,
+                )
+            persisted = self.store.record_reconciliation_result(
+                actor, attempt_id, "matched", [], now
+            )
+            result = {**evaluation, **persisted}
+            result["settled_reservation"] = (
+                settled["reservation_id"] if settled else None
+            )
+            if settled is not None:
+                result["overrun"] = bool(settled.get("overrun"))
             return result
-        if reservation["state"] == "settled":
-            result["settled_reservation"] = reservation["reservation_id"]
-            result["already_settled"] = True
-            return result
-        billing = next(
-            (
-                e
-                for e in self.store.list_reconciliation_evidence(attempt_id)
-                if e["kind"] == "billing_line"
-            ),
-            None,
+        persisted = self.store.record_reconciliation_result(
+            actor, attempt_id, "unresolved", evaluation["reasons"], now
         )
-        amount = billing["amount"] if billing else reservation["max_bound"]
-        # Settlement credits the reservation's policy window (the
-        # billing window is a containment check, not the ledger
-        # window), so per-window balances stay consistent.
-        window_key = reservation["window_key"]
-        settled = self.store.settle_allowance_reservation(
-            actor,
-            reservation["allowance_key"],
-            reservation["operation_id"],
-            amount,
-            now,
-            window_key=window_key,
-        )
-        result["settled_reservation"] = settled["reservation_id"]
+        result = {**evaluation, **persisted}
+        if reservation is not None and reservation["state"] not in ("settled", "released"):
+            result["preserved_reservations"] = [reservation["reservation_id"]]
         return result
+
 
     def reconcile(self, actor, command_id, attempt_id, disposition, now, reason=None):
         """Reconcile a held/prepared attempt; quarantines residuals first.

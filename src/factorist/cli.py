@@ -258,6 +258,19 @@ def main(argv=None):
     for flag in ("--target-root", "--workspaces-root"):
         inspect_parser.add_argument(flag, default=argparse.SUPPRESS)
         reconcile_parser.add_argument(flag, default=argparse.SUPPRESS)
+    record_evidence = sub.add_parser(
+        "record-reconciliation-evidence",
+        help="record one scoped reconciliation evidence reference",
+    )
+    record_evidence.add_argument("--command-id", required=True)
+    record_evidence.add_argument("--payload-file", required=True)
+    record_evidence.add_argument("--reason", default=None)
+    reconcile_billing = sub.add_parser(
+        "reconcile-billing", help="join seven records and settle on match"
+    )
+    reconcile_billing.add_argument("--command-id", required=True)
+    reconcile_billing.add_argument("--attempt-id", required=True)
+    reconcile_billing.add_argument("--reason", default=None)
 
     verify_parser = sub.add_parser("verify-attempt", help="run the protected oracle on an attempt")
     verify_parser.add_argument("--command-id", required=True)
@@ -484,7 +497,7 @@ def main(argv=None):
                 outcome = {**outcome, "ok": False}
         elif args.command in (
             "stop-attempt", "confirm-containment", "record-inspection",
-            "inspect-attempt", "reconcile-attempt",
+            "inspect-attempt", "reconcile-attempt", "reconcile-billing",
         ):
             if args.command in ("inspect-attempt", "reconcile-attempt") and not (
                 args.target_root and args.workspaces_root
@@ -512,6 +525,12 @@ def main(argv=None):
                 )
             elif args.command == "inspect-attempt":
                 outcome = service.inspect_attempt_draft(actor, args.attempt_id, now)
+            elif args.command == "reconcile-billing":
+                outcome = service.reconcile_billing_evidence(
+                    actor, args.command_id, args.attempt_id, now
+                )
+                if outcome.get("status") != "matched":
+                    outcome = {**outcome, "ok": False}
             else:
                 outcome = service.reconcile(
                     actor, args.command_id, args.attempt_id, args.disposition, now,
@@ -560,6 +579,11 @@ def main(argv=None):
                     outcome = service.sync_acceptance(actor, args.acceptance_id, now)
                     if outcome.get("synced") is False:
                         outcome = {**outcome, "ok": False}
+        elif args.command == "record-reconciliation-evidence":
+            outcome = store.record_reconciliation_evidence(
+                actor, args.command_id, _load_payload_file(args.payload_file), now,
+                reason=args.reason,
+            )
         elif args.command in ("record-observation", "list-observations", "summarize"):
             measurements = MeasurementService(store)
             if args.command == "record-observation":

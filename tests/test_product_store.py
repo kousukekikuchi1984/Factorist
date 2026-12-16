@@ -473,6 +473,30 @@ class SchemaGuardTest(StoreTestCase):
         self.assertEqual(tuple(row), ("settled", 10, 1, None, 0))
         self.assertEqual(len(reopened.list_facts()), 1)
 
+    def test_v14_store_migrates_to_v15_preserving_rows(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        db_path = self.db
+        store.close()
+        raw = sqlite3.connect(db_path)
+        raw.execute("DROP TABLE reconciliation_results")
+        raw.execute("DROP TABLE reconciliation_evidence")
+        raw.execute("PRAGMA user_version=14")
+        raw.commit()
+        raw.close()
+        reopened = self.open_store()
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 15)
+        tables = {
+            row[0]
+            for row in reopened._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        self.assertIn("reconciliation_evidence", tables)
+        self.assertIn("reconciliation_results", tables)
+        self.assertEqual(len(reopened.list_facts()), 1)
+
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
         legacy.execute(
