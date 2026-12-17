@@ -290,6 +290,7 @@ class RouteAuthorityTest(VerificationTestCase):
         )
         self.assertFalse(outcome["admitted"], outcome)
         self.assertEqual(outcome["reason"], "unapproved_account")
+        self.assertEqual(ChangedBindingAllocist.calls, 1)
         self._assert_no_new_admission(*before)
 
     def test_amend_inherits_route_authority(self):

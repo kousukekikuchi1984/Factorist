@@ -24,15 +24,16 @@ from .entitlement import (
 )
 from .freshness import evaluate_freshness, to_epoch, valid_policy
 from .store import (
+    ROUTE_BINDING_FIELDS,
     AdmissionDenied,
     ChangedPayload,
-    route_authority_digest,
-    validate_route_authority,
     InvalidPayload,
     NotFound,
     StoreError,
     authorize,
     payload_digest,
+    route_authority_digest,
+    validate_route_authority,
 )
 
 
@@ -737,10 +738,7 @@ class AdmissionService:
             elif stored_authority is not None and not any(
                 bool(constraint)
                 and all(
-                    field in (
-                        "resource", "agent", "provider", "model",
-                        "selector", "profile", "adapter_version",
-                    )
+                    field in ROUTE_BINDING_FIELDS
                     and (entry.get(field) if field == "adapter_version" else binding.get(field))
                     == constraint[field]
                     for field in constraint

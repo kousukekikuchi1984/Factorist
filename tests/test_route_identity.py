@@ -120,7 +120,8 @@ def evaluate(authority):
         reasons.append("unsupported_binding")
 
     account_mismatch = (
-        _present(approved)
+        not _present(authority_account)
+        and _present(approved)
         and _present(binding.get("account"))
         and binding["account"] != approved
     ) or (
@@ -186,7 +187,7 @@ def evaluate(authority):
         if len(versions) > 1 or not _present(discovery.get("adapter_version")):
             reasons.append("adapter_version_mismatch")
 
-    if isinstance(route_authority, dict) and route_authority:
+    if isinstance(route_authority, dict) and route_authority and "route_authority_mismatch" not in reasons:
         permitted = route_authority.get("permitted_bindings")
         matched = False
         if isinstance(permitted, list):
