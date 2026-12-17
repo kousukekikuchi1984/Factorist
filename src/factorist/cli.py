@@ -504,9 +504,7 @@ def main(argv=None):
                      "detail": "delegist bin, target root, adapter executable and workspaces root are required"},
                     2,
                 )
-            from datetime import datetime, timezone
-
-            trusted_now_fn = lambda: datetime.now(timezone.utc)  # noqa: E731 - live trusted clock
+            trusted_now_fn = _now  # live trusted clock
             if getattr(args, "now", None):
                 try:
                     from .store import parse_time

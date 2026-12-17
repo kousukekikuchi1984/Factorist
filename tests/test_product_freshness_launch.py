@@ -89,8 +89,19 @@ class FreshnessLaunchBoundaryTest(ExecutionTestCase):
             self.actor(), "cmd-exec-after-expiry", self.execute_payload(), NOW
         )
         self.assertEqual(outcome["state"], "held", outcome)
+        # One second past expiry also exceeds the 3600s age bound:
+        # stale_snapshot is the first precedence reason.
+        self.assertIn("stale_snapshot", outcome["hold_reasons"])
         self.assertEqual(outcome["launches"], 0)
         self.assertEqual(self.launches(), 0)
+
+    def test_non_callable_trusted_clock_rejected(self):
+        with self.assertRaises(ValueError):
+            ExecutionService(
+                self.store, self.fake, self.target, self.adapter_path,
+                Path(self.tmp.name) / "workspaces-badclock",
+                trusted_now_fn=NOW,
+            )
 
     def test_replayed_held_command_reports_zero_launches(self):
         service = self._service_with_clock(

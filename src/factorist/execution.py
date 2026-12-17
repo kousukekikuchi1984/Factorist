@@ -247,7 +247,18 @@ class ExecutionService:
                         f"command {command_id} was already used for another operation"
                     ),
                 )
-            attempt["launches"] = 1 if attempt.get("receipt_status") is not None or attempt.get("dispatcher_exit") is not None else 0
+            # No-launch classifications (freshness/stop/pause held
+            # before the sender boundary) report launches: 0 on
+            # replay exactly as on first outcome; every attempt
+            # past the boundary launched once.
+            attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
+                "freshness_denied_at_launch" in attempt
+                or any(
+                    reason.endswith("_before_launch")
+                    for reason in attempt.get("hold_reasons") or []
+                )
+                or attempt.get("receipt_status") is None
+            ) else 1
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
