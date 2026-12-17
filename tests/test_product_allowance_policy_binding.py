@@ -13,6 +13,7 @@ genuinely reapproved revision changes the limit.
 import copy
 import hashlib
 import json
+import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -294,6 +295,13 @@ class AllowancePolicyBindingTest(VerificationTestCase):
             inherited["allowance_policy_digest"], first["allowance_policy_digest"]
         )
         self.assertEqual(inherited["allowance_policy"]["denominator"], 5)
+        # The inherited revision's plan_digest equals the digest
+        # approvals computes for the same declared terms (shared
+        # plan_digest_material helper pins the coupling).
+        declared = compute_plan_digests(
+            {"plan_id": first_plan, **self._semantic(allowance_policy=self._policy(5))}
+        )
+        self.assertEqual(inherited["plan_digest"], declared["plan_digest"])
 
     def test_amend_omitting_allowance_under_changed_budget_rejected(self):
         first_plan = self._amend_and_approve(denominator=5)
@@ -327,11 +335,10 @@ class AllowancePolicyBindingTest(VerificationTestCase):
     def test_tampered_stored_policy_denied_at_admission(self):
         self._amend_and_approve(denominator=20)
         # Simulate a store row whose contents no longer match its
-        # digest (trigger dropped only inside this test's raw
-        # connection): admission re-normalization must deny
-        # cleanly with policy_revision_mismatch, never KeyError.
-        import sqlite3
-
+        # digest (DROP TRIGGER is database-wide; this test's temp
+        # DB is discarded afterwards): admission re-normalization
+        # must deny cleanly with policy_revision_mismatch, never
+        # KeyError.
         raw = sqlite3.connect(self.db)
         raw.execute("DROP TRIGGER plans_no_update")
         row = raw.execute(

@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .entitlement import AllowancePolicyError, canonical_policy_digest, normalize_allowance_policy
-from .store import InvalidPayload
+from .store import InvalidPayload, plan_digest_material
 
 
 def _digest(document):
@@ -121,19 +121,17 @@ def compute_plan_digests(semantic):
             ) from exc
         allowance_policy_digest = canonical_policy_digest(allowance_policy)
     allowance_exempt = bool(semantic.get("allowance_exempt", False))
-    plan_material = {
-        "requirements_digest": requirements_digest,
-        "criteria_digest": criteria_digest,
-        "target_digest": target_digest,
-        "budget_digest": budget_digest,
-        "mode": semantic.get("mode"),
-    }
-    if allowance_policy_digest is not None or allowance_exempt:
-        # Only policy-carrying revisions mix the allowance terms
-        # into plan_digest; legacy no-policy digests are unchanged.
-        plan_material["allowance_policy_digest"] = allowance_policy_digest
-        plan_material["allowance_exempt"] = allowance_exempt
-    plan_digest = _digest(plan_material)
+    plan_digest = plan_digest_material(
+        {
+            "requirements_digest": requirements_digest,
+            "criteria_digest": criteria_digest,
+            "target_digest": target_digest,
+            "budget_digest": budget_digest,
+            "mode": semantic.get("mode"),
+        },
+        allowance_policy_digest,
+        allowance_exempt,
+    )
     return {
         "requirements_digest": requirements_digest,
         "criteria_digest": criteria_digest,

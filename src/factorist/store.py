@@ -260,6 +260,24 @@ def _valid_window_key(key):
     return 0 <= start < end
 
 
+def plan_digest_material(base_digests, allowance_policy_digest, allowance_exempt):
+    """Plan-digest document shared by approvals and store amend.
+
+    Legacy revisions (no policy, no exemption) keep the 5-key
+    shape; allowance-carrying revisions add the policy digest
+    and exemption flag so the plan approval subject binds the
+    allowance terms (declared or inherited identically).
+    """
+    material = dict(base_digests)
+    if allowance_policy_digest is not None or allowance_exempt:
+        material["allowance_policy_digest"] = allowance_policy_digest
+        material["allowance_exempt"] = bool(allowance_exempt)
+    canonical = json.dumps(
+        material, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def payload_digest(payload, expected_version):
     canonical = json.dumps(
         {"payload": payload, "expected_version": expected_version},
@@ -3433,25 +3451,22 @@ class RequestStore:
                 digests["allowance_policy_digest"] = base["allowance_policy_digest"]
                 digests["allowance_exempt"] = base["allowance_exempt"]
                 # The inherited terms are mixed into this
-                # revision's plan_digest in the same shape
-                # compute_plan_digests uses for declared policies,
-                # so the plan approval subject binds them too.
-                digests["plan_digest"] = hashlib.sha256(
-                    json.dumps(
-                        {
-                            "requirements_digest": digests["requirements_digest"],
-                            "criteria_digest": digests["criteria_digest"],
-                            "target_digest": digests["target_digest"],
-                            "budget_digest": digests["budget_digest"],
-                            "mode": payload.get("mode") or base["mode"],
-                            "allowance_policy_digest": digests["allowance_policy_digest"],
-                            "allowance_exempt": bool(digests["allowance_exempt"]),
-                        },
-                        sort_keys=True,
-                        separators=(",", ":"),
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                ).hexdigest()
+                # revision's plan_digest via plan_digest_material,
+                # the same helper approvals uses for declared
+                # policies, so the plan approval subject binds
+                # them too. Mode is the base mode (amend cannot
+                # change it).
+                digests["plan_digest"] = plan_digest_material(
+                    {
+                        "requirements_digest": digests["requirements_digest"],
+                        "criteria_digest": digests["criteria_digest"],
+                        "target_digest": digests["target_digest"],
+                        "budget_digest": digests["budget_digest"],
+                        "mode": base["mode"],
+                    },
+                    digests["allowance_policy_digest"],
+                    bool(digests["allowance_exempt"]),
+                )
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
         except StoreError as exc:
