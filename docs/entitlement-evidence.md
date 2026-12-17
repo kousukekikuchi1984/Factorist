@@ -168,9 +168,11 @@ rejected under a changed budget. The budget digest binds the
 plan's money cap/currency document, and the policy currency
 is checked against the approved plan currency at plan
 creation. Note: command payload digests for plan creation now
-include the allowance keys, so a pre-upgrade command id retried
-after upgrade fails closed with `ChangedPayload` instead of
-replaying. Remaining capacity is computed by the evaluator
+include the allowance keys on allowance-carrying revisions, so
+a pre-upgrade command id for such a revision retried after
+upgrade fails closed with `ChangedPayload` instead of
+replaying; legacy no-allowance payloads are unchanged and
+still replay. Remaining capacity is computed by the evaluator
 but not yet enforced here — capacity accounting against
 reservations arrives with P12-O/P. No provider semantics are
 claimed; enforcement levels remain asserted labels until the

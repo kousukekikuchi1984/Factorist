@@ -12,6 +12,7 @@ genuinely reapproved revision changes the limit.
 
 import copy
 import hashlib
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -322,6 +323,33 @@ class AllowancePolicyBindingTest(VerificationTestCase):
                 NOW,
             )
         self.assertEqual(ctx.exception.fields["reason"], "allowance_exempt_conflict")
+
+    def test_tampered_stored_policy_denied_at_admission(self):
+        self._amend_and_approve(denominator=20)
+        # Simulate a store row whose contents no longer match its
+        # digest (trigger dropped only inside this test's raw
+        # connection): admission re-normalization must deny
+        # cleanly with policy_revision_mismatch, never KeyError.
+        import sqlite3
+
+        raw = sqlite3.connect(self.db)
+        raw.execute("DROP TRIGGER plans_no_update")
+        row = raw.execute(
+            "SELECT allowance_policy_json FROM plans WHERE plan_id = ?",
+            (self.plan_id,),
+        ).fetchone()
+        policy = json.loads(row[0])
+        policy["denominator"] = 500
+        raw.execute(
+            "UPDATE plans SET allowance_policy_json = ? WHERE plan_id = ?",
+            (json.dumps(policy, sort_keys=True), self.plan_id),
+        )
+        raw.commit()
+        raw.close()
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._admit_w2(policy="omit")
+        self.assertEqual(ctx.exception.fields["reason"], "policy_revision_mismatch")
+        self.assertEqual(self._reservation_count(), 0)
 
     def test_policy_and_exempt_are_mutually_exclusive_at_plan_creation(self):
         with self.assertRaises(InvalidPayload):

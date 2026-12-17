@@ -2936,7 +2936,7 @@ class RequestStore:
         policy_json = payload.get("allowance_policy_json")
         policy_digest = payload.get("allowance_policy_digest")
         exempt = payload.get("allowance_exempt", 0)
-        if exempt not in (0, 1, True, False):
+        if not isinstance(exempt, (bool, int)) or exempt not in (0, 1):
             raise InvalidPayload("payload.allowance_exempt must be 0 or 1")
         if policy_json is not None:
             if not isinstance(policy_json, str):
@@ -3432,6 +3432,26 @@ class RequestStore:
                 digests["allowance_policy_json"] = base["allowance_policy_json"]
                 digests["allowance_policy_digest"] = base["allowance_policy_digest"]
                 digests["allowance_exempt"] = base["allowance_exempt"]
+                # The inherited terms are mixed into this
+                # revision's plan_digest in the same shape
+                # compute_plan_digests uses for declared policies,
+                # so the plan approval subject binds them too.
+                digests["plan_digest"] = hashlib.sha256(
+                    json.dumps(
+                        {
+                            "requirements_digest": digests["requirements_digest"],
+                            "criteria_digest": digests["criteria_digest"],
+                            "target_digest": digests["target_digest"],
+                            "budget_digest": digests["budget_digest"],
+                            "mode": payload.get("mode") or base["mode"],
+                            "allowance_policy_digest": digests["allowance_policy_digest"],
+                            "allowance_exempt": bool(digests["allowance_exempt"]),
+                        },
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).hexdigest()
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
         except StoreError as exc:
