@@ -169,16 +169,24 @@ class ApprovalService:
 
     def _plan_payload(self, semantic, digests):
         policy = digests.pop("allowance_policy")
-        return {
-            **digests,
-            "allowance_policy_json": (
-                json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                if policy is not None
-                else None
-            ),
-            "allowance_exempt": 1 if digests["allowance_exempt"] else 0,
-            "work_items": semantic.get("work_items") or [],
-        }
+        payload = {**digests, "work_items": semantic.get("work_items") or []}
+        # Omit the allowance keys entirely when the semantic
+        # declares neither a policy nor an exemption: the store
+        # distinguishes omitted (legacy/inherit-on-amend) from an
+        # explicit empty declaration.
+        if policy is not None:
+            payload["allowance_policy_json"] = json.dumps(
+                policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            payload["allowance_exempt"] = 0
+        elif digests["allowance_exempt"]:
+            payload["allowance_policy_json"] = None
+            payload["allowance_policy_digest"] = None
+            payload["allowance_exempt"] = 1
+        else:
+            payload.pop("allowance_policy_digest", None)
+            payload.pop("allowance_exempt", None)
+        return payload
 
     def create_plan(self, actor, command_id, semantic, now, reason=None):
         validate_semantic(semantic)

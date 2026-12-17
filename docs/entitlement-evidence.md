@@ -154,16 +154,23 @@ the normalized policy), `unbounded_fallback`, and
 `provider_entitlement` source evidence can establish
 consumption (allowlist, not blacklist), and amounts/statuses
 are validated before any arithmetic.
-`AdmissionService.admit` invokes both only when the command
-payload carries an allowance policy: policy/evidence failures
-deny admission before routing with the primary reason, and no
-reservation is created. Without a policy the pre-existing
-admission path is unchanged. The budget digest binds the
-plan's money cap/currency document; allowance terms are
-host-supplied under the run grant and are not separately
-plan-approved, and the policy currency is checked only when
-the payload budget is supplied (the plan view exposes no
-currency). Remaining capacity is computed by the evaluator
+`AdmissionService.admit` invokes the evaluator whenever the
+approved plan carries a policy (authoritative terms, payload
+restatement optional) or when a legacy plan's payload carries
+one: policy/evidence failures deny admission before routing
+with the primary reason, and no reservation is created.
+Plans with neither stored policy nor exemption are the
+grandfathered legacy class (both v19 columns empty), which
+keeps the pre-existing payload-bound admission path; an amend
+that omits the allowance fields inherits the base revision's
+policy/exemption while the budget digest is unchanged and is
+rejected under a changed budget. The budget digest binds the
+plan's money cap/currency document, and the policy currency
+is checked against the approved plan currency at plan
+creation. Note: command payload digests for plan creation now
+include the allowance keys, so a pre-upgrade command id retried
+after upgrade fails closed with `ChangedPayload` instead of
+replaying. Remaining capacity is computed by the evaluator
 but not yet enforced here — capacity accounting against
 reservations arrives with P12-O/P. No provider semantics are
 claimed; enforcement levels remain asserted labels until the

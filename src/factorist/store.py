@@ -2967,10 +2967,21 @@ class RequestStore:
             if not self._is_digest(value):
                 raise InvalidPayload(f"payload.{field} must be 64 lowercase hex chars")
             digests[field] = value
-        policy_json, policy_digest, exempt = self._plan_allowance_fields(payload)
-        digests["allowance_policy_json"] = policy_json
-        digests["allowance_policy_digest"] = policy_digest
-        digests["allowance_exempt"] = exempt
+        omitted = (
+            "allowance_policy_json" not in payload
+            and "allowance_policy_digest" not in payload
+            and "allowance_exempt" not in payload
+        )
+        if omitted:
+            digests["allowance_policy_json"] = None
+            digests["allowance_policy_digest"] = None
+            digests["allowance_exempt"] = 0
+        else:
+            policy_json, policy_digest, exempt = self._plan_allowance_fields(payload)
+            digests["allowance_policy_json"] = policy_json
+            digests["allowance_policy_digest"] = policy_digest
+            digests["allowance_exempt"] = exempt
+        digests["allowance_omitted"] = omitted
         return digests
 
     def create_plan(self, actor, command_id, payload, now, reason=None):
@@ -3406,6 +3417,21 @@ class RequestStore:
                 raise InvalidPayload("plan mode cannot change via amend")
             self._validate_reason(reason)
             digests = self._plan_digests(payload)
+            # P12-RM01: an amend that omits the allowance fields
+            # inherits the base revision's policy/exemption while
+            # the budget revision is unchanged; dropping them
+            # silently (or under a changed budget) is rejected.
+            if digests.get("allowance_omitted") and (
+                base["allowance_policy_json"] is not None or base["allowance_exempt"]
+            ):
+                if digests["budget_digest"] != base["budget_digest"]:
+                    raise InvalidPayload(
+                        "amend must restate the allowance policy or exemption "
+                        "for the new budget revision"
+                    )
+                digests["allowance_policy_json"] = base["allowance_policy_json"]
+                digests["allowance_policy_digest"] = base["allowance_policy_digest"]
+                digests["allowance_exempt"] = base["allowance_exempt"]
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
         except StoreError as exc:

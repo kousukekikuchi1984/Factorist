@@ -277,6 +277,52 @@ class AllowancePolicyBindingTest(VerificationTestCase):
                 {"plan_id": self.plan_id, **changed}, NOW,
             )
 
+    def test_amend_omitting_allowance_inherits_policy_under_same_budget(self):
+        first_plan = self._amend_and_approve(denominator=5)
+        first = self.approvals.get_plan(self.actor("os:olga"), first_plan, NOW)
+        # Amend again without declaring policy or exemption: the
+        # stored terms carry over while the budget is unchanged.
+        self._rev_counter += 1
+        n = self._rev_counter
+        amended = self.approvals.amend_plan(
+            self.actor("os:carol"), f"cmd-amend-inherit-{n}",
+            {"plan_id": first_plan, **self._semantic()}, NOW,
+        )
+        inherited = self.approvals.get_plan(self.actor("os:olga"), amended["plan_id"], NOW)
+        self.assertEqual(
+            inherited["allowance_policy_digest"], first["allowance_policy_digest"]
+        )
+        self.assertEqual(inherited["allowance_policy"]["denominator"], 5)
+
+    def test_amend_omitting_allowance_under_changed_budget_rejected(self):
+        first_plan = self._amend_and_approve(denominator=5)
+        changed = self._semantic()
+        changed["budget"] = {"cap": "50", "currency": "USD"}
+        with self.assertRaises(InvalidPayload):
+            self.approvals.amend_plan(
+                self.actor("os:carol"), "cmd-amend-drop-policy",
+                {"plan_id": first_plan, **changed}, NOW,
+            )
+
+    def test_exempt_plan_rejects_allowance_evidence_payload(self):
+        self._amend_and_approve(exempt=True)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admission.admit(
+                self.actor("os:olga"),
+                "cmd-admit-exempt-evidence",
+                {
+                    "request_id": "R1",
+                    "plan_id": self.plan_id,
+                    "work_id": "W2",
+                    "product_id": "factorist",
+                    "required_account": "acct",
+                    "allocist_input": copy.deepcopy(FIXTURE),
+                    "allowance_evidence": self._evidence(),
+                },
+                NOW,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "allowance_exempt_conflict")
+
     def test_policy_and_exempt_are_mutually_exclusive_at_plan_creation(self):
         with self.assertRaises(InvalidPayload):
             self.approvals.amend_plan(
