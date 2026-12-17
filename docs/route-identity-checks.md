@@ -3,7 +3,9 @@
 Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 (P12-G merged). This turns divergences D1–D3 from
 [evidence rules](evidence-rules.md) into a testable contract,
-implemented in admission by P12-M, against
+implemented in admission by P12-M and hardened in P12-RM01/RM02
+(schema v19/v20: plan-bound allowance policy and route
+authority; see the RM02 note below), against
 `src/factorist/admission.py` today and the pinned Allocist
 contract at `891abe31e53b21dc17904e3a9c2707d5ab9d2d12`
 (manifest): schema 0.1, algorithm 1; decision/binding fields per
@@ -39,7 +41,7 @@ not invented.
 
 | Field | Authority | Must agree with | Present in pinned contract / inputs? |
 | --- | --- | --- | --- |
-| Approved account | Operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; mandatory since P12-M, D1) | `binding.account` and `resource.account` | Factorist payload only |
+| Approved account | Plan approval when stored route authority exists (P12-RM02, schema v20); otherwise operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; mandatory since P12-M, D1) | `binding.account` and `resource.account` | Factorist plan/payload only |
 | Provider | Allocist binding, cross-checked to the resource document's `provider` | `resource.provider` | Both in pinned shapes |
 | Agent | Binding `agent` = resource document `agent` (today), and catalog entry exists for it | `resource.agent`, catalog key | Both |
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
@@ -72,8 +74,18 @@ double-report them.
 3. `unsupported_binding` — catalog entry missing or incomplete
    (`launcher_agent`, `adapter_executable`, `adapter_version`,
    `selector`).
-4. `account_mismatch` — binding account ≠ approved account, or
-   binding account ≠ resource account.
+4. `unapproved_account` — stored route authority exists and the
+   payload `required_account` or binding account differs from
+   the approved account.
+4aa. `route_authority_mismatch` — stored authority malformed
+   or digest-mismatched.
+4b. `account_mismatch` — binding account ≠ approved account, or
+   binding account ≠ resource account. With stored route
+   authority, a payload `required_account` differing from the
+   approved account (or a selected binding account differing
+   from it) reports `unapproved_account` instead, before
+   routing / at selection; a malformed or digest-mismatched
+   stored authority reports `route_authority_mismatch`.
 5. `resource_identity_mismatch` — resource/state missing, or
    resource `agent` ≠ binding `agent`.
 6. `provider_mismatch` — binding provider ≠ resource provider.
@@ -87,6 +99,9 @@ double-report them.
 11. `adapter_version_mismatch` — catalog, discovery, and (when
     present) input-agent adapter versions do not all agree, or
     the discovery adapter version is missing.
+11b. `binding_not_permitted` — stored route authority exists and
+    no permitted-bindings entry matches the selected binding
+    (adapter_version compared against the catalog entry).
 12. `selection_unenforceable` — observation-only selection:
     `exact_selection` is not `true`, discovery
     `selection_supported` is not `true`, or discovery `complete`
@@ -152,6 +167,25 @@ were updated in the same change to assert these denials
 test-only reference evaluator remains the specification oracle
 and is not imported by the product.
 
+
+## Plan-bound authority (P12-RM02, schema v20)
+
+Since P12-RM02 an approved plan revision may carry route
+authority (`plans.route_authority_json` + digest): the approved
+account and permitted bindings (resource/agent/provider/model/
+selector/profile, plus catalog `adapter_version`) resolved
+from protected plan approval, bound into `plan_digest`.
+Admission then resolves the account from the stored authority
+exclusively — a payload `required_account` may only restate it
+(`unapproved_account` before routing), and consistent changes
+across payload, resource document, and binding still deny
+because the authority is unchanged. Selected bindings outside
+every permitted entry deny `binding_not_permitted`. Stored
+authority that fails self-certification denies
+`route_authority_mismatch`. Legacy plans without stored
+authority keep the P12-M payload-required behavior above;
+amends omitting the authority inherit it under an unchanged
+budget digest and must restate it under a changed budget.
 
 ## Still unverified
 

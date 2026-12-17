@@ -24,6 +24,7 @@ from .entitlement import (
 )
 from .freshness import evaluate_freshness, to_epoch, valid_policy
 from .store import (
+    ROUTE_BINDING_FIELDS,
     AdmissionDenied,
     ChangedPayload,
     InvalidPayload,
@@ -31,6 +32,8 @@ from .store import (
     StoreError,
     authorize,
     payload_digest,
+    route_authority_digest,
+    validate_route_authority,
 )
 
 
@@ -277,19 +280,58 @@ class AdmissionService:
                         reason="budget_mismatch",
                     ),
                 )
+        # P12-RM02: when the approved plan revision carries route
+        # authority, the approved account and permitted bindings
+        # come from that stored authority exclusively. A payload
+        # required_account may only restate it; changing the
+        # account consistently in payload, resource document and
+        # binding still denies (unapproved_account) because the
+        # stored authority is unchanged.
+        stored_authority = plan.get("route_authority")
+        approved_bindings = None
+        if stored_authority is not None:
+            try:
+                validate_route_authority(stored_authority)
+            except InvalidPayload:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "stored route authority is malformed",
+                        reason="route_authority_mismatch",
+                    ),
+                ) from None
+            if route_authority_digest(stored_authority) != plan.get("route_authority_digest"):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "stored route authority digest does not match its contents",
+                        reason="route_authority_mismatch",
+                    ),
+                )
+            required_account = stored_authority.get("approved_account")
+            if payload.get("required_account") is not None and payload.get("required_account") != required_account:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "required_account does not match the approved route authority",
+                        reason="unapproved_account",
+                    ),
+                )
+            approved_bindings = stored_authority.get("permitted_bindings") or []
         # P12-M (D1): the approved account reference is mandatory
         # and comes from the trusted host payload under the admit
         # grant. Absent/blank/non-string denies before routing;
         # binding-account equality is rechecked after selection.
-        required_account = payload.get("required_account")
-        if not (isinstance(required_account, str) and required_account.strip()):
-            raise _deny(
-                self.store, actor, command_id, now,
-                AdmissionDenied(
-                    "approved account reference is required for admission",
-                    reason="approved_account_missing",
-                ),
-            )
+        if stored_authority is None:
+            required_account = payload.get("required_account")
+            if not (isinstance(required_account, str) and required_account.strip()):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "approved account reference is required for admission",
+                        reason="approved_account_missing",
+                    ),
+                )
         if not valid_policy(self.max_snapshot_age_seconds):
             # P12-N/D6: no silent unlimited-age default. The bound
             # is operator Factorist policy (constructor/CLI), never
@@ -652,7 +694,9 @@ class AdmissionService:
             deny_reason = "unsupported_binding"
         elif binding.get("selector") != entry["selector"]:
             deny_reason = "selector_mismatch"
-        elif binding.get("account") != required_account:
+        elif stored_authority is not None and binding.get("account") != required_account:
+            deny_reason = "unapproved_account"
+        elif stored_authority is None and binding.get("account") != required_account:
             deny_reason = "account_mismatch"
         else:
             resources = allocist_input.get("resources") or {}
@@ -666,6 +710,8 @@ class AdmissionService:
                 deny_reason = "resource_identity_mismatch"
             elif resource_doc.get("agent") != binding.get("agent"):
                 deny_reason = "resource_identity_mismatch"
+            elif stored_authority is not None and binding.get("account") != required_account:
+                deny_reason = "unapproved_account"
             elif binding.get("account") != resource_doc.get("account"):
                 deny_reason = "account_mismatch"
             elif binding.get("provider") != resource_doc.get("provider"):
@@ -689,6 +735,22 @@ class AdmissionService:
                 )
             ):
                 deny_reason = "adapter_version_mismatch"
+            elif stored_authority is not None and not any(
+                bool(constraint)
+                and all(
+                    field in ROUTE_BINDING_FIELDS
+                    and (entry.get(field) if field == "adapter_version" else binding.get(field))
+                    == constraint[field]
+                    for field in constraint
+                )
+                for constraint in approved_bindings or []
+                if isinstance(constraint, dict)
+            ):
+                # adapter_version is a catalog property, not a
+                # binding field: it is compared against the
+                # catalog entry, all other fields against the
+                # selected binding.
+                deny_reason = "binding_not_permitted"
             else:
                 # P12-N/D6-D7: freshness judged at evaluation and
                 # admission times, per evidence kind, with the

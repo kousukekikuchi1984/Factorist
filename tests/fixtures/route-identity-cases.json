@@ -411,6 +411,105 @@
           "selection_unenforceable"
         ]
       }
+    },
+    {
+      "id": "rm02_authority_matching",
+      "overrides": {
+        "route_authority": {
+          "approved_account": "acct",
+          "permitted_bindings": [
+            {
+              "resource": "A",
+              "agent": "agent1",
+              "provider": "vendor",
+              "model": "m",
+              "selector": "demo/m",
+              "profile": "isolated",
+              "adapter_version": "2.13.0"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "admit_candidate",
+        "reasons": []
+      }
+    },
+    {
+      "id": "rm02_payload_account_differs",
+      "overrides": {
+        "route_authority": {
+          "approved_account": "acct",
+          "permitted_bindings": [
+            {
+              "resource": "A",
+              "agent": "agent1",
+              "provider": "vendor",
+              "model": "m",
+              "selector": "demo/m",
+              "profile": "isolated",
+              "adapter_version": "2.13.0"
+            }
+          ]
+        },
+        "required_account": "other-acct"
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "unapproved_account"
+        ]
+      }
+    },
+    {
+      "id": "rm02_binding_not_permitted",
+      "overrides": {
+        "route_authority": {
+          "approved_account": "acct",
+          "permitted_bindings": [
+            {
+              "resource": "A",
+              "agent": "agent1",
+              "provider": "vendor",
+              "model": "other-model",
+              "selector": "demo/m",
+              "profile": "isolated",
+              "adapter_version": "2.13.0"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "binding_not_permitted"
+        ]
+      }
+    },
+    {
+      "id": "rm02_authority_malformed",
+      "overrides": {
+        "route_authority": {
+          "approved_account": "",
+          "permitted_bindings": [
+            {
+              "resource": "A",
+              "agent": "agent1",
+              "provider": "vendor",
+              "model": "m",
+              "selector": "demo/m",
+              "profile": "isolated",
+              "adapter_version": "2.13.0"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "outcome": "deny",
+        "reasons": [
+          "route_authority_mismatch"
+        ]
+      }
     }
   ]
 }

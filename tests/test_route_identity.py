@@ -22,6 +22,8 @@ PRECEDENCE = [
     "approved_account_missing",
     "binding_field_missing",
     "unsupported_binding",
+    "unapproved_account",
+    "route_authority_mismatch",
     "account_mismatch",
     "resource_identity_mismatch",
     "provider_mismatch",
@@ -30,6 +32,7 @@ PRECEDENCE = [
     "selector_mismatch",
     "profile_mismatch",
     "adapter_version_mismatch",
+    "binding_not_permitted",
     "selection_unenforceable",
     "selector_not_advertised",
 ]
@@ -89,7 +92,20 @@ def evaluate(authority):
     if not isinstance(catalog, dict):
         catalog = None
 
+    # P12-RM02: stored route authority (when present) is the
+    # approved-account source; payload required_account may only
+    # restate it.
+    route_authority = authority.get("route_authority")
+    authority_account = None
+    if isinstance(route_authority, dict) and route_authority:
+        authority_account = route_authority.get("approved_account")
+        if not _present(authority_account):
+            reasons.append("route_authority_mismatch")
     approved = authority.get("required_account")
+    if _present(authority_account):
+        if _present(approved) and approved != authority_account:
+            reasons.append("unapproved_account")
+        approved = authority_account
     if not _present(approved):
         reasons.append("approved_account_missing")
 
@@ -104,7 +120,8 @@ def evaluate(authority):
         reasons.append("unsupported_binding")
 
     account_mismatch = (
-        _present(approved)
+        not _present(authority_account)
+        and _present(approved)
         and _present(binding.get("account"))
         and binding["account"] != approved
     ) or (
@@ -152,6 +169,9 @@ def evaluate(authority):
     if catalog_ok and _present(binding.get("selector")) and binding["selector"] != catalog["selector"]:
         reasons.append("selector_mismatch")
 
+    if _present(authority_account) and _present(binding.get("account")) and binding["account"] != authority_account:
+        reasons.append("unapproved_account")
+
     if catalog_ok:
         # A missing discovery adapter version cannot agree with
         # the catalog, so it denies; the input-agent version is
@@ -166,6 +186,23 @@ def evaluate(authority):
             versions.add(input_agent["adapter_version"])
         if len(versions) > 1 or not _present(discovery.get("adapter_version")):
             reasons.append("adapter_version_mismatch")
+
+    if isinstance(route_authority, dict) and route_authority and "route_authority_mismatch" not in reasons:
+        permitted = route_authority.get("permitted_bindings")
+        matched = False
+        if isinstance(permitted, list):
+            for constraint in permitted:
+                if not isinstance(constraint, dict) or not constraint:
+                    continue
+                if all(
+                    (catalog.get(field) if field == "adapter_version" and catalog else binding.get(field))
+                    == constraint[field]
+                    for field in constraint
+                ):
+                    matched = True
+                    break
+        if not matched:
+            reasons.append("binding_not_permitted")
 
     if not resource_missing:
         capabilities = resource.get("capabilities") if resource else None
@@ -293,7 +330,7 @@ class RouteIdentityTest(unittest.TestCase):
             line.split("`")[1]
             for line in section.splitlines()
             if line[:2] in ("1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.")
-            or line.startswith(("10.", "11.", "12.", "13."))
+            or line.startswith(("4aa.", "4b.", "10.", "11.", "11b.", "12.", "13."))
         ]
         self.assertEqual(ordered, PRECEDENCE)
 
