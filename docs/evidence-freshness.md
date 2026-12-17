@@ -147,6 +147,23 @@ the P12-N change to assert the new denials
 `test_snapshot_age_exactly_at_bound_admitted` for the strict-`>`
 boundary retained).
 
+## Launch-boundary recheck (P12-RM03)
+
+Since P12-RM03 the dispatch freshness check runs twice: an
+early gate before workspace creation, and again at the sender
+boundary after workspace preparation, using the trusted clock
+(service `trusted_now_fn` injection / CLI `--now` operator
+override; the payload `now` otherwise). The persisted
+admission bound remains authoritative. A launch-boundary
+denial classifies the prepared attempt held with durable
+no-launch proof (zero launches, no receipt/dispatcher
+crossing, original receipt status preserved as none) and
+records the stable freshness reason in `hold_reasons`; the
+reservation/intent stay outstanding until an authorized
+`never_started` reconciliation (with recorded inspection
+attesting zero launches) releases them exactly once. Exact
+equality at expiry denies (`<=`); one second before launches.
+
 ## Still unverified
 
 Real Allocist/host timestamp semantics beyond the pinned fixture
