@@ -18,6 +18,7 @@ import subprocess
 from .approvals import ApprovalService
 from .entitlement import (
     AllowancePolicyError,
+    canonical_policy_digest,
     evaluate_entitlement,
     normalize_allowance_policy,
 )
@@ -302,30 +303,71 @@ class AdmissionService:
             )
         allowance_reservation = None
         allowance_warning = False
-        if payload.get("allowance_policy") is not None:
-            # P12-L: when the host supplies an allowance policy, it
-            # must be bound to this plan's approved budget revision
-            # and the evidence must establish measurable capacity
-            # before any routing/reservation. Absent policy keeps
-            # the pre-existing admission behavior unchanged.
+        # P12-RM01: an allowance policy persisted on the approved
+        # plan revision (schema v19) is authoritative. A payload
+        # policy may only restate it exactly; editing terms under
+        # the same budget digest is rejected before routing, and
+        # the evidence for the stored policy is still required.
+        # Plans with an explicit approved exemption take no policy
+        # at all. Legacy plans without either keep the P12-L path
+        # (payload policy bound to the budget revision).
+        stored_policy = plan.get("allowance_policy")
+        if plan.get("allowance_exempt") and payload.get("allowance_policy") is not None:
+            raise _deny(
+                self.store, actor, command_id, now,
+                AdmissionDenied(
+                    "plan carries an approved allowance exemption",
+                    reason="allowance_exempt_conflict",
+                ),
+            )
+        if stored_policy is not None or (
+            not plan.get("allowance_exempt") and payload.get("allowance_policy") is not None
+        ):
             approved_currency = None
             if isinstance(payload.get("budget"), dict):
                 approved_currency = payload["budget"].get("currency")
-            try:
-                policy = normalize_allowance_policy(
-                    payload["allowance_policy"],
-                    approved_budget_digest=plan["budget_digest"],
-                    approved_currency=approved_currency,
-                )
-            except AllowancePolicyError as exc:
-                raise _deny(
-                    self.store, actor, command_id, now,
-                    AdmissionDenied(
-                        "allowance policy is not bound to the approved plan revision: "
-                        + ", ".join(exc.reasons),
-                        reason=exc.reasons[0],
-                    ),
-                ) from exc
+            if stored_policy is not None:
+                policy = stored_policy
+                if payload.get("allowance_policy") is not None:
+                    try:
+                        claimed = normalize_allowance_policy(
+                            payload["allowance_policy"],
+                            approved_budget_digest=plan["budget_digest"],
+                            approved_currency=approved_currency,
+                        )
+                    except AllowancePolicyError as exc:
+                        raise _deny(
+                            self.store, actor, command_id, now,
+                            AdmissionDenied(
+                                "allowance policy is not bound to the approved plan revision: "
+                                + ", ".join(exc.reasons),
+                                reason=exc.reasons[0],
+                            ),
+                        ) from exc
+                    if canonical_policy_digest(claimed) != plan.get("allowance_policy_digest"):
+                        raise _deny(
+                            self.store, actor, command_id, now,
+                            AdmissionDenied(
+                                "allowance policy does not match the approved plan policy",
+                                reason="policy_revision_mismatch",
+                            ),
+                        )
+            else:
+                try:
+                    policy = normalize_allowance_policy(
+                        payload["allowance_policy"],
+                        approved_budget_digest=plan["budget_digest"],
+                        approved_currency=approved_currency,
+                    )
+                except AllowancePolicyError as exc:
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "allowance policy is not bound to the approved plan revision: "
+                            + ", ".join(exc.reasons),
+                            reason=exc.reasons[0],
+                        ),
+                    ) from exc
             evidence = payload.get("allowance_evidence")
             if not isinstance(evidence, dict):
                 raise _deny(

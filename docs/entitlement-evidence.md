@@ -117,6 +117,25 @@ The fixture file carries machine-readable versions of:
   capacity reported as-is), and a rolling-window rollover case
   whose decision time falls in the second anchored window.
 
+## Plan-bound policy (P12-RM01, schema v19)
+
+Since P12-RM01 the canonical policy is persisted on the
+approved plan revision (`plans.allowance_policy_json` +
+`allowance_policy_digest`), covering windows, sharing,
+thresholds, units, evidence source, enforcement, fallback
+posture, and the monetary currency bound by the plan budget.
+Plan approval therefore binds the policy terms themselves:
+admission uses the stored policy, a payload restatement must
+match its canonical digest exactly (`policy_revision_mismatch`
+for edits under the same budget digest), and fresh scoped
+evidence for the stored terms is required before routing
+(`allowance_evidence_missing`, `unsupported_source` for
+self-asserted provenance, `unbounded_fallback` rejected at
+plan creation). A plan may instead record an explicit
+approved exemption (`allowance_exempt`); supplying a policy
+for such a plan denies (`allowance_exempt_conflict`). Legacy
+plans with neither keep the P12-L payload-bound path below.
+
 ## Product implementation (P12-L)
 
 `src/factorist/entitlement.py` implements this contract as a
