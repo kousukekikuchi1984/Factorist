@@ -228,7 +228,7 @@ def main(argv=None):
     execute_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
     execute_parser.add_argument(
         "--now", default=None,
-        help="operator-configured trusted clock override (ISO-8601) for the launch-boundary freshness recheck",
+        help="operator-configured trusted clock override (ISO-8601); default is the live UTC clock for the launch-boundary freshness recheck",
     )
     for flag in ("--delegist-bin", "--target-root", "--adapter-executable", "--workspaces-root"):
         execute_parser.add_argument(flag, default=argparse.SUPPRESS)
@@ -504,7 +504,9 @@ def main(argv=None):
                      "detail": "delegist bin, target root, adapter executable and workspaces root are required"},
                     2,
                 )
-            trusted_now_fn = None
+            from datetime import datetime, timezone
+
+            trusted_now_fn = lambda: datetime.now(timezone.utc)  # noqa: E731 - live trusted clock
             if getattr(args, "now", None):
                 try:
                     from .store import parse_time

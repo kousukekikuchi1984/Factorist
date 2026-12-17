@@ -152,8 +152,9 @@ boundary retained).
 Since P12-RM03 the dispatch freshness check runs twice: an
 early gate before workspace creation, and again at the sender
 boundary after workspace preparation, using the trusted clock
-(service `trusted_now_fn` injection / CLI `--now` operator
-override; the payload `now` otherwise). The persisted
+(service `trusted_now_fn` injection; the CLI passes a live UTC
+clock by default, overridable with `--now`; the library default
+is the `execute` call's `now` argument). The persisted
 admission bound remains authoritative. A launch-boundary
 denial classifies the prepared attempt held with durable
 no-launch proof (zero launches, no receipt/dispatcher

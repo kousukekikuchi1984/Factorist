@@ -153,10 +153,15 @@ class ExecutionService:
         # carries freshness evidence), stale/missing evidence
         # denies before any workspace is created or launch occurs.
         self.max_snapshot_age_seconds = max_snapshot_age_seconds
-        # P12-RM03: trusted launch-boundary clock. Defaults to the
-        # caller-supplied `now` (host boundary time); tests and
-        # the CLI --now override inject a synthetic trusted clock
-        # so preparation-time expiry is exercisable.
+        # P12-RM03: trusted clock for dispatch freshness checks.
+        # Defaults to the caller-supplied `now` argument; the CLI
+        # passes a live UTC clock (or --now override) so evidence
+        # expiring during workspace preparation is caught at the
+        # launch boundary. The clock is read once per gate (early
+        # and launch-boundary), so an advancing clock can differ
+        # between the two reads.
+        if trusted_now_fn is not None and not callable(trusted_now_fn):
+            raise ValueError("trusted_now_fn must be callable")
         self._trusted_now_fn = trusted_now_fn
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
@@ -174,7 +179,7 @@ class ExecutionService:
             return self._trusted_now_fn()
         return now
 
-    def _recheck_freshness_at_launch(self, actor, command_id, payload, now, admission):
+    def _recheck_freshness_at_launch(self, payload, now, admission):
         """Re-evaluate freshness at the sender boundary (RM03).
 
         Returns an AdmissionDenied (not raised) or None. The
@@ -242,6 +247,7 @@ class ExecutionService:
                         f"command {command_id} was already used for another operation"
                     ),
                 )
+            attempt["launches"] = 1 if attempt.get("receipt_status") is not None or attempt.get("dispatcher_exit") is not None else 0
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
@@ -314,7 +320,7 @@ class ExecutionService:
         # any workspace/attempt creation at this gate, so no
         # launch occurs and the prepared intent stays for the
         # never-started/reconciliation path.
-        denial = self._recheck_freshness_at_launch(actor, command_id, payload, now, admission)
+        denial = self._recheck_freshness_at_launch(payload, now, admission)
         if denial is not None:
             raise self.store._deny(actor, command_id, now, denial)
         # P12-P: serialized threshold/fan-out gate against dispatch.
@@ -501,9 +507,7 @@ class ExecutionService:
         # adapter is invoked. The reservation stays outstanding
         # until an authorized never_started reconciliation
         # releases it exactly once.
-        launch_denial = self._recheck_freshness_at_launch(
-            actor, command_id, payload, now, admission
-        )
+        launch_denial = self._recheck_freshness_at_launch(payload, now, admission)
         if launch_denial is not None:
             after = tree_snapshot(worker)
             classified = self.store.classify_attempt(

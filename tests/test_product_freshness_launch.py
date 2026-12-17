@@ -81,6 +81,32 @@ class FreshnessLaunchBoundaryTest(ExecutionTestCase):
         )
         self.assertNotIn(intent["state"], ("released", "completed"))
 
+    def test_one_second_after_expiry_denied_at_launch(self):
+        service = self._service_with_clock(
+            SequenceClock([NOW, "2026-01-01T00:50:01Z"])
+        )
+        outcome = service.execute(
+            self.actor(), "cmd-exec-after-expiry", self.execute_payload(), NOW
+        )
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertEqual(outcome["launches"], 0)
+        self.assertEqual(self.launches(), 0)
+
+    def test_replayed_held_command_reports_zero_launches(self):
+        service = self._service_with_clock(
+            SequenceClock([NOW, "2026-01-01T00:50:00Z"])
+        )
+        first = service.execute(
+            self.actor(), "cmd-exec-replay-rm03", self.execute_payload(), NOW
+        )
+        self.assertEqual(first["state"], "held", first)
+        replayed = service.execute(
+            self.actor(), "cmd-exec-replay-rm03", self.execute_payload(), NOW
+        )
+        self.assertTrue(replayed.get("replayed"), replayed)
+        self.assertEqual(replayed["launches"], 0)
+        self.assertEqual(self.launches(), 0)
+
     def test_exact_expiry_equality_boundaries_at_launch(self):
         # Fixture: evaluated 1767225000, expiry 1767228600 (3600s).
         # At exactly expiry: expired_by_admission (<=). One second
@@ -183,6 +209,205 @@ class FreshnessLaunchBoundaryTest(ExecutionTestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("availability_expired_by_admission", result.stdout)
         self.assertEqual(self.launches(), 0)
+
+    def test_allowance_reservation_released_by_never_started(self):
+        # Allowance-carrying admission: launch-boundary denial
+        # keeps the reservation outstanding; the authorized
+        # never_started reconciliation releases it exactly once
+        # in the same transaction as the intent.
+        import copy
+        import hashlib
+
+        from factorist.approvals import compute_plan_digests
+        from test_product_verification import FIXTURE, patched_validator
+
+        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        first = self.service.execute(
+            self.actor(), "cmd-exec-w1-prelude-rm03", self.execute_payload(), NOW
+        )
+        self.assertEqual(first["state"], "completed", first)
+        self.service.reconcile(
+            self.actor("os:olga"), "cmd-reconcile-w1-prelude-rm03",
+            first["attempt_id"], "accept_outcome", NOW,
+        )
+        semantic = {
+            "request_id": "R1",
+            "product_id": "factorist",
+            "mode": "supervised",
+            "requirements": ["Compact display"],
+            "specification_refs": [
+                {
+                    "source_id": "manifest-rule",
+                    "revision": 1,
+                    "digest": hashlib.sha256(b"rule").hexdigest(),
+                }
+            ],
+            "criteria": ["summary stable"],
+            "target": {
+                "repo": "factorist",
+                "base_commit": self.base_commit,
+                "allowed_paths": ["scripts/validate_manifest.py"],
+            },
+            "budget": {"cap": "25", "currency": "USD"},
+            "work_items": [
+                {"work_id": "W1", "title": "Implement", "depends_on": []},
+                {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},
+            ],
+        }
+        budget_digest = compute_plan_digests(semantic)["budget_digest"]
+        policy = {
+            "mode": "windowed",
+            "allowance_key": "allowance:synthetic-shared-001",
+            "sharing": "shared",
+            "scope_id": "scope:factorist",
+            "unit": "request",
+            "denominator": 100,
+            "currency": "USD",
+            "window": {
+                "kind": "fixed",
+                "start": "2025-01-01T00:00:00Z",
+                "end": "2030-01-01T00:00:00Z",
+            },
+            "enforcement": "provider_enforced",
+            "evidence_source": "provider_entitlement",
+            "fallback_unbounded": False,
+            "budget_revision_digest": budget_digest,
+        }
+        semantic["allowance_policy"] = policy
+        amended = self.approvals.amend_plan(
+            self.actor("os:carol"), "cmd-amend-rm03-allowance",
+            {"plan_id": self.plan_id, **semantic}, NOW,
+        )
+        plan_id = amended["plan_id"]
+        self.approvals.approve_requirement(
+            self.actor("os:paula"), "cmd-req-rm03-allowance", plan_id, NOW
+        )
+        self.approvals.approve_plan(
+            self.actor("os:leo"), "cmd-planok-rm03-allowance", plan_id, NOW
+        )
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w1-rm03-allowance", plan_id, "W1", NOW
+        )
+        self.approvals.record_work_pass(
+            self.actor("os:olga"), "cmd-pass-w1-rm03-allowance", plan_id, "W1", NOW
+        )
+        self.approvals.approve_run(
+            self.actor("os:olga"), "cmd-run-w2-rm03-allowance", plan_id, "W2", NOW
+        )
+        evidence = {
+            "status": "measured",
+            "value": 0,
+            "unit": "request",
+            "coverage": "whole_attempt",
+            "source_kind": "provider_entitlement",
+            "observed_at": "2025-12-31T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "other_consumption": 0,
+        }
+        admitted = self.admission.admit(
+            self.actor("os:olga"), "cmd-admit-rm03-allowance",
+            {
+                "request_id": "R1",
+                "plan_id": plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "required_account": "acct",
+                "allocist_input": copy.deepcopy(FIXTURE),
+                "allowance_policy": policy,
+                "allowance_evidence": evidence,
+                "allowance_operation": {"operation_id": "op-rm03-1", "max_bound": 10},
+            },
+            NOW,
+        )
+        self.assertTrue(admitted["admitted"], admitted)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-rm03-1"
+        )
+        self.assertEqual(reservation["state"], "outstanding")
+
+        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        service = ExecutionService(
+            self.store, self.fake, self.target, self.adapter_path,
+            Path(self.tmp.name) / "workspaces-rm03-allowance",
+            max_snapshot_age_seconds=3600,
+            trusted_now_fn=SequenceClock([NOW, "2026-01-01T00:50:00Z"]),
+        )
+        outcome = service.execute(
+            self.actor("os:olga"), "cmd-exec-rm03-allowance",
+            {
+                "admission_id": admitted["admission_id"],
+                "plan_id": plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "selector": "demo/m",
+                "expected_base_commit": self.base_commit,
+                "target": {
+                    "repo": "factorist",
+                    "base_commit": self.base_commit,
+                    "allowed_paths": ["scripts/validate_manifest.py"],
+                },
+                "allowed_paths": ["scripts/validate_manifest.py"],
+                "freshness_evidence": {
+                    "evaluated_at": FIXTURE["evaluated_at"],
+                    "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                    "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+                },
+            },
+            NOW,
+        )
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertEqual(
+            self.store.get_allowance_reservation(
+                "allowance:synthetic-shared-001", "op-rm03-1"
+            )["state"],
+            "outstanding",
+        )
+        draft = service.inspect_attempt_draft(
+            self.actor("os:olga"), outcome["attempt_id"], NOW
+        )
+        service.request_stop(self.actor("os:olga"), "cmd-stop-rm03-a", outcome["attempt_id"], NOW)
+        service.confirm_containment(
+            self.actor("os:olga"), "cmd-contain-rm03-a", outcome["attempt_id"], True, NOW
+        )
+        service.record_inspection(
+            self.actor("os:olga"), "cmd-inspect-rm03-a", outcome["attempt_id"],
+            {**draft["inspection"], "launches": 0, "external_effects_checked": True},
+            NOW,
+        )
+        reconciled = service.reconcile(
+            self.actor("os:olga"), "cmd-reconcile-rm03-a",
+            outcome["attempt_id"], "never_started", NOW,
+        )
+        self.assertEqual(reconciled["disposition"], "never_started")
+        self.assertEqual(
+            self.store.get_allowance_reservation(
+                "allowance:synthetic-shared-001", "op-rm03-1"
+            )["state"],
+            "released",
+        )
+
+    def test_cli_invalid_now_rejected(self):
+        root = Path(self.tmp.name)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "factorist",
+                "--db", str(self.db), "--mapping", str(self.mapping_path),
+                "--external-id", "os:olga",
+                "execute-attempt",
+                "--command-id", "cmd-exec-cli-badnow",
+                "--payload-file", str(root / "unused.json"),
+                "--delegist-bin", str(root / "unused"),
+                "--target-root", str(self.target),
+                "--adapter-executable", str(self.adapter_path),
+                "--workspaces-root", str(root / "ws-badnow"),
+                "--now", "not-a-time",
+            ],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("invalid_payload", result.stdout + result.stderr)
 
     def test_invalid_trusted_clock_string_denies_cleanly(self):
         service = self._service_with_clock("not-a-time")
