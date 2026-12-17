@@ -5753,6 +5753,16 @@ class RequestStore:
                 " WHERE id = 1 AND admission_id = ?",
                 (now_s, actor.principal_id, row["admission_id"]),
             )
+            if disposition == "never_started":
+                # P12-RM03: the durable no-start proof releases the
+                # allowance reservation exactly once in the same
+                # transaction; an already-settled/released row is
+                # left untouched (idempotent by state check).
+                conn.execute(
+                    "UPDATE allowance_reservations SET state = 'released', updated_at = ?"
+                    " WHERE admission_id = ? AND state = 'outstanding'",
+                    (now_s, row["admission_id"]),
+                )
             sequence = self._append_fact(
                 conn, request_id=row["request_id"], kind="attempt_reconciled",
                 actor=actor, command_id=command_id, digest=digest, before=0, after=0,

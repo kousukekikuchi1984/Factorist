@@ -226,6 +226,10 @@ def main(argv=None):
     execute_parser.add_argument("--payload-file", required=True)
     execute_parser.add_argument("--reason", default=None)
     execute_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
+    execute_parser.add_argument(
+        "--now", default=None,
+        help="operator-configured trusted clock override (ISO-8601); default is the live UTC clock for the launch-boundary freshness recheck",
+    )
     for flag in ("--delegist-bin", "--target-root", "--adapter-executable", "--workspaces-root"):
         execute_parser.add_argument(flag, default=argparse.SUPPRESS)
     show_attempt = sub.add_parser("show-attempt", help="show one attempt record")
@@ -500,6 +504,19 @@ def main(argv=None):
                      "detail": "delegist bin, target root, adapter executable and workspaces root are required"},
                     2,
                 )
+            trusted_now_fn = _now  # live trusted clock
+            if getattr(args, "now", None):
+                try:
+                    from .store import parse_time
+
+                    parsed_now = parse_time(args.now)
+                except ValueError:
+                    return _emit(
+                        {"ok": False, "code": "invalid_payload",
+                         "detail": "--now must be an ISO-8601 timestamp"},
+                        2,
+                    )
+                trusted_now_fn = lambda parsed_now=parsed_now: parsed_now
             service = ExecutionService(
                 store,
                 DelegistAdapter(args.delegist_bin),
@@ -507,6 +524,7 @@ def main(argv=None):
                 args.adapter_executable,
                 args.workspaces_root,
                 max_snapshot_age_seconds=args.max_snapshot_age_seconds,
+                trusted_now_fn=trusted_now_fn,
             )
             outcome = service.execute(
                 actor, args.command_id, _load_payload_file(args.payload_file), now,

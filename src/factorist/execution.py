@@ -146,12 +146,23 @@ class ExecutionService:
         adapter_executable_path,
         workspaces_root,
         max_snapshot_age_seconds=None,
+        trusted_now_fn=None,
     ):
         # P12-N: optional freshness policy for the pre-dispatch
         # revalidation. When configured (or when the payload
         # carries freshness evidence), stale/missing evidence
         # denies before any workspace is created or launch occurs.
         self.max_snapshot_age_seconds = max_snapshot_age_seconds
+        # P12-RM03: trusted clock for dispatch freshness checks.
+        # Defaults to the caller-supplied `now` argument; the CLI
+        # passes a live UTC clock (or --now override) so evidence
+        # expiring during workspace preparation is caught at the
+        # launch boundary. The clock is read once per gate (early
+        # and launch-boundary), so an advancing clock can differ
+        # between the two reads.
+        if trusted_now_fn is not None and not callable(trusted_now_fn):
+            raise ValueError("trusted_now_fn must be callable")
+        self._trusted_now_fn = trusted_now_fn
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
         # Roots are resolved absolute: HOME/PATH handed to the adapter
@@ -161,6 +172,47 @@ class ExecutionService:
         self.target_root = Path(target_root).resolve()
         self.adapter_executable_path = Path(adapter_executable_path).resolve()
         self.workspaces_root = Path(workspaces_root).resolve()
+
+    def _launch_now(self, now):
+        """Trusted clock value for the launch-boundary recheck."""
+        if self._trusted_now_fn is not None:
+            return self._trusted_now_fn()
+        return now
+
+    def _recheck_freshness_at_launch(self, payload, now, admission):
+        """Re-evaluate freshness at the sender boundary (RM03).
+
+        Returns an AdmissionDenied (not raised) or None. The
+        persisted admission bound is authoritative; a service
+        bound only applies when the admission recorded none.
+        """
+        freshness_evidence = payload.get("freshness_evidence")
+        admitted_bound = admission.get("max_snapshot_age_seconds")
+        effective_bound = (
+            admitted_bound if admitted_bound is not None else self.max_snapshot_age_seconds
+        )
+        if freshness_evidence is None and effective_bound is None:
+            return None
+        if not isinstance(freshness_evidence, dict):
+            return AdmissionDenied(
+                "freshness evidence is required before dispatch",
+                reason="freshness_evidence_missing",
+            )
+        outcome, reasons = evaluate_freshness(
+            max_age_seconds=effective_bound,
+            evaluation_time=freshness_evidence.get("evaluated_at"),
+            admission_time=self._launch_now(now),
+            availability=freshness_evidence.get("availability"),
+            discovery=freshness_evidence.get("discovery"),
+            operator_list=freshness_evidence.get("operator_list"),
+            resource=admission["resource"],
+        )
+        if outcome == "deny":
+            return AdmissionDenied(
+                "stale or unavailable route evidence at dispatch: " + ", ".join(reasons),
+                reason=reasons[0],
+            )
+        return None
 
     def execute(self, actor, command_id, payload, now, reason=None):
         if not isinstance(payload, dict):
@@ -195,6 +247,18 @@ class ExecutionService:
                         f"command {command_id} was already used for another operation"
                     ),
                 )
+            # No-launch classifications (freshness/stop/pause held
+            # before the sender boundary) report launches: 0 on
+            # replay exactly as on first outcome; every attempt
+            # past the boundary launched once.
+            attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
+                "freshness_denied_at_launch" in attempt
+                or any(
+                    reason.endswith("_before_launch")
+                    for reason in attempt.get("hold_reasons") or []
+                )
+                or attempt.get("receipt_status") is None
+            ) else 1
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
@@ -260,43 +324,16 @@ class ExecutionService:
                 actor, command_id, now,
                 DuplicateRequest("an attempt already exists for this work item"),
             )
-        # P12-N/D6-D7: immediate pre-dispatch freshness revalidation
-        # when a bound is configured or evidence is supplied. Denial
-        # happens before any workspace/attempt creation, so no
-        # launch occurs and the admission intent stays prepared for
-        # the never-started/reconciliation path in P07.
-        freshness_evidence = payload.get("freshness_evidence")
-        admitted_bound = admission.get("max_snapshot_age_seconds")
-        effective_bound = (
-            admitted_bound if admitted_bound is not None else self.max_snapshot_age_seconds
-        )
-        if freshness_evidence is not None or effective_bound is not None:
-            if not isinstance(freshness_evidence, dict):
-                raise self.store._deny(
-                    actor, command_id, now,
-                    AdmissionDenied(
-                        "freshness evidence is required before dispatch",
-                        reason="freshness_evidence_missing",
-                    ),
-                )
-            outcome, reasons = evaluate_freshness(
-                max_age_seconds=effective_bound,
-                evaluation_time=freshness_evidence.get("evaluated_at"),
-                admission_time=now,
-                availability=freshness_evidence.get("availability"),
-                discovery=freshness_evidence.get("discovery"),
-                operator_list=freshness_evidence.get("operator_list"),
-                resource=admission["resource"],
-            )
-            if outcome == "deny":
-                raise self.store._deny(
-                    actor, command_id, now,
-                    AdmissionDenied(
-                        "stale or unavailable route evidence at dispatch: "
-                        + ", ".join(reasons),
-                        reason=reasons[0],
-                    ),
-                )
+        # P12-N/D6-D7 + P12-RM03: freshness revalidation before
+        # dispatch (early gate here, and again at the sender
+        # boundary after workspace preparation below, where the
+        # trusted clock can have advanced). Denial occurs before
+        # any workspace/attempt creation at this gate, so no
+        # launch occurs and the prepared intent stays for the
+        # never-started/reconciliation path.
+        denial = self._recheck_freshness_at_launch(payload, now, admission)
+        if denial is not None:
+            raise self.store._deny(actor, command_id, now, denial)
         # P12-P: serialized threshold/fan-out gate against dispatch.
         # The gate reads current balances under BEGIN IMMEDIATE;
         # the attempt's own bound is already counted outstanding.
@@ -472,6 +509,45 @@ class ExecutionService:
             current = self.store.attempt_by_sequence(prepared["sequence"])
             return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
+        # P12-RM03: recheck freshness a second time at the sender
+        # boundary, after workspace preparation, with the trusted
+        # clock. A denial here classifies the prepared attempt as
+        # held with the durable no-launch proof (zero launches,
+        # receipt/dispatcher never crossed), preserves the
+        # original receipt status (none), and stops before the
+        # adapter is invoked. The reservation stays outstanding
+        # until an authorized never_started reconciliation
+        # releases it exactly once.
+        launch_denial = self._recheck_freshness_at_launch(payload, now, admission)
+        if launch_denial is not None:
+            after = tree_snapshot(worker)
+            classified = self.store.classify_attempt(
+                actor,
+                attempt_id,
+                {
+                    "product_id": payload["product_id"],
+                    "state": "held",
+                    "receipt_status": None,
+                    "dispatcher_exit": None,
+                    "adapter_exit": None,
+                    "receipt_digest": None,
+                    "report_ref": None,
+                    "report_digest": None,
+                    "identity_evidence": "missing",
+                    "tree_digest_after": _tree_digest(after),
+                    "patch_digest": hashlib.sha256(b"[]").hexdigest(),
+                    "patch_paths": [],
+                    "hold_reasons": [launch_denial.fields.get("reason", "freshness_denied")],
+                },
+                now,
+                reason=reason,
+            )
+            return {
+                **classified,
+                "launches": 0,
+                "unauthorized_paths": [],
+                "freshness_denied_at_launch": True,
+            }
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None
