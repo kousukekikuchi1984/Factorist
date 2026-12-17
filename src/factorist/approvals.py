@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .entitlement import AllowancePolicyError, canonical_policy_digest, normalize_allowance_policy
-from .store import InvalidPayload, plan_digest_material
+from .store import InvalidPayload, plan_digest_material, route_authority_digest
 
 
 def _digest(document):
@@ -74,6 +74,38 @@ def validate_semantic(semantic):
         )
     if has_policy and not isinstance(semantic.get("allowance_policy"), dict):
         raise InvalidPayload("semantic.allowance_policy must be an object")
+    # P12-RM02: route authority (approved account + permitted
+    # bindings) is optional-but-validated here and bound into the
+    # plan digest when present; legacy plans without it keep the
+    # pre-existing admission behavior.
+    if semantic.get("route_authority") is not None:
+        authority = semantic["route_authority"]
+        if not isinstance(authority, dict):
+            raise InvalidPayload("semantic.route_authority must be an object")
+        account = authority.get("approved_account")
+        if not (isinstance(account, str) and account.strip()):
+            raise InvalidPayload("route_authority.approved_account is required")
+        bindings = authority.get("permitted_bindings")
+        if not isinstance(bindings, list) or not bindings:
+            raise InvalidPayload("route_authority.permitted_bindings must be a non-empty list")
+        for binding in bindings:
+            if not isinstance(binding, dict):
+                raise InvalidPayload("route_authority.permitted_bindings entries must be objects")
+            for field in (
+                "resource", "agent", "provider", "model",
+                "selector", "profile", "adapter_version",
+            ):
+                if field in binding and not (
+                    isinstance(binding[field], str) and binding[field].strip()
+                ):
+                    raise InvalidPayload(
+                        f"route_authority binding {field} must be a non-empty string"
+                    )
+            if not any(
+                field in binding
+                for field in ("resource", "agent", "provider", "model", "selector", "profile", "adapter_version")
+            ):
+                raise InvalidPayload("route_authority binding requires at least one constraint")
     refs = semantic.get("specification_refs") or []
     if not isinstance(refs, list):
         raise InvalidPayload("semantic.specification_refs must be a list")
@@ -121,6 +153,10 @@ def compute_plan_digests(semantic):
             ) from exc
         allowance_policy_digest = canonical_policy_digest(allowance_policy)
     allowance_exempt = bool(semantic.get("allowance_exempt", False))
+    route_authority = semantic.get("route_authority")
+    authority_digest = (
+        route_authority_digest(route_authority) if route_authority is not None else None
+    )
     plan_digest = plan_digest_material(
         {
             "requirements_digest": requirements_digest,
@@ -131,6 +167,7 @@ def compute_plan_digests(semantic):
         },
         allowance_policy_digest,
         allowance_exempt,
+        route_authority_digest_value=authority_digest,
     )
     return {
         "requirements_digest": requirements_digest,
@@ -141,6 +178,8 @@ def compute_plan_digests(semantic):
         "allowance_policy": allowance_policy,
         "allowance_policy_digest": allowance_policy_digest,
         "allowance_exempt": allowance_exempt,
+        "route_authority": route_authority,
+        "route_authority_digest": authority_digest,
     }
 
 
@@ -167,7 +206,17 @@ class ApprovalService:
 
     def _plan_payload(self, semantic, digests):
         policy = digests.pop("allowance_policy")
+        authority = digests.pop("route_authority")
         payload = {**digests, "work_items": semantic.get("work_items") or []}
+        # Route authority keys omitted when undeclared (legacy /
+        # inherit-on-amend), mirroring the allowance handling.
+        if authority is not None:
+            payload["route_authority_json"] = json.dumps(
+                authority, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            payload["route_authority_digest"] = digests["route_authority_digest"]
+        else:
+            payload.pop("route_authority_digest", None)
         # Omit the allowance keys entirely when the semantic
         # declares neither a policy nor an exemption: the store
         # distinguishes omitted (legacy/inherit-on-amend) from an

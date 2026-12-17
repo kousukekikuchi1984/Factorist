@@ -158,9 +158,12 @@ tests):
 - **D1 — Approved account was optional in the payload (closed by
   P12-M).** Admission now requires `required_account` before
   routing (`approved_account_missing`) and denies binding-account
-  mismatches (`account_mismatch`). The residual trust assumption
-  is documented in route identity checks: the reference is
-  host-supplied under the admit grant.
+  mismatches (`account_mismatch`). Since P12-RM02 the account
+  may instead be resolved from route authority stored on the
+  approved plan revision (`plans.route_authority_json`, schema
+  v20), which is authoritative over payload restatements
+  (`unapproved_account`); legacy plans keep the host-supplied
+  reference under the admit grant.
 - **D2 — Binding vs resource document (closed by P12-M).**
   Provider, account, model, profile, and selector are now
   cross-checked against the resource document with

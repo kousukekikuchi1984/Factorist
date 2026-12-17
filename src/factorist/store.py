@@ -260,7 +260,15 @@ def _valid_window_key(key):
     return 0 <= start < end
 
 
-def plan_digest_material(base_digests, allowance_policy_digest, allowance_exempt):
+def route_authority_digest(authority):
+    """Canonical SHA-256 of a route-authority document (RM02)."""
+    canonical = json.dumps(
+        authority, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def plan_digest_material(base_digests, allowance_policy_digest, allowance_exempt, route_authority_digest_value=None):
     """Plan-digest document shared by approvals and store amend.
 
     Legacy revisions (no policy, no exemption) keep the 5-key
@@ -272,6 +280,8 @@ def plan_digest_material(base_digests, allowance_policy_digest, allowance_exempt
     if allowance_policy_digest is not None or allowance_exempt:
         material["allowance_policy_digest"] = allowance_policy_digest
         material["allowance_exempt"] = bool(allowance_exempt)
+    if route_authority_digest_value is not None:
+        material["route_authority_digest"] = route_authority_digest_value
     canonical = json.dumps(
         material, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
@@ -414,6 +424,8 @@ CREATE TABLE IF NOT EXISTS plans (
     allowance_policy_json TEXT,
     allowance_policy_digest TEXT,
     allowance_exempt INTEGER NOT NULL DEFAULT 0,
+    route_authority_json TEXT,
+    route_authority_digest TEXT,
     created_by TEXT NOT NULL,
     creator_grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -818,9 +830,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 19:
+        if existing_version > 20:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 19"
+                f"store schema version {existing_version} is newer than supported version 20"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -828,14 +840,15 @@ class RequestStore:
         self._migrate_facts_entity()
         self._migrate_plans_creator_column()
         self._migrate_plans_allowance_columns()
+        self._migrate_plans_route_columns()
         self._migrate_attempts_columns()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 19:
-            self._conn.execute("PRAGMA user_version=19")
+        if version < 20:
+            self._conn.execute("PRAGMA user_version=20")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -922,6 +935,25 @@ class RequestStore:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+
+    def _migrate_plans_route_columns(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(plans)")
+        }
+        if not columns:
+            return
+        for column, ddl in (
+            ("route_authority_json", "TEXT"),
+            ("route_authority_digest", "TEXT"),
+        ):
+            if column not in columns:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE plans ADD COLUMN {column} {ddl}"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _migrate_plans_allowance_columns(self):
         columns = {
@@ -1059,7 +1091,8 @@ class RequestStore:
                 "requirements_digest", "criteria_digest", "target_digest",
                 "budget_digest", "plan_digest", "created_by", "creator_grant_id",
                 "allowance_policy_json", "allowance_policy_digest",
-                "allowance_exempt", "created_at",
+                "allowance_exempt", "route_authority_json",
+                "route_authority_digest", "created_at",
             },
             "work_items": {
                 "work_id", "plan_id", "request_id", "product_id", "title",
@@ -2975,6 +3008,26 @@ class RequestStore:
             raise InvalidPayload("allowance policy and exemption are mutually exclusive")
         return policy_json, policy_digest, 1 if exempt else 0
 
+    def _plan_route_fields(self, payload):
+        authority_json = payload.get("route_authority_json")
+        authority_digest_value = payload.get("route_authority_digest")
+        if authority_json is not None:
+            if not isinstance(authority_json, str):
+                raise InvalidPayload("payload.route_authority_json must be a string")
+            try:
+                parsed_authority = json.loads(authority_json)
+            except ValueError:
+                raise InvalidPayload("payload.route_authority_json must be valid JSON") from None
+            if not isinstance(parsed_authority, dict):
+                raise InvalidPayload("payload.route_authority_json must encode an object")
+            if not self._is_digest(authority_digest_value):
+                raise InvalidPayload(
+                    "payload.route_authority_digest must be 64 lowercase hex chars"
+                )
+        elif authority_digest_value is not None:
+            raise InvalidPayload("payload.route_authority_digest requires an authority")
+        return authority_json, authority_digest_value
+
     def _plan_digests(self, payload):
         digests = {}
         for field in (
@@ -2985,6 +3038,10 @@ class RequestStore:
             if not self._is_digest(value):
                 raise InvalidPayload(f"payload.{field} must be 64 lowercase hex chars")
             digests[field] = value
+        route_omitted = (
+            "route_authority_json" not in payload
+            and "route_authority_digest" not in payload
+        )
         omitted = (
             "allowance_policy_json" not in payload
             and "allowance_policy_digest" not in payload
@@ -3000,6 +3057,14 @@ class RequestStore:
             digests["allowance_policy_digest"] = policy_digest
             digests["allowance_exempt"] = exempt
         digests["allowance_omitted"] = omitted
+        if route_omitted:
+            digests["route_authority_json"] = None
+            digests["route_authority_digest"] = None
+        else:
+            authority_json, authority_digest_value = self._plan_route_fields(payload)
+            digests["route_authority_json"] = authority_json
+            digests["route_authority_digest"] = authority_digest_value
+        digests["route_omitted"] = route_omitted
         return digests
 
     def create_plan(self, actor, command_id, payload, now, reason=None):
@@ -3060,8 +3125,9 @@ class RequestStore:
                 "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
                 " requirements_digest, criteria_digest, target_digest, budget_digest,"
                 " plan_digest, allowance_policy_json, allowance_policy_digest,"
-                " allowance_exempt, created_by, creator_grant_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " allowance_exempt, route_authority_json, route_authority_digest,"
+                " created_by, creator_grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     plan_id, payload["request_id"], payload["product_id"], revision,
                     payload["mode"], digests["requirements_digest"],
@@ -3069,6 +3135,8 @@ class RequestStore:
                     digests["budget_digest"], digests["plan_digest"],
                     digests["allowance_policy_json"], digests["allowance_policy_digest"],
                     digests["allowance_exempt"],
+                    digests.get("route_authority_json"),
+                    digests.get("route_authority_digest"),
                     actor.principal_id, actor.grant_id, now_s,
                 ),
             )
@@ -3173,8 +3241,9 @@ class RequestStore:
             "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
             " requirements_digest, criteria_digest, target_digest, budget_digest,"
             " plan_digest, allowance_policy_json, allowance_policy_digest,"
-            " allowance_exempt, created_by, creator_grant_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " allowance_exempt, route_authority_json, route_authority_digest,"
+            " created_by, creator_grant_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 plan_id, request_id, product_id, revision, mode,
                 digests["requirements_digest"], digests["criteria_digest"],
@@ -3182,6 +3251,8 @@ class RequestStore:
                 digests["plan_digest"],
                 digests.get("allowance_policy_json"), digests.get("allowance_policy_digest"),
                 digests.get("allowance_exempt", 0),
+                digests.get("route_authority_json"),
+                digests.get("route_authority_digest"),
                 actor.principal_id, actor.grant_id, now_s,
             ),
         )
@@ -3467,6 +3538,29 @@ class RequestStore:
                     digests["allowance_policy_digest"],
                     bool(digests["allowance_exempt"]),
                 )
+            # P12-RM02: route authority inherits on omitted amend
+            # (same budget-digest guard); a newly declared authority
+            # is mixed into plan_digest so approval binds it.
+            if digests.get("route_omitted") and base["route_authority_json"] is not None:
+                if digests["budget_digest"] != base["budget_digest"]:
+                    raise InvalidPayload(
+                        "amend must restate the route authority for the new budget revision"
+                    )
+                digests["route_authority_json"] = base["route_authority_json"]
+                digests["route_authority_digest"] = base["route_authority_digest"]
+            if digests.get("route_authority_digest") is not None:
+                digests["plan_digest"] = plan_digest_material(
+                    {
+                        "requirements_digest": digests["requirements_digest"],
+                        "criteria_digest": digests["criteria_digest"],
+                        "target_digest": digests["target_digest"],
+                        "budget_digest": digests["budget_digest"],
+                        "mode": base["mode"],
+                    },
+                    digests.get("allowance_policy_digest"),
+                    bool(digests.get("allowance_exempt", 0)),
+                    route_authority_digest_value=digests["route_authority_digest"],
+                )
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
         except StoreError as exc:
@@ -3733,6 +3827,12 @@ class RequestStore:
             ),
             "allowance_policy_digest": plan["allowance_policy_digest"],
             "allowance_exempt": bool(plan["allowance_exempt"]),
+            "route_authority": (
+                json.loads(plan["route_authority_json"])
+                if plan["route_authority_json"]
+                else None
+            ),
+            "route_authority_digest": plan["route_authority_digest"],
             "created_by": plan["created_by"],
             "created_at": plan["created_at"],
             "grants": [dict(row) for row in grants],

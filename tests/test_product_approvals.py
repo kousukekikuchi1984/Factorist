@@ -441,7 +441,7 @@ class MigrationV5Test(ApprovalsTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         shown = ApprovalService(reopened).get_plan(
             self.actor("os:carol"), "R1-plan-r1", NOW
         )

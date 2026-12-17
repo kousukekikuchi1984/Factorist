@@ -3,7 +3,9 @@
 Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 (P12-G merged). This turns divergences D1–D3 from
 [evidence rules](evidence-rules.md) into a testable contract,
-implemented in admission by P12-M, against
+implemented in admission by P12-M and hardened in P12-RM01/RM02
+(schema v19/v20: plan-bound allowance policy and route
+authority; see the RM02 note below), against
 `src/factorist/admission.py` today and the pinned Allocist
 contract at `891abe31e53b21dc17904e3a9c2707d5ab9d2d12`
 (manifest): schema 0.1, algorithm 1; decision/binding fields per
@@ -152,6 +154,25 @@ were updated in the same change to assert these denials
 test-only reference evaluator remains the specification oracle
 and is not imported by the product.
 
+
+## Plan-bound authority (P12-RM02, schema v20)
+
+Since P12-RM02 an approved plan revision may carry route
+authority (`plans.route_authority_json` + digest): the approved
+account and permitted bindings (resource/agent/provider/model/
+selector/profile, plus catalog `adapter_version`) resolved
+from protected plan approval, bound into `plan_digest`.
+Admission then resolves the account from the stored authority
+exclusively — a payload `required_account` may only restate it
+(`unapproved_account` before routing), and consistent changes
+across payload, resource document, and binding still deny
+because the authority is unchanged. Selected bindings outside
+every permitted entry deny `binding_not_permitted`. Stored
+authority that fails self-certification denies
+`route_authority_mismatch`. Legacy plans without stored
+authority keep the P12-M payload-required behavior above;
+amends omitting the authority inherit it under an unchanged
+budget digest and must restate it under a changed budget.
 
 ## Still unverified
 

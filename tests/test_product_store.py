@@ -370,7 +370,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(admissions)")
@@ -390,7 +390,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -426,7 +426,7 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("overrun", columns)
         self.assertEqual(
-            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 19
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 20
         )
         self.assertEqual(len(reopened.list_facts()), 1)
         row = reopened._conn.execute(
@@ -464,7 +464,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         row = reopened._conn.execute(
             "SELECT state, confirmed_amount, overrun, warning_threshold,"
             " allowance_warning FROM allowance_reservations"
@@ -486,7 +486,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -509,7 +509,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -531,7 +531,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -553,7 +553,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -585,7 +585,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 19)
+        self.assertEqual(version, 20)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(plans)").fetchall()
@@ -600,6 +600,28 @@ class SchemaGuardTest(StoreTestCase):
         ).fetchall()
         self.assertEqual(len(plan_rows), 1)
         self.assertEqual(tuple(plan_rows[0]), (None, 0))
+
+    def test_v19_store_migrates_to_v20_preserving_plan_rows(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        db_path = self.db
+        store.close()
+        raw = sqlite3.connect(db_path)
+        raw.execute("ALTER TABLE plans DROP COLUMN route_authority_json")
+        raw.execute("ALTER TABLE plans DROP COLUMN route_authority_digest")
+        raw.execute("PRAGMA user_version=19")
+        raw.commit()
+        raw.close()
+        reopened = self.open_store()
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 20)
+        columns = {
+            row[1]
+            for row in reopened._conn.execute("PRAGMA table_info(plans)").fetchall()
+        }
+        self.assertIn("route_authority_json", columns)
+        self.assertIn("route_authority_digest", columns)
+        self.assertEqual(len(reopened.list_facts()), 1)
 
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
