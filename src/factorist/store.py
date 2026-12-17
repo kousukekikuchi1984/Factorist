@@ -260,6 +260,42 @@ def _valid_window_key(key):
     return 0 <= start < end
 
 
+ROUTE_BINDING_FIELDS = (
+    "resource", "agent", "provider", "model",
+    "selector", "profile", "adapter_version",
+)
+
+
+def validate_route_authority(authority):
+    """Shared shape validation for stored route authority (RM02).
+
+    Used at plan approval time and re-checked at admission, so a
+    malformed stored row fails closed instead of permitting all.
+    """
+    if not isinstance(authority, dict):
+        raise InvalidPayload("route_authority must be an object")
+    account = authority.get("approved_account")
+    if not (isinstance(account, str) and account.strip()):
+        raise InvalidPayload("route_authority.approved_account is required")
+    bindings = authority.get("permitted_bindings")
+    if not isinstance(bindings, list) or not bindings:
+        raise InvalidPayload("route_authority.permitted_bindings must be a non-empty list")
+    for binding in bindings:
+        if not isinstance(binding, dict) or not binding:
+            raise InvalidPayload("route_authority binding requires at least one constraint")
+        unknown = sorted(set(binding) - set(ROUTE_BINDING_FIELDS))
+        if unknown:
+            raise InvalidPayload(
+                "route_authority binding has unknown fields: " + ", ".join(unknown)
+            )
+        for field, value in binding.items():
+            if not (isinstance(value, str) and value.strip()):
+                raise InvalidPayload(
+                    f"route_authority binding {field} must be a non-empty string"
+                )
+    return authority
+
+
 def route_authority_digest(authority):
     """Canonical SHA-256 of a route-authority document (RM02)."""
     canonical = json.dumps(
@@ -3024,6 +3060,7 @@ class RequestStore:
                 raise InvalidPayload(
                     "payload.route_authority_digest must be 64 lowercase hex chars"
                 )
+            validate_route_authority(parsed_authority)
         elif authority_digest_value is not None:
             raise InvalidPayload("payload.route_authority_digest requires an authority")
         return authority_json, authority_digest_value

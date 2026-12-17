@@ -609,6 +609,14 @@ class SchemaGuardTest(StoreTestCase):
         raw = sqlite3.connect(db_path)
         raw.execute("ALTER TABLE plans DROP COLUMN route_authority_json")
         raw.execute("ALTER TABLE plans DROP COLUMN route_authority_digest")
+        raw.execute(
+            "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
+            " requirements_digest, criteria_digest, target_digest, budget_digest,"
+            " plan_digest, created_by, creator_grant_id, created_at)"
+            " VALUES ('R1-plan-r1', 'R1', 'factorist', 1, 'supervised', ?, ?, ?, ?, ?,"
+            " 'creator', 'grant-creator', '2026-01-01T00:00:00Z')",
+            ("a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64),
+        )
         raw.execute("PRAGMA user_version=19")
         raw.commit()
         raw.close()
@@ -622,6 +630,12 @@ class SchemaGuardTest(StoreTestCase):
         self.assertIn("route_authority_json", columns)
         self.assertIn("route_authority_digest", columns)
         self.assertEqual(len(reopened.list_facts()), 1)
+        plan_rows = reopened._conn.execute(
+            "SELECT route_authority_json, route_authority_digest FROM plans"
+            " WHERE plan_id = 'R1-plan-r1'"
+        ).fetchall()
+        self.assertEqual(len(plan_rows), 1)
+        self.assertEqual(tuple(plan_rows[0]), (None, None))
 
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)

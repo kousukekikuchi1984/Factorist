@@ -27,6 +27,7 @@ from .store import (
     AdmissionDenied,
     ChangedPayload,
     route_authority_digest,
+    validate_route_authority,
     InvalidPayload,
     NotFound,
     StoreError,
@@ -288,6 +289,16 @@ class AdmissionService:
         stored_authority = plan.get("route_authority")
         approved_bindings = None
         if stored_authority is not None:
+            try:
+                validate_route_authority(stored_authority)
+            except InvalidPayload:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "stored route authority is malformed",
+                        reason="route_authority_mismatch",
+                    ),
+                ) from None
             if route_authority_digest(stored_authority) != plan.get("route_authority_digest"):
                 raise _deny(
                     self.store, actor, command_id, now,
@@ -724,11 +735,15 @@ class AdmissionService:
             ):
                 deny_reason = "adapter_version_mismatch"
             elif stored_authority is not None and not any(
-                all(
-                    (entry.get(field) if field == "adapter_version" else binding.get(field))
+                bool(constraint)
+                and all(
+                    field in (
+                        "resource", "agent", "provider", "model",
+                        "selector", "profile", "adapter_version",
+                    )
+                    and (entry.get(field) if field == "adapter_version" else binding.get(field))
                     == constraint[field]
                     for field in constraint
-                    if isinstance(constraint, dict)
                 )
                 for constraint in approved_bindings or []
                 if isinstance(constraint, dict)

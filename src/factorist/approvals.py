@@ -14,7 +14,7 @@ import hashlib
 import json
 
 from .entitlement import AllowancePolicyError, canonical_policy_digest, normalize_allowance_policy
-from .store import InvalidPayload, plan_digest_material, route_authority_digest
+from .store import InvalidPayload, plan_digest_material, route_authority_digest, validate_route_authority
 
 
 def _digest(document):
@@ -79,33 +79,7 @@ def validate_semantic(semantic):
     # plan digest when present; legacy plans without it keep the
     # pre-existing admission behavior.
     if semantic.get("route_authority") is not None:
-        authority = semantic["route_authority"]
-        if not isinstance(authority, dict):
-            raise InvalidPayload("semantic.route_authority must be an object")
-        account = authority.get("approved_account")
-        if not (isinstance(account, str) and account.strip()):
-            raise InvalidPayload("route_authority.approved_account is required")
-        bindings = authority.get("permitted_bindings")
-        if not isinstance(bindings, list) or not bindings:
-            raise InvalidPayload("route_authority.permitted_bindings must be a non-empty list")
-        for binding in bindings:
-            if not isinstance(binding, dict):
-                raise InvalidPayload("route_authority.permitted_bindings entries must be objects")
-            for field in (
-                "resource", "agent", "provider", "model",
-                "selector", "profile", "adapter_version",
-            ):
-                if field in binding and not (
-                    isinstance(binding[field], str) and binding[field].strip()
-                ):
-                    raise InvalidPayload(
-                        f"route_authority binding {field} must be a non-empty string"
-                    )
-            if not any(
-                field in binding
-                for field in ("resource", "agent", "provider", "model", "selector", "profile", "adapter_version")
-            ):
-                raise InvalidPayload("route_authority binding requires at least one constraint")
+        validate_route_authority(semantic["route_authority"])
     refs = semantic.get("specification_refs") or []
     if not isinstance(refs, list):
         raise InvalidPayload("semantic.specification_refs must be a list")
