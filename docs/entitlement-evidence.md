@@ -117,6 +117,25 @@ The fixture file carries machine-readable versions of:
   capacity reported as-is), and a rolling-window rollover case
   whose decision time falls in the second anchored window.
 
+## Plan-bound policy (P12-RM01, schema v19)
+
+Since P12-RM01 the canonical policy is persisted on the
+approved plan revision (`plans.allowance_policy_json` +
+`allowance_policy_digest`), covering windows, sharing,
+thresholds, units, evidence source, enforcement, fallback
+posture, and the monetary currency bound by the plan budget.
+Plan approval therefore binds the policy terms themselves:
+admission uses the stored policy, a payload restatement must
+match its canonical digest exactly (`policy_revision_mismatch`
+for edits under the same budget digest), and fresh scoped
+evidence for the stored terms is required before routing
+(`allowance_evidence_missing`, `unsupported_source` for
+self-asserted provenance, `unbounded_fallback` rejected at
+plan creation). A plan may instead record an explicit
+approved exemption (`allowance_exempt`); supplying a policy
+for such a plan denies (`allowance_exempt_conflict`). Legacy
+plans with neither keep the P12-L payload-bound path below.
+
 ## Product implementation (P12-L)
 
 `src/factorist/entitlement.py` implements this contract as a
@@ -135,16 +154,25 @@ the normalized policy), `unbounded_fallback`, and
 `provider_entitlement` source evidence can establish
 consumption (allowlist, not blacklist), and amounts/statuses
 are validated before any arithmetic.
-`AdmissionService.admit` invokes both only when the command
-payload carries an allowance policy: policy/evidence failures
-deny admission before routing with the primary reason, and no
-reservation is created. Without a policy the pre-existing
-admission path is unchanged. The budget digest binds the
-plan's money cap/currency document; allowance terms are
-host-supplied under the run grant and are not separately
-plan-approved, and the policy currency is checked only when
-the payload budget is supplied (the plan view exposes no
-currency). Remaining capacity is computed by the evaluator
+`AdmissionService.admit` invokes the evaluator whenever the
+approved plan carries a policy (authoritative terms, payload
+restatement optional) or when a legacy plan's payload carries
+one: policy/evidence failures deny admission before routing
+with the primary reason, and no reservation is created.
+Plans with neither stored policy nor exemption are the
+grandfathered legacy class (both v19 columns empty), which
+keeps the pre-existing payload-bound admission path; an amend
+that omits the allowance fields inherits the base revision's
+policy/exemption while the budget digest is unchanged and is
+rejected under a changed budget. The budget digest binds the
+plan's money cap/currency document, and the policy currency
+is checked against the approved plan currency at plan
+creation. Note: command payload digests for plan creation now
+include the allowance keys on allowance-carrying revisions, so
+a pre-upgrade command id for such a revision retried after
+upgrade fails closed with `ChangedPayload` instead of
+replaying; legacy no-allowance payloads are unchanged and
+still replay. Remaining capacity is computed by the evaluator
 but not yet enforced here — capacity accounting against
 reservations arrives with P12-O/P. No provider semantics are
 claimed; enforcement levels remain asserted labels until the

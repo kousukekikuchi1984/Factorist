@@ -260,6 +260,24 @@ def _valid_window_key(key):
     return 0 <= start < end
 
 
+def plan_digest_material(base_digests, allowance_policy_digest, allowance_exempt):
+    """Plan-digest document shared by approvals and store amend.
+
+    Legacy revisions (no policy, no exemption) keep the 5-key
+    shape; allowance-carrying revisions add the policy digest
+    and exemption flag so the plan approval subject binds the
+    allowance terms (declared or inherited identically).
+    """
+    material = dict(base_digests)
+    if allowance_policy_digest is not None or allowance_exempt:
+        material["allowance_policy_digest"] = allowance_policy_digest
+        material["allowance_exempt"] = bool(allowance_exempt)
+    canonical = json.dumps(
+        material, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def payload_digest(payload, expected_version):
     canonical = json.dumps(
         {"payload": payload, "expected_version": expected_version},
@@ -393,6 +411,9 @@ CREATE TABLE IF NOT EXISTS plans (
     target_digest TEXT NOT NULL,
     budget_digest TEXT NOT NULL,
     plan_digest TEXT NOT NULL,
+    allowance_policy_json TEXT,
+    allowance_policy_digest TEXT,
+    allowance_exempt INTEGER NOT NULL DEFAULT 0,
     created_by TEXT NOT NULL,
     creator_grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -797,23 +818,24 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 18:
+        if existing_version > 19:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 18"
+                f"store schema version {existing_version} is newer than supported version 19"
             )
         self._init_schema()
         self._migrate_pending_operations()
         self._migrate_proposals_columns()
         self._migrate_facts_entity()
         self._migrate_plans_creator_column()
+        self._migrate_plans_allowance_columns()
         self._migrate_attempts_columns()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 18:
-            self._conn.execute("PRAGMA user_version=18")
+        if version < 19:
+            self._conn.execute("PRAGMA user_version=19")
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -900,6 +922,26 @@ class RequestStore:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+
+    def _migrate_plans_allowance_columns(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(plans)")
+        }
+        if not columns:
+            return
+        for column, ddl in (
+            ("allowance_policy_json", "TEXT"),
+            ("allowance_policy_digest", "TEXT"),
+            ("allowance_exempt", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if column not in columns:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE plans ADD COLUMN {column} {ddl}"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _migrate_plans_creator_column(self):
         # Early P04 drafts named the creator's mapping grant `grant_id`.
@@ -1016,7 +1058,8 @@ class RequestStore:
                 "plan_id", "request_id", "product_id", "revision", "mode",
                 "requirements_digest", "criteria_digest", "target_digest",
                 "budget_digest", "plan_digest", "created_by", "creator_grant_id",
-                "created_at",
+                "allowance_policy_json", "allowance_policy_digest",
+                "allowance_exempt", "created_at",
             },
             "work_items": {
                 "work_id", "plan_id", "request_id", "product_id", "title",
@@ -2907,6 +2950,31 @@ class RequestStore:
             )
         ]
 
+    def _plan_allowance_fields(self, payload):
+        policy_json = payload.get("allowance_policy_json")
+        policy_digest = payload.get("allowance_policy_digest")
+        exempt = payload.get("allowance_exempt", 0)
+        if not isinstance(exempt, (bool, int)) or exempt not in (0, 1):
+            raise InvalidPayload("payload.allowance_exempt must be 0 or 1")
+        if policy_json is not None:
+            if not isinstance(policy_json, str):
+                raise InvalidPayload("payload.allowance_policy_json must be a string")
+            try:
+                parsed_policy = json.loads(policy_json)
+            except ValueError:
+                raise InvalidPayload("payload.allowance_policy_json must be valid JSON") from None
+            if not isinstance(parsed_policy, dict):
+                raise InvalidPayload("payload.allowance_policy_json must encode an object")
+            if not self._is_digest(policy_digest):
+                raise InvalidPayload(
+                    "payload.allowance_policy_digest must be 64 lowercase hex chars"
+                )
+        elif policy_digest is not None:
+            raise InvalidPayload("payload.allowance_policy_digest requires a policy")
+        if exempt and policy_json is not None:
+            raise InvalidPayload("allowance policy and exemption are mutually exclusive")
+        return policy_json, policy_digest, 1 if exempt else 0
+
     def _plan_digests(self, payload):
         digests = {}
         for field in (
@@ -2917,6 +2985,21 @@ class RequestStore:
             if not self._is_digest(value):
                 raise InvalidPayload(f"payload.{field} must be 64 lowercase hex chars")
             digests[field] = value
+        omitted = (
+            "allowance_policy_json" not in payload
+            and "allowance_policy_digest" not in payload
+            and "allowance_exempt" not in payload
+        )
+        if omitted:
+            digests["allowance_policy_json"] = None
+            digests["allowance_policy_digest"] = None
+            digests["allowance_exempt"] = 0
+        else:
+            policy_json, policy_digest, exempt = self._plan_allowance_fields(payload)
+            digests["allowance_policy_json"] = policy_json
+            digests["allowance_policy_digest"] = policy_digest
+            digests["allowance_exempt"] = exempt
+        digests["allowance_omitted"] = omitted
         return digests
 
     def create_plan(self, actor, command_id, payload, now, reason=None):
@@ -2976,13 +3059,16 @@ class RequestStore:
             conn.execute(
                 "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
                 " requirements_digest, criteria_digest, target_digest, budget_digest,"
-                " plan_digest, created_by, creator_grant_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " plan_digest, allowance_policy_json, allowance_policy_digest,"
+                " allowance_exempt, created_by, creator_grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     plan_id, payload["request_id"], payload["product_id"], revision,
                     payload["mode"], digests["requirements_digest"],
                     digests["criteria_digest"], digests["target_digest"],
                     digests["budget_digest"], digests["plan_digest"],
+                    digests["allowance_policy_json"], digests["allowance_policy_digest"],
+                    digests["allowance_exempt"],
                     actor.principal_id, actor.grant_id, now_s,
                 ),
             )
@@ -3086,13 +3172,17 @@ class RequestStore:
         conn.execute(
             "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
             " requirements_digest, criteria_digest, target_digest, budget_digest,"
-            " plan_digest, created_by, creator_grant_id, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " plan_digest, allowance_policy_json, allowance_policy_digest,"
+            " allowance_exempt, created_by, creator_grant_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 plan_id, request_id, product_id, revision, mode,
                 digests["requirements_digest"], digests["criteria_digest"],
                 digests["target_digest"], digests["budget_digest"],
-                digests["plan_digest"], actor.principal_id, actor.grant_id, now_s,
+                digests["plan_digest"],
+                digests.get("allowance_policy_json"), digests.get("allowance_policy_digest"),
+                digests.get("allowance_exempt", 0),
+                actor.principal_id, actor.grant_id, now_s,
             ),
         )
         for item in work_items:
@@ -3345,6 +3435,38 @@ class RequestStore:
                 raise InvalidPayload("plan mode cannot change via amend")
             self._validate_reason(reason)
             digests = self._plan_digests(payload)
+            # P12-RM01: an amend that omits the allowance fields
+            # inherits the base revision's policy/exemption while
+            # the budget revision is unchanged; dropping them
+            # silently (or under a changed budget) is rejected.
+            if digests.get("allowance_omitted") and (
+                base["allowance_policy_json"] is not None or base["allowance_exempt"]
+            ):
+                if digests["budget_digest"] != base["budget_digest"]:
+                    raise InvalidPayload(
+                        "amend must restate the allowance policy or exemption "
+                        "for the new budget revision"
+                    )
+                digests["allowance_policy_json"] = base["allowance_policy_json"]
+                digests["allowance_policy_digest"] = base["allowance_policy_digest"]
+                digests["allowance_exempt"] = base["allowance_exempt"]
+                # The inherited terms are mixed into this
+                # revision's plan_digest via plan_digest_material,
+                # the same helper approvals uses for declared
+                # policies, so the plan approval subject binds
+                # them too. Mode is the base mode (amend cannot
+                # change it).
+                digests["plan_digest"] = plan_digest_material(
+                    {
+                        "requirements_digest": digests["requirements_digest"],
+                        "criteria_digest": digests["criteria_digest"],
+                        "target_digest": digests["target_digest"],
+                        "budget_digest": digests["budget_digest"],
+                        "mode": base["mode"],
+                    },
+                    digests["allowance_policy_digest"],
+                    bool(digests["allowance_exempt"]),
+                )
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "amend_plan", base["product_id"], now)
         except StoreError as exc:
@@ -3604,6 +3726,13 @@ class RequestStore:
             "target_digest": plan["target_digest"],
             "budget_digest": plan["budget_digest"],
             "plan_digest": plan["plan_digest"],
+            "allowance_policy": (
+                json.loads(plan["allowance_policy_json"])
+                if plan["allowance_policy_json"]
+                else None
+            ),
+            "allowance_policy_digest": plan["allowance_policy_digest"],
+            "allowance_exempt": bool(plan["allowance_exempt"]),
             "created_by": plan["created_by"],
             "created_at": plan["created_at"],
             "grants": [dict(row) for row in grants],

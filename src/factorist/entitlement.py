@@ -2,18 +2,20 @@
 
 Implements the product decision described in
 docs/entitlement-evidence.md: a normalized allowance policy is
-tied to the approved plan budget revision digest (which binds
-the plan's money cap/currency document; the allowance terms
-themselves are host-supplied under the run grant and are not
-separately plan-approved), and one host-supplied evidence
-observation is classified as measurable or blocking.
-This module is a pure decision helper — it performs no I/O, knows
-no provider semantics, and never infers consumption from tokens,
-names, or charge labels. AdmissionService invokes it only when
-the host payload carries an allowance policy; Allocist remains
-the recommender and is not consulted here.
+tied to the approved plan budget revision digest. Since
+P12-RM01 the canonical policy itself is persisted on the
+approved plan revision (schema v19) and is authoritative at
+admission: payload restatements must match it exactly, and
+evidence for the stored terms is required before routing.
+Legacy plans without a stored policy keep the earlier
+payload-bound path. This module is a pure decision helper —
+it performs no I/O, knows no provider semantics, and never
+infers consumption from tokens, names, or charge labels.
+Allocist remains the recommender and is not consulted here.
 """
 
+import hashlib
+import json
 import math
 from datetime import datetime, timezone
 
@@ -107,6 +109,19 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         reasons.append("policy_field_missing")
     if raw.get("enforcement") not in ENFORCEMENT_LEVELS:
         reasons.append("policy_malformed")
+    # Evidence source and fallback posture are part of the
+    # canonical policy (P12-RM01): only provider-entitlement
+    # evidence can establish consumption, and an unbounded
+    # fallback is never an approved term.
+    evidence_source = raw.get("evidence_source", "provider_entitlement")
+    if evidence_source != "provider_entitlement":
+        reasons.append("unsupported_source")
+    fallback_unbounded = raw.get("fallback_unbounded", False)
+    if not isinstance(fallback_unbounded, bool):
+        reasons.append("policy_malformed")
+        fallback_unbounded = False
+    elif fallback_unbounded:
+        reasons.append("unbounded_fallback")
     currency = raw.get("currency")
     if currency is not None and not _present(currency):
         reasons.append("policy_malformed")
@@ -192,7 +207,17 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         "hard_limit": hard,
         "pause_on_threshold": pause_on_threshold,
         "max_requests_per_operation": raw.get("max_requests_per_operation"),
+        "evidence_source": evidence_source,
+        "fallback_unbounded": fallback_unbounded,
     }
+
+
+def canonical_policy_digest(normalized_policy):
+    """SHA-256 of the canonical JSON form of a normalized policy."""
+    canonical = json.dumps(
+        normalized_policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _window_contains(policy, epoch, observed=None):
@@ -240,7 +265,9 @@ def evaluate_entitlement(policy, evidence, decided_at):
         if mismatched:
             reasons.append("evidence_policy_mismatch")
 
-    if evidence.get("status") == "unsupported" or evidence.get("source_kind") != "provider_entitlement":
+    if evidence.get("status") == "unsupported" or evidence.get("source_kind") != policy.get(
+        "evidence_source", "provider_entitlement"
+    ):
         # Allowlist, not blacklist: only provider entitlement
         # evidence can establish consumption. Token counts, worker
         # usage, price labels, and billing lines cannot.

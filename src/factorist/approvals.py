@@ -13,7 +13,8 @@ executed; bounded delegation is refused in this slice.
 import hashlib
 import json
 
-from .store import InvalidPayload
+from .entitlement import AllowancePolicyError, canonical_policy_digest, normalize_allowance_policy
+from .store import InvalidPayload, plan_digest_material
 
 
 def _digest(document):
@@ -60,6 +61,19 @@ def validate_semantic(semantic):
     for field in ("cap", "currency"):
         if not (isinstance(budget.get(field), str) and budget[field].strip()):
             raise InvalidPayload(f"semantic.budget.{field} is required")
+    # P12-RM01: allowance policy is bound by plan approval, or the
+    # plan explicitly records an authorized exemption. Both, or a
+    # non-bool exemption flag, is ambiguous and fails closed.
+    has_policy = semantic.get("allowance_policy") is not None
+    exempt = semantic.get("allowance_exempt", False)
+    if not isinstance(exempt, bool):
+        raise InvalidPayload("semantic.allowance_exempt must be a boolean")
+    if has_policy and exempt:
+        raise InvalidPayload(
+            "semantic.allowance_policy and semantic.allowance_exempt are mutually exclusive"
+        )
+    if has_policy and not isinstance(semantic.get("allowance_policy"), dict):
+        raise InvalidPayload("semantic.allowance_policy must be an object")
     refs = semantic.get("specification_refs") or []
     if not isinstance(refs, list):
         raise InvalidPayload("semantic.specification_refs must be a list")
@@ -87,14 +101,36 @@ def compute_plan_digests(semantic):
     criteria_digest = _digest({"criteria": semantic.get("criteria") or []})
     target_digest = _digest({"target": semantic.get("target") or {}})
     budget_digest = _digest({"budget": semantic.get("budget") or {}})
-    plan_digest = _digest(
+    # P12-RM01: normalize the allowance policy against this exact
+    # budget revision and persist its canonical form + digest on
+    # the plan revision, so plan approval binds the policy terms
+    # (windows, sharing, thresholds, units, evidence source,
+    # enforcement, fallback, monetary currency bound).
+    allowance_policy = None
+    allowance_policy_digest = None
+    if semantic.get("allowance_policy") is not None:
+        try:
+            allowance_policy = normalize_allowance_policy(
+                semantic["allowance_policy"],
+                approved_budget_digest=budget_digest,
+                approved_currency=(semantic.get("budget") or {}).get("currency"),
+            )
+        except AllowancePolicyError as exc:
+            raise InvalidPayload(
+                "semantic.allowance_policy is invalid: " + ", ".join(exc.reasons)
+            ) from exc
+        allowance_policy_digest = canonical_policy_digest(allowance_policy)
+    allowance_exempt = bool(semantic.get("allowance_exempt", False))
+    plan_digest = plan_digest_material(
         {
             "requirements_digest": requirements_digest,
             "criteria_digest": criteria_digest,
             "target_digest": target_digest,
             "budget_digest": budget_digest,
             "mode": semantic.get("mode"),
-        }
+        },
+        allowance_policy_digest,
+        allowance_exempt,
     )
     return {
         "requirements_digest": requirements_digest,
@@ -102,6 +138,9 @@ def compute_plan_digests(semantic):
         "target_digest": target_digest,
         "budget_digest": budget_digest,
         "plan_digest": plan_digest,
+        "allowance_policy": allowance_policy,
+        "allowance_policy_digest": allowance_policy_digest,
+        "allowance_exempt": allowance_exempt,
     }
 
 
@@ -126,6 +165,27 @@ class ApprovalService:
                     f"{ref['digest'][:12]}"
                 )
 
+    def _plan_payload(self, semantic, digests):
+        policy = digests.pop("allowance_policy")
+        payload = {**digests, "work_items": semantic.get("work_items") or []}
+        # Omit the allowance keys entirely when the semantic
+        # declares neither a policy nor an exemption: the store
+        # distinguishes omitted (legacy/inherit-on-amend) from an
+        # explicit empty declaration.
+        if policy is not None:
+            payload["allowance_policy_json"] = json.dumps(
+                policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            payload["allowance_exempt"] = 0
+        elif digests["allowance_exempt"]:
+            payload["allowance_policy_json"] = None
+            payload["allowance_policy_digest"] = None
+            payload["allowance_exempt"] = 1
+        else:
+            payload.pop("allowance_policy_digest", None)
+            payload.pop("allowance_exempt", None)
+        return payload
+
     def create_plan(self, actor, command_id, semantic, now, reason=None):
         validate_semantic(semantic)
         self._check_spec_drift(semantic)
@@ -133,8 +193,7 @@ class ApprovalService:
             "request_id": semantic["request_id"],
             "product_id": semantic["product_id"],
             "mode": semantic.get("mode"),
-            **compute_plan_digests(semantic),
-            "work_items": semantic.get("work_items") or [],
+            **self._plan_payload(semantic, compute_plan_digests(semantic)),
         }
         return self.store.create_plan(actor, command_id, payload, now, reason=reason)
 
@@ -144,8 +203,7 @@ class ApprovalService:
         payload = {
             "plan_id": semantic["plan_id"],
             "mode": semantic.get("mode"),
-            **compute_plan_digests(semantic),
-            "work_items": semantic.get("work_items") or [],
+            **self._plan_payload(semantic, compute_plan_digests(semantic)),
         }
         return self.store.amend_plan(actor, command_id, payload, now, reason=reason)
 

@@ -370,7 +370,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(admissions)")
@@ -390,7 +390,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -426,7 +426,7 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("overrun", columns)
         self.assertEqual(
-            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 18
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 19
         )
         self.assertEqual(len(reopened.list_facts()), 1)
         row = reopened._conn.execute(
@@ -464,7 +464,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         row = reopened._conn.execute(
             "SELECT state, confirmed_amount, overrun, warning_threshold,"
             " allowance_warning FROM allowance_reservations"
@@ -486,7 +486,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -509,7 +509,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -531,7 +531,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -553,7 +553,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 18)
+        self.assertEqual(version, 19)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -562,6 +562,44 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("handoff_grants", tables)
         self.assertEqual(len(reopened.list_facts()), 1)
+
+    def test_v18_store_migrates_to_v19_preserving_plan_rows(self):
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        db_path = self.db
+        store.close()
+        raw = sqlite3.connect(db_path)
+        raw.execute("ALTER TABLE plans DROP COLUMN allowance_policy_json")
+        raw.execute("ALTER TABLE plans DROP COLUMN allowance_policy_digest")
+        raw.execute("ALTER TABLE plans DROP COLUMN allowance_exempt")
+        raw.execute(
+            "INSERT INTO plans (plan_id, request_id, product_id, revision, mode,"
+            " requirements_digest, criteria_digest, target_digest, budget_digest,"
+            " plan_digest, created_by, creator_grant_id, created_at)"
+            " VALUES ('R1-plan-r1', 'R1', 'factorist', 1, 'supervised', ?, ?, ?, ?, ?,"
+            " 'creator', 'grant-creator', '2026-01-01T00:00:00Z')",
+            ("a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64),
+        )
+        raw.execute("PRAGMA user_version=18")
+        raw.commit()
+        raw.close()
+        reopened = self.open_store()
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 19)
+        columns = {
+            row[1]
+            for row in reopened._conn.execute("PRAGMA table_info(plans)").fetchall()
+        }
+        self.assertIn("allowance_policy_json", columns)
+        self.assertIn("allowance_policy_digest", columns)
+        self.assertIn("allowance_exempt", columns)
+        self.assertEqual(len(reopened.list_facts()), 1)
+        plan_rows = reopened._conn.execute(
+            "SELECT allowance_policy_json, allowance_exempt FROM plans"
+            " WHERE plan_id = 'R1-plan-r1'"
+        ).fetchall()
+        self.assertEqual(len(plan_rows), 1)
+        self.assertEqual(tuple(plan_rows[0]), (None, 0))
 
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
