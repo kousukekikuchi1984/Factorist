@@ -493,7 +493,7 @@ class AdmissionService:
             if not (
                 isinstance(request_bound, int)
                 and not isinstance(request_bound, bool)
-                and 0 <= request_bound <= 2**63 - 1
+                and 1 <= request_bound <= 2**63 - 1
             ):
                 raise _deny(
                     self.store, actor, command_id, now,

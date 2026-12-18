@@ -232,23 +232,16 @@ class InternalFanoutTest(VerificationTestCase):
         self.assertEqual(attempt["internal_calls"], 1)
 
     def test_bound_zero_refuses_before_sender(self):
-        # Reservation bound 0 with cap 0: the dispatch gate denies
-        # fanout_unbounded (bound must permit >0 calls) before any
-        # workspace/sender activity.
-        admitted, plan_id = self._admit_w2(cap=0, request_bound=0)
-        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        # request_bound=0 is unknown/unbounded-for-dispatch and is
+        # rejected at admission (and would be denied at gate) so it
+        # cannot strand a reserved slot/reservation.
         before = self.fake.calls
         with self.assertRaises(AdmissionDenied) as ctx:
-            self.execution.execute(
-                self.actor("os:olga"), "cmd-exec-rm06-zero",
-                self._execute_payload(admitted, plan_id),
-                NOW,
-            )
+            self._admit_w2(cap=0, request_bound=0)
         self.assertEqual(ctx.exception.fields["reason"], "fanout_unbounded")
         self.assertEqual(self.fake.calls, before)
-        self.assertIsNone(
-            self.store.find_attempt_by_work(plan_id, "W2")
-        )
+        rows = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
+        self.assertEqual(rows, 0)
 
     def test_replay_and_restart_preserve_counts(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)

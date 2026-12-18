@@ -5641,6 +5641,11 @@ class RequestStore:
                     actor, f"attempt:{attempt_id}", now,
                     InvalidPayload("classification.internal_calls must be a non-negative integer"),
                 )
+            if internal_calls is None:
+                internal_calls = row["internal_calls"]
+            elif row["internal_calls"] is not None:
+                # Never lower a durable pre-send marker.
+                internal_calls = max(int(internal_calls), int(row["internal_calls"]))
             conn.execute(
                 "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
                 " adapter_exit = ?, receipt_digest = ?, report_ref = ?, report_digest = ?,"

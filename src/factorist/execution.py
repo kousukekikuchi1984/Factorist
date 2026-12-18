@@ -583,6 +583,7 @@ class ExecutionService:
                     "patch_digest": hashlib.sha256(b"[]").hexdigest(),
                     "patch_paths": [],
                     "hold_reasons": [launch_denial.fields.get("reason", "freshness_denied")],
+                    "internal_calls": 0,
                 },
                 now,
                 reason=reason,
