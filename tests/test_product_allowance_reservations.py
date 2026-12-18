@@ -146,7 +146,7 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
         self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
-    def test_pause_on_threshold_blocks_until_exposure_fits(self):
+    def test_pause_on_threshold_latches_until_resume(self):
         policy = self.policy(
             warning_threshold=80, hard_limit=1000, denominator=1000,
             pause_on_threshold=True,

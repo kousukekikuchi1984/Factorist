@@ -92,7 +92,14 @@ its projected total, not its starting position. Denial precedence
 6. `paused` — operator pause gate is set. Pause is an additional
    restriction only: it can never admit work beyond the hard
    limit, and hard-limit denial is reported first.
-7. `duplicate_request_conflict` — same operation id replayed with
+7. `threshold_pause` / `threshold_pause_latched` (P12-RM05) —
+   a pause-on-threshold policy reached its threshold (latching
+   the window durably), or the window is already latched.
+   Latched windows deny even smaller follow-ups until an
+   authorized resume (`set_pause` + reason, product-scoped to
+   every latched product) clears them; resume never overrides
+   the hard limit above.
+8. `duplicate_request_conflict` — same operation id replayed with
    different parameters (identical replays return the original
    reservation and count once).
 

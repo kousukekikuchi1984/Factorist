@@ -633,7 +633,8 @@ class AdmissionService:
                     and projected >= policy["warning_threshold"]
                 ):
                     self.store.latch_allowance_window(
-                        policy["allowance_key"], window["key"], actor, now
+                        policy["allowance_key"], window["key"], actor, now,
+                        product_id=product_id,
                     )
                     raise _deny(
                         self.store, actor, command_id, now,

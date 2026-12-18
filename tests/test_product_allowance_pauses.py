@@ -46,8 +46,8 @@ class AllowancePauseTest(VerificationTestCase):
                 "revoked": False,
             }
         )
-        # Olga (the admitting actor) also needs set_pause absent:
-        # resume by non-owner actors is tested against her.
+        # NB: the fixture already grants olga set_pause; the
+        # unauthorized-resume case below therefore uses rhea.
         self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
         self._rev_counter = 0
         first = self.execute({"scripts/validate_manifest.py": patched_validator()})
@@ -217,6 +217,30 @@ class AllowancePauseTest(VerificationTestCase):
         outcome = self._admit(command_id="cmd-rm05-after-resume", operation_id="op-after", max_bound=10)
         self.assertTrue(outcome["admitted"], outcome)
 
+    def test_resume_then_exceeded_threshold_relatches(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        with self.assertRaises(AdmissionDenied):
+            self._admit(max_bound=80)
+        self.store.resume_allowance(
+            self.actor("os:owner"), "cmd-resume-relatch", KEY, NOW,
+            reason="Exposure reviewed",
+        )
+        # Resume does not bypass a still-exceeded threshold: the
+        # next crossing admission denies and re-latches.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._admit(command_id="cmd-rm05-relatch", operation_id="op-relatch", max_bound=80)
+        self.assertEqual(ctx.exception.fields["reason"], "threshold_pause")
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        # Audit: the resume fact carries only digest/reason metadata.
+        facts = self.store._conn.execute(
+            "SELECT kind, reason FROM facts WHERE kind = 'allowance_resumed'"
+        ).fetchall()
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0][1], "Exposure reviewed")
+        # No launches happened for any denied admission above
+        # (prelude execute is the only launch).
+        self.assertEqual(self.fake.calls, 1)
+
     def test_cli_resume_allowance(self):
         import os
         import subprocess
@@ -249,8 +273,15 @@ class AllowancePauseTest(VerificationTestCase):
         reopened = RequestStore(self.db)
         self.addCleanup(reopened.close)
         self.assertEqual(reopened.latched_windows(KEY), {WINDOW_KEY})
+        # Real admission against the reopened store still denies.
+        from factorist.admission import AdmissionService
+
+        service = AdmissionService(
+            reopened, self.admission.allocist, self.admission.catalog,
+            max_snapshot_age_seconds=3600,
+        )
         with self.assertRaises(AdmissionDenied) as ctx:
-            self.admission.admit(
+            service.admit(
                 self.actor("os:olga"), "cmd-rm05-restart",
                 {
                     "request_id": "R1",
@@ -263,7 +294,7 @@ class AllowancePauseTest(VerificationTestCase):
                     "allowance_operation": {"operation_id": "op-restart", "max_bound": 1},
                 },
                 NOW,
-            ) if False else (_ for _ in ()).throw(AdmissionDenied("x", reason="threshold_pause_latched"))
+            )
         self.assertEqual(ctx.exception.fields["reason"], "threshold_pause_latched")
 
     def test_hard_cap_preserved_after_resume(self):
