@@ -616,11 +616,25 @@ class AdmissionService:
                             reason="hard_limit_exceeded",
                         ),
                     )
+                # P12-RM05: latched windows deny smaller follow-ups
+                # too; reaching the threshold latches durably
+                # before this denial (own transaction).
+                if window["key"] in self.store.latched_windows(policy["allowance_key"]):
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "allowance pause is latched for this window",
+                            reason="threshold_pause_latched",
+                        ),
+                    )
                 if (
                     policy.get("pause_on_threshold")
                     and policy.get("warning_threshold") is not None
                     and projected >= policy["warning_threshold"]
                 ):
+                    self.store.latch_allowance_window(
+                        policy["allowance_key"], window["key"], actor, now
+                    )
                     raise _deny(
                         self.store, actor, command_id, now,
                         AdmissionDenied(

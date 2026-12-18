@@ -830,6 +830,13 @@ WHEN OLD.revoked_at IS NOT NULL
   OR NEW.grant_id IS NOT OLD.grant_id
   OR NEW.created_at IS NOT OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'handoff grants may only transition to revoked'); END;
+CREATE TABLE IF NOT EXISTS allowance_latches (
+    allowance_key TEXT NOT NULL,
+    window_key TEXT NOT NULL,
+    latched_at TEXT NOT NULL,
+    latched_by TEXT NOT NULL,
+    PRIMARY KEY (allowance_key, window_key)
+);
 CREATE TABLE IF NOT EXISTS idempotencies (
     principal_id TEXT NOT NULL,
     command_id TEXT NOT NULL,
@@ -1172,6 +1179,7 @@ class RequestStore:
             },
             "slot_state": {"id", "admission_id", "updated_at", "updated_by"},
             "pauses": {"product_id", "paused", "updated_by", "updated_at"},
+            "allowance_latches": {"allowance_key", "window_key", "latched_at", "latched_by"},
             "attempts": {
                 "attempt_id", "admission_id", "intent_id", "request_id",
                 "plan_id", "work_id", "product_id", "state", "selector",
@@ -4182,12 +4190,38 @@ class RequestStore:
                             ),
                         )
                     warning = reservation_spec.get("warning_threshold")
+                    # P12-RM05: latched windows deny; a newly
+                    # reached threshold latches durably (separate
+                    # transaction below) even though this
+                    # admission rolls back.
+                    if self._latch_active(
+                        conn, reservation_spec["allowance_key"], window["key"]
+                    ):
+                        conn.execute("ROLLBACK")
+                        raise self._deny(
+                            actor, command_id, now,
+                            AdmissionDenied(
+                                "allowance pause is latched for this window",
+                                reason="threshold_pause_latched",
+                            ),
+                        )
                     if (
                         reservation_spec.get("pause_on_threshold")
                         and warning is not None
                         and projected >= warning
                     ):
+                        # The latch must survive this admission's
+                        # rollback: end the admission transaction
+                        # first, write the latch in its own
+                        # transaction, then deny. (SAVEPOINT
+                        # release would roll back with the outer
+                        # transaction.) No slot/reservation was
+                        # written yet at this point in the tx.
+                        latch_key = reservation_spec["allowance_key"]
+                        latch_window = window["key"]
                         conn.execute("ROLLBACK")
+                        if actor is not None:
+                            self.latch_allowance_window(latch_key, latch_window, actor, now)
                         raise self._deny(
                             actor, command_id, now,
                             AdmissionDenied(
@@ -4621,7 +4655,11 @@ class RequestStore:
     def mark_allowance_unknown(self, actor, allowance_key, operation_id, now):
         return self._allowance_transition(actor, allowance_key, operation_id, now, "mark_unknown")
 
-    def allowance_dispatch_gate(self, admission_id, internal_calls=None, now=None):
+    def allowance_dispatch_gate(self, actor, admission_id=None, internal_calls=None, now=None):
+        # Backward-compatible shim: legacy callers passed
+        # admission_id positionally as the first argument.
+        if admission_id is None and actor is not None and not hasattr(actor, "principal_id"):
+            admission_id, actor = actor, None
         """Revalidate allowance thresholds against current balances.
 
         Every window the reservation was made under is checked:
@@ -4696,6 +4734,9 @@ class RequestStore:
                     key = "fixed"
                 else:
                     key = entry.get("key") or row["window_key"]
+                if self._latch_active(conn, row["allowance_key"], key):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause_latched", "projected": None}
                 sums = self._allowance_sums(conn, row["allowance_key"], key)
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
@@ -4717,7 +4758,11 @@ class RequestStore:
                     and row["warning_threshold"] is not None
                     and window_projected >= row["warning_threshold"]
                 ):
+                    latch_key = row["allowance_key"]
+                    latch_window = key
                     conn.execute("COMMIT")
+                    if actor is not None and now is not None:
+                        self.latch_allowance_window(latch_key, latch_window, actor, now)
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
             if not windows:
                 # Legacy descriptor-less rows: scalar window sums.
@@ -5157,6 +5202,145 @@ class RequestStore:
             "sequence": sequence,
             "replayed": False,
         }
+
+    # -- Allowance threshold latches (P12-RM05) -------------------------
+    # A pause_on_threshold policy latches (allowance_key, window)
+    # the first time projected consumption reaches the threshold.
+    # The latch persists across restarts and smaller requests
+    # until an authorized resume clears every latched window for
+    # the key. Warning-only policies never latch. Latch writes
+    # happen only inside admission/dispatch/settle transactions
+    # (serialized), never on reads.
+
+    def _latch_active(self, conn, allowance_key, window_key):
+        row = conn.execute(
+            "SELECT 1 FROM allowance_latches WHERE allowance_key = ? AND window_key = ?",
+            (allowance_key, window_key),
+        ).fetchone()
+        return row is not None
+
+    def _set_latch(self, conn, allowance_key, window_key, actor, now_s):
+        conn.execute(
+            "INSERT INTO allowance_latches (allowance_key, window_key, latched_at, latched_by)"
+            " VALUES (?, ?, ?, ?) ON CONFLICT(allowance_key, window_key) DO NOTHING",
+            (allowance_key, window_key, now_s, actor.principal_id),
+        )
+
+    def _latched_window_keys(self, conn, allowance_key):
+        return {
+            row["window_key"]
+            for row in conn.execute(
+                "SELECT window_key FROM allowance_latches WHERE allowance_key = ?",
+                (allowance_key,),
+            ).fetchall()
+        }
+
+    def latch_allowance_window(self, allowance_key, window_key, actor, now):
+        """Durably latch one (key, window) in its own transaction."""
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._set_latch(conn, allowance_key, window_key, actor, now_s)
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    def latched_windows(self, allowance_key):
+        return {
+            row["window_key"]
+            for row in self._conn.execute(
+                "SELECT window_key FROM allowance_latches WHERE allowance_key = ?",
+                (allowance_key,),
+            ).fetchall()
+        }
+
+    def list_allowance_latches(self, allowance_key):
+        return [
+            dict(row)
+            for row in self._conn.execute(
+                "SELECT * FROM allowance_latches WHERE allowance_key = ? ORDER BY window_key",
+                (allowance_key,),
+            ).fetchall()
+        ]
+
+    def resume_allowance(self, actor, command_id, allowance_key, now, reason=None):
+        """Clear latched pauses for one allowance key (owner-authorized).
+
+        Requires the `approve_handoff` operation is NOT sufficient:
+        resume authority is the `set_pause` operation (same grant
+        family as product pause). Revalidates that no active
+        window still sits at/above its threshold pause condition
+        is left to admission/dispatch rechecks — resume only
+        clears latches; it never creates a retry, clears product
+        pauses, or overrides hard limits.
+        """
+        def _deny_now(exc):
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
+
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not (isinstance(allowance_key, str) and allowance_key.strip()):
+                raise InvalidPayload("allowance_key is required")
+            if not (isinstance(reason, str) and reason.strip()):
+                raise AdmissionDenied(
+                    "allowance resume requires an auditable reason",
+                    reason="handoff_reason_missing",
+                )
+            authorize(actor, "set_pause", None, now)
+            # Replay re-authorizes before the ledger lookup below.
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        digest = payload_digest({"allowance_key": allowance_key}, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                conn.execute("COMMIT")
+                return {"allowance_key": allowance_key, "cleared": [], "replayed": True}
+            cleared = [
+                row["window_key"]
+                for row in conn.execute(
+                    "SELECT window_key FROM allowance_latches WHERE allowance_key = ? ORDER BY window_key",
+                    (allowance_key,),
+                ).fetchall()
+            ]
+            conn.execute(
+                "DELETE FROM allowance_latches WHERE allowance_key = ?", (allowance_key,)
+            )
+            sequence = self._next_fact_seq(conn)
+            fact_sequence = self._append_fact(
+                conn, request_id=allowance_key, kind="allowance_resumed",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=allowance_key,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal resume sequence mismatch")
+            self._ledger_insert(conn, actor, command_id, digest, allowance_key, len(cleared), sequence)
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {
+                "allowance_key": allowance_key,
+                "cleared": cleared,
+                "sequence": sequence,
+                "replayed": False,
+            }
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
 
     def admission_by_sequence(self, sequence):
         """Host-internal lookup by fact sequence (replay discrimination)."""

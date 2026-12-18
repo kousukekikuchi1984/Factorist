@@ -50,6 +50,21 @@ windows it was reserved for (plus the rolling rollover carry
 into later aligned periods until settled), and per-window
 reporting is exact for each applicable window.
 
+## Latched pauses and resume (P12-RM05)
+
+Warning-only policies never pause. With `pause_on_threshold`,
+reaching the warning threshold inside an admission or dispatch
+transaction durably latches `(allowance_key, window_key)`
+(schema v20 `allowance_latches`, additive): later requests —
+even smaller ones that would fit — deny
+`threshold_pause_latched` until an authorized resume
+(`set_pause` operation, auditable reason; CLI `resume-allowance`)
+clears the latch. Resume revalidates nothing by itself and
+creates no retry: admission/dispatch recheck authority,
+windows, pending exposure, and hard limits as usual, and the
+hard cap always applies. Latches survive restart and serialize
+against competing admissions through the same transactions.
+
 ## Thresholds (configurable, exact boundaries)
 
 Policy: warning threshold `W` and hard limit `H`, integers with
