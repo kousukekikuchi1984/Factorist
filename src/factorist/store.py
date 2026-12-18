@@ -4340,10 +4340,9 @@ class RequestStore:
                 # the settlement instant (updated_at), so a
                 # post-rollover settlement lands in the current
                 # period of every reserved rolling chain.
-                try:
-                    settled_epoch = parse_time(row["updated_at"]).timestamp()
-                except Exception:
-                    settled_epoch = None
+                from .freshness import to_epoch as _settled_epoch
+
+                settled_epoch = _settled_epoch(row["updated_at"])
                 if settled_epoch is not None:
                     for entry in entries:
                         if entry.get("kind") != "rolling":
@@ -4536,7 +4535,13 @@ class RequestStore:
                             target_end = int(str(window_key).split(":")[1])
                         except (TypeError, ValueError, IndexError):
                             target_end = None
-                        if duration > 0 and target_end is not None and target_end - target_start == duration and target_start >= start0 and (target_start - start0) % duration == 0:
+                        if (
+                            duration > 0
+                            and target_end is not None
+                            and target_end - target_start == duration
+                            and target_start >= start0
+                            and (target_start - start0) % duration == 0
+                        ):
                             reserved_keys.add(window_key)
                 if window_key not in reserved_keys:
                     conn.execute("ROLLBACK")

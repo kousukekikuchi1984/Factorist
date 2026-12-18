@@ -353,10 +353,6 @@ class AllowanceAdmissionTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CanonicalCompatibilityTest(unittest.TestCase):
     def test_single_window_canonical_form_has_no_windows_key(self):
         policy = normalize_allowance_policy(
@@ -428,3 +424,7 @@ class CanonicalCompatibilityTest(unittest.TestCase):
         self.assertEqual(
             canonical_policy_digest(policy), canonical_policy_digest(round_tripped)
         )
+
+
+if __name__ == "__main__":
+    unittest.main()
