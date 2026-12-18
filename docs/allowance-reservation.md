@@ -44,9 +44,11 @@ must be non-negative integers and the settlement window key
 must be well-formed; both are validated after existence/actor
 checks. Any retained-unknown reservation blocks new
 reservations for that allowance (`unknown_effects_outstanding`)
-until explicitly resolved. Balance `outstanding` is
-allowance-global (carried reservations included), so per-window
-reporting is exact for the current window.
+until explicitly resolved. Since P12-RM04 balance
+`outstanding` is window-scoped: a bound counts only against
+windows it was reserved for (plus the rolling rollover carry
+into later aligned periods until settled), and per-window
+reporting is exact for each applicable window.
 
 ## Thresholds (configurable, exact boundaries)
 

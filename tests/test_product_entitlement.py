@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.entitlement import (  # noqa: E402
     AllowancePolicyError,
+    canonical_policy_digest,
     evaluate_entitlement,
     normalize_allowance_policy,
 )
@@ -354,3 +355,76 @@ class AllowanceAdmissionTest(AdmissionTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CanonicalCompatibilityTest(unittest.TestCase):
+    def test_single_window_canonical_form_has_no_windows_key(self):
+        policy = normalize_allowance_policy(
+            {
+                "mode": "windowed",
+                "allowance_key": "allowance:synthetic-compat-001",
+                "sharing": "shared",
+                "scope_id": "scope:factorist",
+                "unit": "request",
+                "denominator": 100,
+                "currency": "USD",
+                "window": {
+                    "kind": "fixed",
+                    "start": "2025-01-01T00:00:00Z",
+                    "end": "2030-01-01T00:00:00Z",
+                },
+                "enforcement": "provider_enforced",
+                "budget_revision_digest": APPROVED_DIGEST,
+            },
+            approved_budget_digest=APPROVED_DIGEST,
+            approved_currency="USD",
+        )
+        # Pre-RM04 canonical documents carried no "windows" key;
+        # stored digests from that era must still verify.
+        self.assertNotIn("windows", policy)
+        round_tripped = normalize_allowance_policy(
+            json.loads(json.dumps(policy)),
+            approved_budget_digest=APPROVED_DIGEST,
+            approved_currency="USD",
+        )
+        self.assertEqual(
+            canonical_policy_digest(policy), canonical_policy_digest(round_tripped)
+        )
+
+    def test_multi_window_round_trip_stable(self):
+        policy = normalize_allowance_policy(
+            {
+                "mode": "windowed",
+                "allowance_key": "allowance:synthetic-compat-002",
+                "sharing": "shared",
+                "scope_id": "scope:factorist",
+                "unit": "request",
+                "denominator": 100,
+                "currency": "USD",
+                "window": [
+                    {
+                        "kind": "fixed",
+                        "start": "2025-01-01T00:00:00Z",
+                        "end": "2030-01-01T00:00:00Z",
+                    },
+                    {
+                        "kind": "rolling",
+                        "anchor_at": "2025-12-01T00:00:00Z",
+                        "duration_seconds": 2592000,
+                    },
+                ],
+                "enforcement": "provider_enforced",
+                "budget_revision_digest": APPROVED_DIGEST,
+            },
+            approved_budget_digest=APPROVED_DIGEST,
+            approved_currency="USD",
+        )
+        self.assertEqual(len(policy["windows"]), 2)
+        round_tripped = normalize_allowance_policy(
+            json.loads(json.dumps(policy)),
+            approved_budget_digest=APPROVED_DIGEST,
+            approved_currency="USD",
+        )
+        self.assertEqual(
+            canonical_policy_digest(policy), canonical_policy_digest(round_tripped)
+        )

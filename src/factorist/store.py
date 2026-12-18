@@ -4104,10 +4104,13 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("admission paused for this product", reason="paused"),
                 )
-            # P12-O: allowance capacity is rechecked inside this
-            # transaction (BEGIN IMMEDIATE serializes admissions
-            # across connections), so slot + reservation commit
-            # together or not at all.
+            # P12-O/RM04: allowance capacity is rechecked inside
+            # this transaction (BEGIN IMMEDIATE serializes
+            # admissions across connections), so slot +
+            # reservation commit together or not at all. Window
+            # keys were chosen at decision time; a rollover during
+            # routing is caught by the dispatch gate's per-window
+            # recomputation (worst case a dispatch denial).
             reservation_spec = payload.get("allowance_reservation")
             if reservation_spec is not None:
                 existing_op = conn.execute(
@@ -4318,7 +4321,7 @@ class RequestStore:
         # descriptors credit their scalar settled_window_key.
         confirmed = 0
         for row in conn.execute(
-            "SELECT windows_json, window_key, confirmed_amount, settled_window_key"
+            "SELECT windows_json, window_key, confirmed_amount, settled_window_key, updated_at"
             " FROM allowance_reservations"
             " WHERE allowance_key = ? AND state = 'settled'",
             (allowance_key,),
@@ -4331,11 +4334,35 @@ class RequestStore:
             except ValueError:
                 entries = []
             keys = {entry.get("key") for entry in entries}
-            if entries and window_key in keys:
-                confirmed += int(row["confirmed_amount"] or 0)
-            elif entries and row["settled_window_key"] == window_key:
-                confirmed += int(row["confirmed_amount"] or 0)
-            elif not entries and row["settled_window_key"] == window_key:
+            credited = window_key in keys or row["settled_window_key"] == window_key
+            if not credited:
+                # Rolling entries credit the period containing
+                # the settlement instant (updated_at), so a
+                # post-rollover settlement lands in the current
+                # period of every reserved rolling chain.
+                try:
+                    settled_epoch = parse_time(row["updated_at"]).timestamp()
+                except Exception:
+                    settled_epoch = None
+                if settled_epoch is not None:
+                    for entry in entries:
+                        if entry.get("kind") != "rolling":
+                            continue
+                        try:
+                            start0 = int(entry["start"])
+                            duration = int(entry["end"]) - start0
+                            target_start = int(str(window_key).split(":")[0])
+                            target_end = int(str(window_key).split(":")[1])
+                        except (KeyError, TypeError, ValueError, IndexError):
+                            continue
+                        if duration <= 0 or settled_epoch < start0:
+                            continue
+                        offset = int((settled_epoch - start0) // duration)
+                        period_start = start0 + offset * duration
+                        if target_start == period_start and target_end - target_start == duration:
+                            credited = True
+                            break
+            if credited:
                 confirmed += int(row["confirmed_amount"] or 0)
         # Outstanding bounds count only against windows they were
         # reserved for (P12-RM04 dedupe): a reservation bound to a
@@ -4505,7 +4532,11 @@ class RequestStore:
                             duration = int(entry["end"]) - start0
                         except (KeyError, TypeError, ValueError):
                             continue
-                        if duration > 0 and target_start >= start0 and (target_start - start0) % duration == 0:
+                        try:
+                            target_end = int(str(window_key).split(":")[1])
+                        except (TypeError, ValueError, IndexError):
+                            target_end = None
+                        if duration > 0 and target_end is not None and target_end - target_start == duration and target_start >= start0 and (target_start - start0) % duration == 0:
                             reserved_keys.add(window_key)
                 if window_key not in reserved_keys:
                     conn.execute("ROLLBACK")
@@ -4697,6 +4728,16 @@ class RequestStore:
                 if row["denominator"] is not None and projected > row["denominator"]:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "insufficient_capacity", "projected": projected}
+                if row["hard_limit"] is not None and projected > row["hard_limit"]:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": projected}
+                if (
+                    row["pause_on_threshold"]
+                    and row["warning_threshold"] is not None
+                    and projected >= row["warning_threshold"]
+                ):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause", "projected": projected}
             conn.execute("COMMIT")
             return {"outcome": "allow", "reason": None, "projected": projected}
         except BaseException:
