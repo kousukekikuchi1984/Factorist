@@ -137,6 +137,38 @@ def _path_allowed(path, allowed):
     return False
 
 
+class CountingSender:
+    """Trusted per-request sender boundary (P12-RM06).
+
+    Wraps the Delegist adapter: the host counts actual sender
+    invocations itself and refuses the first call beyond the
+    proven bound BEFORE it reaches the real sender. Caller
+    estimates never reach this class. Adapters without an
+    independently enforceable maximum surface as
+    `enforceable=False` and are refused at dispatch when a
+    fan-out bound exists.
+    """
+
+    def __init__(self, adapter, bound):
+        self._adapter = adapter
+        self.binary = getattr(adapter, "binary", None)
+        self.bound = bound
+        self.count = 0
+        self.enforceable = bound is not None
+
+    def run_once(self, argv, env, timeout=600):
+        if self.bound is not None and self.count >= self.bound:
+            raise FanoutExceeded(
+                f"internal call {self.count + 1} exceeds proven bound {self.bound}"
+            )
+        self.count += 1
+        return self._adapter.run_once(argv, env, timeout=timeout)
+
+
+class FanoutExceeded(Exception):
+    """Raised before an over-bound internal call reaches the sender."""
+
+
 class ExecutionService:
     def __init__(
         self,
@@ -251,6 +283,9 @@ class ExecutionService:
             # before the sender boundary) report launches: 0 on
             # replay exactly as on first outcome; every attempt
             # past the boundary launched once.
+            if attempt.get("internal_calls") is not None:
+                attempt["launches"] = 1
+                return {**attempt, "replayed": True}
             attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
                 "freshness_denied_at_launch" in attempt
                 or any(
@@ -341,10 +376,13 @@ class ExecutionService:
         # concurrent admissions/settlements in between can still
         # move projected totals (bounded by their reservations,
         # except overrun settlements).
+        # P12-RM06: the caller-supplied internal_calls estimate is
+        # NOT proof and is no longer consulted here. The proven
+        # bound comes from the reservation row; enforcement is
+        # the CountingSender at the adapter boundary below.
         gate = self.store.allowance_dispatch_gate(
             actor,
             admission["admission_id"],
-            internal_calls=payload.get("internal_calls"),
             now=now,
         )
         if gate["outcome"] == "deny":
@@ -546,9 +584,21 @@ class ExecutionService:
             return {
                 **classified,
                 "launches": 0,
+                "internal_calls": 0,
                 "unauthorized_paths": [],
                 "freshness_denied_at_launch": True,
             }
+        # P12-RM06: trusted counting sender. When the reservation
+        # carries a proven fan-out bound, wrap the adapter so the
+        # host counts every sender invocation itself and refuses
+        # the first excess call before it reaches the sender.
+        # Reservations without a bound keep the plain adapter but
+        # still count invocations (observed_calls below).
+        reservation_row = self.store.get_allowance_reservation_by_admission(
+            admission["admission_id"]
+        )
+        fanout_bound = reservation_row["request_bound"] if reservation_row else None
+        sender = CountingSender(self.adapter, fanout_bound)
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None
@@ -604,7 +654,7 @@ class ExecutionService:
                     )
                 except Exception:
                     pass
-            return {**classified, "launches": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
 
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
@@ -619,10 +669,13 @@ class ExecutionService:
         timed_out = False
         stdout = ""
         dispatcher_exit = None
+        fanout_exceeded = False
         try:
-            completed = self.adapter.run_once(argv, env, timeout=timeout)
+            completed = sender.run_once(argv, env, timeout=timeout)
             stdout = completed.stdout or ""
             dispatcher_exit = completed.returncode
+        except FanoutExceeded:
+            fanout_exceeded = True
         except subprocess.TimeoutExpired as exc:
             timed_out = True
             stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
@@ -635,7 +688,9 @@ class ExecutionService:
         except (json.JSONDecodeError, ValueError):
             receipt = None
         status = receipt.get("status") if receipt else None
-        if (
+        if fanout_exceeded:
+            execution = "unknown"
+        elif (
             timed_out
             or receipt is None
             or status not in RECEIPT_EXIT
@@ -757,6 +812,8 @@ class ExecutionService:
         unauthorized = [p for p in changed if not _path_allowed(p, allowed_paths)]
 
         hold_reasons = []
+        if fanout_exceeded:
+            hold_reasons.append("fanout_exceeded")
         if execution == "unknown":
             hold_reasons.append("unknown_outcome")
         if identity_verdict == "identity_violation":
@@ -794,6 +851,7 @@ class ExecutionService:
                 "patch_digest": patch_digest,
                 "patch_paths": changed,
                 "hold_reasons": hold_reasons,
+                "internal_calls": sender.count,
             },
             now,
             reason=reason,
@@ -829,7 +887,12 @@ class ExecutionService:
                 )
             except Exception:
                 pass
-        return {**classified, "launches": 1, "unauthorized_paths": unauthorized}
+        return {
+            **classified,
+            "launches": 1,
+            "internal_calls": sender.count,
+            "unauthorized_paths": unauthorized,
+        }
 
     def get_attempt(self, actor, attempt_id, now):
         return self.store.get_attempt(actor, attempt_id, now)

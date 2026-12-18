@@ -232,12 +232,16 @@ totals — bounded by their reservations except overruns).
 Per-operation
 fan-out is bounded by the declared `request_bound`: policies
 with a cap refuse unbounded operations
-(`fanout_unbounded`/`request_bound_exceeded`), and dispatch
-denies declared internal calls above the bound
-(`fanout_exceeded`) before any launch — and likewise denies a
-dispatch that omits the declaration entirely when a bound was
-recorded (`fanout_unbounded`). Counting Delegist
-launches alone is never treated as request accounting.
+(`fanout_unbounded`/`request_bound_exceeded`). Since P12-RM06
+the caller-supplied internal-call estimate is advisory only
+(malformed values still deny); enforcement is the trusted
+`CountingSender` at the adapter boundary, which counts actual
+sender invocations itself and refuses the first call beyond
+the reservation bound before it reaches the sender
+(`fanout_exceeded` hold). Observed internal calls persist on
+the attempt (`internal_calls`) separately from Delegist
+launches. Counting Delegist launches alone is never treated
+as request accounting.
 
 ## Multi-window capacity (P12-RM04)
 

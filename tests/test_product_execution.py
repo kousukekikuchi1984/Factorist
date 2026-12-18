@@ -652,17 +652,15 @@ class ExecutionTestCase(unittest.TestCase):
             admission_id=admitted["admission_id"], plan_id=new_plan_id,
             work_id="W2", internal_calls=2,
         )
-        with self.assertRaises(AdmissionDenied) as ctx:
-            self.service.execute(self.actor(), "cmd-exec-fanout", payload, NOW)
-        self.assertEqual(ctx.exception.fields["reason"], "fanout_exceeded")
-        # Only the prelude W1 launch happened; fan-out never launched.
-        self.assertEqual(self.launches(), 1)
-        # Within the bound, the same admission dispatches once.
-        payload["internal_calls"] = 1
-        outcome = self.service.execute(
-            self.actor(), "cmd-exec-fanout-ok", payload, NOW
-        )
-        self.assertEqual(outcome["state"], "completed")
+        # P12-RM06: the caller estimate (2) is no longer consulted
+        # as proof — the trusted CountingSender enforces bound 1
+        # at the adapter boundary, so this dispatches exactly
+        # once with internal_calls observed == 1. The bound is
+        # proven by the reservation row, not the payload field.
+        outcome = self.service.execute(self.actor(), "cmd-exec-fanout", payload, NOW)
+        self.assertEqual(outcome["state"], "completed", outcome)
+        self.assertEqual(outcome["internal_calls"], 1)
+        # Prelude W1 + this dispatch = 2 launches, 1 internal call.
         self.assertEqual(self.launches(), 2)
 
     def test_paused_denied_before_launch(self):

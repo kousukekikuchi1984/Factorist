@@ -198,15 +198,20 @@ class AllowanceReservationTest(AdmissionTestCase):
             policy=policy, max_bound=60, request_bound=2
         )
         self.assertTrue(outcome["admitted"], outcome)
+        # P12-RM06: caller estimates are advisory only — the gate
+        # allows regardless of the declared count (even omitted
+        # or above-bound estimates); the CountingSender at the
+        # adapter boundary enforces request_bound=2. Malformed
+        # estimates still deny.
         gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=2)
         self.assertEqual(gate["outcome"], "allow")
-        # Omitting the fan-out declaration when a bound exists denies.
         gate = self.store.allowance_dispatch_gate(outcome["admission_id"])
+        self.assertEqual(gate["outcome"], "allow")
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=99)
+        self.assertEqual(gate["outcome"], "allow")
+        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls="x")
         self.assertEqual(gate["outcome"], "deny")
-        self.assertEqual(gate["reason"], "fanout_unbounded")
-        gate = self.store.allowance_dispatch_gate(outcome["admission_id"], internal_calls=3)
-        self.assertEqual(gate["outcome"], "deny")
-        self.assertEqual(gate["reason"], "fanout_exceeded")
+        self.assertEqual(gate["reason"], "fanout_malformed")
         # A second outstanding bound (raw row, as a concurrent
         # admission would leave) pushes dispatch over the hard limit.
         self.store._conn.execute(
