@@ -4149,7 +4149,10 @@ class RequestStore:
                         )
                     denominator = reservation_spec.get("denominator")
                     projected = (
-                        sums["confirmed"] + sums["outstanding"] + reservation_spec["max_bound"]
+                        int(reservation_spec.get("external_consumption") or 0)
+                        + sums["confirmed"]
+                        + sums["outstanding"]
+                        + reservation_spec["max_bound"]
                     )
                     if denominator is not None and projected > denominator:
                         conn.execute("ROLLBACK")
@@ -4309,11 +4312,49 @@ class RequestStore:
             " WHERE allowance_key = ? AND state = 'settled' AND settled_window_key = ?",
             (allowance_key, window_key),
         ).fetchone()[0]
-        outstanding = conn.execute(
-            "SELECT COALESCE(SUM(max_bound), 0) FROM allowance_reservations"
+        # Outstanding bounds count only against windows they were
+        # reserved for (P12-RM04 dedupe): a reservation bound to a
+        # disjoint rolling period must not consume capacity in
+        # the current period, and vice versa. Membership is
+        # computed over windows_json keys; legacy rows carry the
+        # single windows[0] key.
+        outstanding = 0
+        for row in conn.execute(
+            "SELECT windows_json, window_key, max_bound FROM allowance_reservations"
             " WHERE allowance_key = ? AND state IN ('outstanding', 'retained_unknown')",
             (allowance_key,),
-        ).fetchone()[0]
+        ).fetchall():
+            try:
+                entries = [
+                    entry for entry in json.loads(row["windows_json"] or "[]")
+                    if isinstance(entry, dict)
+                ]
+            except ValueError:
+                entries = []
+            keys = {entry.get("key") for entry in entries}
+            if window_key in keys:
+                outstanding += int(row["max_bound"] or 0)
+            elif row["window_key"] == window_key:
+                # Legacy/raw rows with empty descriptor lists
+                # still attribute via the scalar window_key.
+                outstanding += int(row["max_bound"] or 0)
+            else:
+                # Rollover carry (P12-O/RM04): an outstanding bound
+                # reserved under a rolling period counts against
+                # the next period of the same anchor chain until
+                # settled; disjoint fixed/calendar windows never
+                # carry into each other.
+                for entry in entries:
+                    if entry.get("kind") != "rolling":
+                        continue
+                    try:
+                        start0, duration = int(entry["start"]), int(entry["end"]) - int(entry["start"])
+                        target = int(str(window_key).split(":")[0])
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if duration > 0 and target >= start0 and (target - start0) % duration == 0 and target > start0:
+                        outstanding += int(row["max_bound"] or 0)
+                        break
         units = [
             row[0]
             for row in conn.execute(

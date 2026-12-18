@@ -529,24 +529,31 @@ class AdmissionService:
                     ),
                 )
             decided_epoch = to_epoch(now)
-            if policy["mode"] == "fixed_request_count":
-                windows = [{"kind": "fixed_request_count", "key": "fixed"}]
-            elif policy["window"]["kind"] == "fixed":
-                w = policy["window"]
-                windows = [{
-                    "kind": "fixed",
-                    "key": f"{int(w['start'])}:{int(w['end'])}",
-                    "start": int(w["start"]), "end": int(w["end"]),
-                }]
-            else:
-                w = policy["window"]
-                offset = int((decided_epoch - w["anchor"]) // w["duration_seconds"])
-                wstart = int(w["anchor"]) + offset * w["duration_seconds"]
-                windows = [{
-                    "kind": "rolling",
-                    "key": f"{wstart}:{wstart + w['duration_seconds']}",
-                    "start": wstart, "end": wstart + w["duration_seconds"],
-                }]
+            # P12-RM04: reserve against every applicable window
+            # (fixed calendar + rolling periods active now).
+            # No applicable window at decision time denies
+            # before routing (expired/not-yet-active window).
+            from .entitlement import applicable_windows
+
+            windows = applicable_windows(policy, decided_epoch) if decided_epoch is not None else []
+            if not windows:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "no allowance window is active at decision time",
+                        reason="outside_window",
+                    ),
+                )
+            # P12-RM04: trusted external consumption from the
+            # evidence observation (value + other_consumption for
+            # shared keys) counts against every applicable window
+            # alongside confirmed local usage and outstanding
+            # bounds. The evaluator already proved coverage is
+            # whole-attempt and the window contains both the
+            # observation and decision instants.
+            external_consumption = int(evidence.get("value") or 0)
+            if policy["sharing"] == "shared":
+                external_consumption += int(evidence.get("other_consumption") or 0)
             for window in windows:
                 balances = self.store.allowance_balances(policy["allowance_key"], window["key"])
                 if balances.get("retained_unknown"):
@@ -566,7 +573,10 @@ class AdmissionService:
                         ),
                     )
                 if policy["denominator"] is not None and (
-                    balances["confirmed"] + balances["outstanding"] + max_bound
+                    external_consumption
+                    + balances["confirmed"]
+                    + balances["outstanding"]
+                    + max_bound
                     > policy["denominator"]
                 ):
                     raise _deny(
@@ -581,7 +591,12 @@ class AdmissionService:
                 # denies at/above the warning threshold until
                 # exposure drops (resume never overrides these);
                 # warning-only policies admit with a warning flag.
-                projected = balances["confirmed"] + balances["outstanding"] + max_bound
+                projected = (
+                    external_consumption
+                    + balances["confirmed"]
+                    + balances["outstanding"]
+                    + max_bound
+                )
                 if policy.get("hard_limit") is not None and projected > policy["hard_limit"]:
                     raise _deny(
                         self.store, actor, command_id, now,
@@ -620,6 +635,7 @@ class AdmissionService:
                 "hard_limit": policy.get("hard_limit"),
                 "pause_on_threshold": bool(policy.get("pause_on_threshold")),
                 "allowance_warning": allowance_warning,
+                "external_consumption": external_consumption,
             }
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:

@@ -637,6 +637,40 @@ class SchemaGuardTest(StoreTestCase):
         self.assertEqual(len(plan_rows), 1)
         self.assertEqual(tuple(plan_rows[0]), (None, None))
 
+    def test_v20_store_reopens_with_held_reservation_intact(self):
+        # No schema bump in RM04: a populated v20 store with an
+        # outstanding reservation and a held attempt must reopen
+        # idempotently with exposure preserved.
+        store = self.open_store()
+        store.create_request(self.actor(), "cmd-1", dict(PAYLOAD), NOW)
+        store._conn.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at, updated_at)"
+            " VALUES ('rsv-held', 'adm-held', 'op-held', 'allowance:synthetic-shared-001',"
+            " 'olga', 'grant-olga', ?, 'request', 100, ?, ?, 40, 'outstanding', ?, ?)",
+            (
+                "d" * 64,
+                '[{"kind": "rolling", "key": "1764547200:1767139200",'
+                ' "start": 1764547200, "end": 1767139200}]',
+                "1764547200:1767139200",
+                NOW,
+                NOW,
+            ),
+        )
+        store.close()
+        reopened = self.open_store()
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 20)
+        reservation = reopened.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-held"
+        )
+        self.assertEqual(reservation["state"], "outstanding")
+        balances = reopened.allowance_balances(
+            "allowance:synthetic-shared-001", "1764547200:1767139200"
+        )
+        self.assertEqual(balances["outstanding"], 40)
+
     def test_incompatible_existing_schema_is_refused(self):
         legacy = sqlite3.connect(self.db)
         legacy.execute(

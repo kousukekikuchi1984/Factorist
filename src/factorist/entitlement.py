@@ -82,6 +82,62 @@ def _to_epoch(value):
     return None
 
 
+def _normalize_window_entry(entry):
+    """Normalize one fixed/rolling window entry, or None if invalid."""
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("kind") == "fixed":
+        start = _to_epoch(entry.get("start"))
+        end = _to_epoch(entry.get("end"))
+        if start is None or end is None or not start < end:
+            return None
+        return {"kind": "fixed", "start": start, "end": end}
+    if entry.get("kind") == "rolling":
+        # Normalized rolling entries carry "anchor"; caller
+        # payloads use "anchor_at". Both round-trip identically.
+        anchor = _to_epoch(entry.get("anchor_at", entry.get("anchor")))
+        duration = entry.get("duration_seconds")
+        if anchor is None or not _valid_amount(duration) or duration == 0:
+            return None
+        return {"kind": "rolling", "anchor": anchor, "duration_seconds": duration}
+    return None
+
+
+def applicable_windows(policy, decided_epoch):
+    """Window descriptors active at `decided_epoch` (RM04).
+
+    Returns one descriptor per applicable policy window (fixed
+    calendar windows contain the instant; rolling windows are
+    keyed by the anchored period containing it). Denominator is
+    shared across windows by the caller.
+    """
+    if policy.get("mode") == "fixed_request_count":
+        return [{"kind": "fixed_request_count", "key": "fixed"}]
+    windows = policy.get("windows")
+    if not windows:
+        single = policy.get("window")
+        windows = [single] if single else []
+    descriptors = []
+    for w in windows:
+        if w.get("kind") == "fixed":
+            if w["start"] <= decided_epoch < w["end"]:
+                descriptors.append({
+                    "kind": "fixed",
+                    "key": f"{int(w['start'])}:{int(w['end'])}",
+                    "start": int(w["start"]), "end": int(w["end"]),
+                })
+        elif w.get("kind") == "rolling":
+            if decided_epoch >= w["anchor"]:
+                offset = int((decided_epoch - w["anchor"]) // w["duration_seconds"])
+                wstart = int(w["anchor"]) + offset * w["duration_seconds"]
+                descriptors.append({
+                    "kind": "rolling",
+                    "key": f"{wstart}:{wstart + w['duration_seconds']}",
+                    "start": wstart, "end": wstart + w["duration_seconds"],
+                })
+    return descriptors
+
+
 def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency=None):
     """Validate and normalize a host-supplied allowance policy.
 
@@ -158,35 +214,50 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         reasons.append("policy_malformed")
 
     window = raw.get("window")
+    normalized_windows = None
     normalized_window = None
     if mode == "fixed_request_count":
         if window is not None:
             reasons.append("policy_malformed")
         if denominator is None:
             reasons.append("policy_field_missing")
-    else:
-        if not isinstance(window, dict):
+    elif isinstance(window, list):
+        # P12-RM04: multiple applicable windows (e.g. a fixed
+        # calendar window plus a rolling window) may constrain
+        # one operation; every entry must be well formed.
+        if not window:
             reasons.append("policy_malformed")
-        elif window.get("kind") == "fixed":
-            start = _to_epoch(window.get("start"))
-            end = _to_epoch(window.get("end"))
-            if start is None or end is None or not start < end:
+        normalized_windows = []
+        for entry in window:
+            normalized_entry = _normalize_window_entry(entry)
+            if normalized_entry is None:
                 reasons.append("policy_malformed")
             else:
-                normalized_window = {"kind": "fixed", "start": start, "end": end}
-        elif window.get("kind") == "rolling":
-            anchor = _to_epoch(window.get("anchor_at"))
-            duration = window.get("duration_seconds")
-            if anchor is None or not _valid_amount(duration) or duration == 0:
-                reasons.append("policy_malformed")
-            else:
-                normalized_window = {
-                    "kind": "rolling",
-                    "anchor": anchor,
-                    "duration_seconds": duration,
-                }
+                normalized_windows.append(normalized_entry)
+        if normalized_windows:
+            normalized_window = normalized_windows[0]
+    elif isinstance(window, dict):
+        # A normalized policy round-trips through its "windows"
+        # list when present (the stored canonical form); a bare
+        # dict is the single-window form.
+        listed = raw.get("windows")
+        if isinstance(listed, list) and listed:
+            normalized_windows = []
+            for entry in listed:
+                normalized_entry = _normalize_window_entry(entry)
+                if normalized_entry is None:
+                    reasons.append("policy_malformed")
+                else:
+                    normalized_windows.append(normalized_entry)
+            normalized_window = normalized_windows[0] if normalized_windows else None
         else:
-            reasons.append("policy_malformed")
+            normalized_window = _normalize_window_entry(window)
+            if normalized_window is None:
+                reasons.append("policy_malformed")
+            else:
+                normalized_windows = [normalized_window]
+    else:
+        reasons.append("policy_malformed")
 
     if reasons:
         # Deterministic order, duplicates removed.
@@ -203,6 +274,7 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         "enforcement": raw["enforcement"],
         "budget_revision_digest": raw.get("budget_revision_digest"),
         "window": normalized_window,
+        "windows": normalized_windows,
         "warning_threshold": warning,
         "hard_limit": hard,
         "pause_on_threshold": pause_on_threshold,
@@ -220,22 +292,30 @@ def canonical_policy_digest(normalized_policy):
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _window_contains(policy, epoch, observed=None):
-    """True when decision (and observation) fall in the active window."""
-    window = policy.get("window")
-    if policy["mode"] == "fixed_request_count" or window is None:
-        return True
-    if window["kind"] == "fixed":
-        if not (window["start"] <= epoch < window["end"]):
+def _entry_contains(entry, epoch, observed):
+    if entry is None:
+        return epoch is not None
+    if entry["kind"] == "fixed":
+        if not (entry["start"] <= epoch < entry["end"]):
             return False
-        return observed is None or window["start"] <= observed < window["end"]
-    if epoch < window["anchor"]:
+        return observed is None or entry["start"] <= observed < entry["end"]
+    if epoch < entry["anchor"]:
         return False
     if observed is None:
         return True
-    duration = window["duration_seconds"]
-    active_start = window["anchor"] + int((epoch - window["anchor"]) // duration) * duration
+    duration = entry["duration_seconds"]
+    active_start = entry["anchor"] + int((epoch - entry["anchor"]) // duration) * duration
     return active_start <= observed < active_start + duration
+
+
+def _window_contains(policy, epoch, observed=None):
+    """True when decision (and observation) fall in every active window."""
+    if policy["mode"] == "fixed_request_count":
+        return True
+    entries = policy.get("windows") or (
+        [policy["window"]] if policy.get("window") else []
+    )
+    return all(_entry_contains(entry, epoch, observed) for entry in entries)
 
 
 def evaluate_entitlement(policy, evidence, decided_at):
