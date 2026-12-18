@@ -4755,9 +4755,6 @@ class RequestStore:
                     key = "fixed"
                 else:
                     key = entry.get("key") or row["window_key"]
-                if self._latch_active(conn, row["allowance_key"], key):
-                    conn.execute("COMMIT")
-                    return {"outcome": "deny", "reason": "threshold_pause_latched", "projected": None}
                 sums = self._allowance_sums(conn, row["allowance_key"], key)
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
@@ -4774,6 +4771,9 @@ class RequestStore:
                 if row["hard_limit"] is not None and window_projected > row["hard_limit"]:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": window_projected}
+                if self._latch_active(conn, row["allowance_key"], key):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause_latched", "projected": None}
                 if (
                     row["pause_on_threshold"]
                     and row["warning_threshold"] is not None
@@ -4782,10 +4782,14 @@ class RequestStore:
                     latch_key = row["allowance_key"]
                     latch_window = key
                     if actor is not None:
+                        admission_row = conn.execute(
+                            "SELECT product_id FROM admissions WHERE admission_id = ?",
+                            (admission_id,),
+                        ).fetchone()
                         self._set_latch(
                             conn, latch_key, latch_window, actor,
                             format_time(now) if now is not None else row["updated_at"],
-                            product_id=None,
+                            product_id=admission_row["product_id"] if admission_row else None,
                         )
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
@@ -4815,10 +4819,14 @@ class RequestStore:
                     and projected >= row["warning_threshold"]
                 ):
                     if actor is not None:
+                        admission_row = conn.execute(
+                            "SELECT product_id FROM admissions WHERE admission_id = ?",
+                            (admission_id,),
+                        ).fetchone()
                         self._set_latch(
                             conn, row["allowance_key"], row["window_key"], actor,
                             format_time(now) if now is not None else row["updated_at"],
-                            product_id=None,
+                            product_id=admission_row["product_id"] if admission_row else None,
                         )
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": projected}
@@ -5320,19 +5328,6 @@ class RequestStore:
                     reason="allowance_resume_reason_missing",
                 )
             authorize(actor, "set_pause", None, now)
-            scoped_products = {
-                row["product_id"]
-                for row in self._conn.execute(
-                    "SELECT DISTINCT product_id FROM allowance_latches"
-                    " WHERE allowance_key = ? AND product_id IS NOT NULL",
-                    (allowance_key,),
-                ).fetchall()
-            }
-            for scoped in scoped_products:
-                if scoped not in actor.products:
-                    raise Forbidden(
-                        f"grant {actor.grant_id} is not scoped to product {scoped!r}"
-                    )
         except StoreError as exc:
             raise _deny_now(exc) from exc
         digest = payload_digest({"allowance_key": allowance_key, "reason": reason}, 0)
@@ -5340,18 +5335,26 @@ class RequestStore:
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # Product-scope revalidation INSIDE the transaction
+            # (no TOCTOU window for concurrent latches).
+            scoped_products = {
+                row["product_id"]
+                for row in conn.execute(
+                    "SELECT DISTINCT product_id FROM allowance_latches"
+                    " WHERE allowance_key = ? AND product_id IS NOT NULL",
+                    (allowance_key,),
+                ).fetchall()
+            }
+            for scoped in scoped_products:
+                if scoped not in actor.products:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(Forbidden(
+                        f"grant {actor.grant_id} is not scoped to product {scoped!r}"
+                    ))
             seen = self._command_replay(conn, actor, command_id, digest, now)
             if seen is not None:
-                cleared = [
-                    row["window_key"]
-                    for row in conn.execute(
-                        "SELECT window_key FROM allowance_latches"
-                        " WHERE allowance_key = ? ORDER BY window_key",
-                        (allowance_key,),
-                    ).fetchall()
-                ]
                 # Original cleared set is not persisted; replay
-                # reports the sequence and current (empty) state.
+                # reports the sequence and empty cleared state.
                 conn.execute("COMMIT")
                 return {
                     "allowance_key": allowance_key,

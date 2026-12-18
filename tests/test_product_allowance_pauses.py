@@ -241,6 +241,30 @@ class AllowancePauseTest(VerificationTestCase):
         # (prelude execute is the only launch).
         self.assertEqual(self.fake.calls, 1)
 
+    def test_resume_reason_required_and_scoped(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        with self.assertRaises(AdmissionDenied):
+            self._admit(max_bound=80)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.resume_allowance(
+                self.actor("os:owner"), "cmd-resume-noreason", KEY, NOW, reason=" "
+            )
+        self.assertEqual(
+            ctx.exception.fields["reason"], "allowance_resume_reason_missing"
+        )
+        # Reason is digest-bound: same command id, different reason.
+        self.store.resume_allowance(
+            self.actor("os:owner"), "cmd-resume-reasonbind", KEY, NOW,
+            reason="First reason",
+        )
+        from factorist.store import ChangedPayload
+
+        with self.assertRaises(ChangedPayload):
+            self.store.resume_allowance(
+                self.actor("os:owner"), "cmd-resume-reasonbind", KEY, NOW,
+                reason="Different reason",
+            )
+
     def test_cli_resume_allowance(self):
         import os
         import subprocess

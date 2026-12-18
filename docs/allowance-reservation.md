@@ -98,7 +98,11 @@ its projected total, not its starting position. Denial precedence
    Latched windows deny even smaller follow-ups until an
    authorized resume (`set_pause` + reason, product-scoped to
    every latched product) clears them; resume never overrides
-   the hard limit above.
+   the hard limit above. Rolling-window latches are keyed by
+   period: reaching the threshold in a later period re-latches
+   that period; a prior period's latch does not carry into a
+   new period (the new period starts unlatched, with fresh
+   capacity).
 8. `duplicate_request_conflict` — same operation id replayed with
    different parameters (identical replays return the original
    reservation and count once).
