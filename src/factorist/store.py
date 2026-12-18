@@ -4795,9 +4795,6 @@ class RequestStore:
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
             if not windows:
                 # Legacy descriptor-less rows: scalar window sums.
-                if self._latch_active(conn, row["allowance_key"], row["window_key"]):
-                    conn.execute("COMMIT")
-                    return {"outcome": "deny", "reason": "threshold_pause_latched", "projected": None}
                 sums = self._allowance_sums(conn, row["allowance_key"], row["window_key"])
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
@@ -4813,6 +4810,9 @@ class RequestStore:
                 if row["hard_limit"] is not None and projected > row["hard_limit"]:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": projected}
+                if self._latch_active(conn, row["allowance_key"], row["window_key"]):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause_latched", "projected": None}
                 if (
                     row["pause_on_threshold"]
                     and row["warning_threshold"] is not None

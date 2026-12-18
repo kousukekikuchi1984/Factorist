@@ -265,6 +265,44 @@ class AllowancePauseTest(VerificationTestCase):
                 reason="Different reason",
             )
 
+    def test_dispatch_gate_latches_with_product_scope(self):
+        # Admission below threshold (70 + external 0 < 80), then a
+        # raw second outstanding row pushes the gate projection to
+        # the threshold: gate denies threshold_pause and latches
+        # with the admission's product scope.
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        outcome = self._admit(max_bound=70)
+        self.assertTrue(outcome["admitted"], outcome)
+        reservation = self.store.get_allowance_reservation(KEY, "op-rm05-1")
+        self.store._conn.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at,"
+            " updated_at) VALUES ('rsv-gate-rm05', 'adm-gate-rm05', 'op-gate-rm05',"
+            " ?, 'olga', 'grant-olga', ?, 'request', 1000, ?, ?, 20, 'outstanding', ?, ?)",
+            (
+                KEY,
+                reservation["budget_digest"],
+                reservation["windows_json"],
+                reservation["window_key"],
+                NOW, NOW,
+            ),
+        )
+        self.store._conn.commit()
+        gate = self.store.allowance_dispatch_gate(
+            self.actor("os:olga"), outcome["admission_id"]
+        )
+        self.assertEqual(gate["outcome"], "deny", gate)
+        self.assertEqual(gate["reason"], "threshold_pause", gate)
+        latches = self.store.list_allowance_latches(KEY)
+        self.assertEqual(len(latches), 1)
+        self.assertEqual(latches[0]["product_id"], "factorist")
+        # Second gate call now reports the latch.
+        gate2 = self.store.allowance_dispatch_gate(
+            self.actor("os:olga"), outcome["admission_id"]
+        )
+        self.assertEqual(gate2["reason"], "threshold_pause_latched", gate2)
+
     def test_cli_resume_allowance(self):
         import os
         import subprocess
