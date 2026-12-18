@@ -274,7 +274,10 @@ def normalize_allowance_policy(raw, *, approved_budget_digest, approved_currency
         "enforcement": raw["enforcement"],
         "budget_revision_digest": raw.get("budget_revision_digest"),
         "window": normalized_window,
-        "windows": normalized_windows,
+        # Multi-window policies carry the full list; single-window
+        # canonical forms omit it so pre-RM04 stored digests stay
+        # verifiable (v19 compatibility).
+        **({"windows": normalized_windows} if normalized_windows and len(normalized_windows) > 1 else {}),
         "warning_threshold": warning,
         "hard_limit": hard,
         "pause_on_threshold": pause_on_threshold,

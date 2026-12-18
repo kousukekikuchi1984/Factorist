@@ -551,6 +551,17 @@ class AdmissionService:
             # bounds. The evaluator already proved coverage is
             # whole-attempt and the window contains both the
             # observation and decision instants.
+            # The observation value is this operation's own
+            # measured consumption snapshot; it cannot exceed the
+            # proven bound the reservation will carry.
+            if int(evidence.get("value") or 0) > max_bound:
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "evidence value exceeds the proven maximum bound",
+                        reason="unknown_maximum_cost",
+                    ),
+                )
             external_consumption = int(evidence.get("value") or 0)
             if policy["sharing"] == "shared":
                 external_consumption += int(evidence.get("other_consumption") or 0)

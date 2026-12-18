@@ -71,13 +71,8 @@ class CapacityWindowsTest(VerificationTestCase):
         }
 
     def _policy(self, windows, denominator=100):
-        budget_digest = compute_plan_digests(
-            {
-                **self._semantic({}),
-                "allowance_policy": None,
-            }
-        )["budget_digest"]
-        # budget digest is policy-independent; recompute plainly.
+        # Budget digest is policy-independent (computed from the
+        # semantic budget alone).
         plain = self._semantic({})
         plain.pop("allowance_policy")
         budget_digest = compute_plan_digests(plain)["budget_digest"]
@@ -157,10 +152,11 @@ class CapacityWindowsTest(VerificationTestCase):
         ]
 
     def test_bound10_rejected_with_99_of_100_consumed(self):
-        # External evidence value 99 (whole attempt) + bound 10 > 100.
+        # Other consumers already used 99 of 100 (trusted external
+        # evidence); this operation's bound 10 cannot fit.
         self._amend_and_approve(self._policy(self._two_windows()))
         with self.assertRaises(AdmissionDenied) as ctx:
-            self._admit(evidence=self._evidence(value=99))
+            self._admit(evidence=self._evidence(value=0, other=99))
         self.assertEqual(ctx.exception.fields["reason"], "insufficient_capacity")
         rows = self.store._conn.execute(
             "SELECT COUNT(*) FROM allowance_reservations"
@@ -176,7 +172,7 @@ class CapacityWindowsTest(VerificationTestCase):
         admitted = self._admit(max_bound=95)
         self.assertTrue(admitted["admitted"], admitted)
         reservation = self.store.get_allowance_reservation(KEY, "op-rm04-1")
-        rolling_key = reservation["window_key"]
+        rolling_key = reservation["window_key"]  # windows[0] is the fixed entry in _two_windows; settled consumption credits every reserved window regardless
         self.store.settle_allowance_reservation(
             self.actor("os:olga"), KEY, "op-rm04-1", 95, NOW,
             window_key=rolling_key,
@@ -193,7 +189,7 @@ class CapacityWindowsTest(VerificationTestCase):
         # whole admission must roll back (no reservation, slot free).
         self._amend_and_approve(self._policy(self._two_windows()))
         with self.assertRaises(AdmissionDenied) as ctx:
-            self._admit(evidence=self._evidence(value=99))
+            self._admit(evidence=self._evidence(value=0, other=99))
         self.assertEqual(ctx.exception.fields["reason"], "insufficient_capacity")
         rows = self.store._conn.execute(
             "SELECT COUNT(*) FROM allowance_reservations"
@@ -281,6 +277,33 @@ class CapacityWindowsTest(VerificationTestCase):
         reservation = reopened_store.get_allowance_reservation(KEY, "op-rm04-1")
         self.assertEqual(reservation["state"], "outstanding")
         self.assertEqual(len(json.loads(reservation["windows_json"])), 2)
+        # Identical replay after restart returns the original
+        # admission without a second reservation.
+        from factorist.admission import AdmissionService
+
+        service = AdmissionService(
+            reopened_store, self.admission.allocist, self.admission.catalog,
+            max_snapshot_age_seconds=3600,
+        )
+        replayed = service.admit(
+            self.actor("os:olga"), "cmd-admit-rm04",
+            {
+                "request_id": "R1",
+                "plan_id": self.plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "required_account": "acct",
+                "allocist_input": copy.deepcopy(FIXTURE),
+                "allowance_evidence": self._evidence(),
+                "allowance_operation": {"operation_id": "op-rm04-1", "max_bound": 10},
+            },
+            NOW,
+        )
+        self.assertTrue(replayed.get("replayed"), replayed)
+        rows = reopened_store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
 
     def test_ambiguous_other_consumption_holds(self):
         self._amend_and_approve(self._policy(self._two_windows()))
@@ -288,10 +311,7 @@ class CapacityWindowsTest(VerificationTestCase):
         del evidence["other_consumption"]
         with self.assertRaises(AdmissionDenied) as ctx:
             self._admit(evidence=evidence)
-        self.assertIn(
-            ctx.exception.fields["reason"],
-            ("ambiguous_sharing", "evidence_malformed"),
-        )
+        self.assertEqual(ctx.exception.fields["reason"], "ambiguous_sharing")
 
     def test_expired_fixed_window_denied(self):
         policy = self._policy(
