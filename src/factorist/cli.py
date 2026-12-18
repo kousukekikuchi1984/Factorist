@@ -187,6 +187,12 @@ def main(argv=None):
     admit_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
     for flag in ("--allocist-bin", "--catalog-file"):
         admit_parser.add_argument(flag, default=argparse.SUPPRESS)
+    resume_allowance_parser = sub.add_parser(
+        "resume-allowance", help="clear latched allowance pauses for one key"
+    )
+    resume_allowance_parser.add_argument("--command-id", required=True)
+    resume_allowance_parser.add_argument("--allowance-key", required=True)
+    resume_allowance_parser.add_argument("--reason", default=None)
     for name in ("pause-product", "resume-product"):
         pause_parser = sub.add_parser(name, help=f"{name.split('-')[0]} admission for a product")
         pause_parser.add_argument("--command-id", required=True)
@@ -377,6 +383,8 @@ def main(argv=None):
         audit_command = f"evaluations:{args.request_id}"
     elif args.command == "check-run-authorization":
         audit_command = f"run:{args.work_id}"
+    elif args.command == "resume-allowance":
+        audit_command = f"allowance-resume:{args.allowance_key}"
     elif args.command == "read-handoff-snapshot":
         audit_command = f"handoff-read:{args.snapshot_id}"
     else:
@@ -491,6 +499,10 @@ def main(argv=None):
                 outcome = service.admit(
                     actor, args.command_id, admit_payload, now, reason=args.reason
                 )
+        elif args.command == "resume-allowance":
+            outcome = store.resume_allowance(
+                actor, args.command_id, args.allowance_key, now, reason=args.reason
+            )
         elif args.command == "show-attempt":
             service = ExecutionService(store, None, ".", ".", ".")
             outcome = service.get_attempt(actor, args.attempt_id, now)

@@ -146,7 +146,7 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertEqual(self.fake.calls, 0)
         self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
-    def test_pause_on_threshold_blocks_until_exposure_fits(self):
+    def test_pause_on_threshold_latches_until_resume(self):
         policy = self.policy(
             warning_threshold=80, hard_limit=1000, denominator=1000,
             pause_on_threshold=True,
@@ -155,17 +155,18 @@ class AllowanceReservationTest(AdmissionTestCase):
             self.admit_with_reservation(policy=policy, max_bound=80)
         self.assertEqual(ctx.exception.fields["reason"], "threshold_pause")
         self.assertEqual(self.fake.calls, 0)
-        # Resume semantics: a smaller proven bound that fits under
-        # the threshold revalidates and admits (no retry created
-        # for the denied operation; exposure never grew).
-        outcome = self.admit_with_reservation(
-            command_id="cmd-rsv-2", operation_id="op-2", max_bound=50, policy=policy
-        )
-        self.assertTrue(outcome["admitted"], outcome)
+        # P12-RM05: the reached pause is latched — even a smaller
+        # follow-up that would fit under the threshold is denied
+        # until an authorized resume clears the latch.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit_with_reservation(
+                command_id="cmd-rsv-2", operation_id="op-2", max_bound=50, policy=policy
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "threshold_pause_latched")
         rows = self.store._conn.execute(
             "SELECT COUNT(*) FROM allowance_reservations"
         ).fetchone()[0]
-        self.assertEqual(rows, 1)
+        self.assertEqual(rows, 0)
 
     def test_fanout_cap_requires_bounded_operation(self):
         policy = self.policy(max_requests_per_operation=3)

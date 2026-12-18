@@ -50,6 +50,21 @@ windows it was reserved for (plus the rolling rollover carry
 into later aligned periods until settled), and per-window
 reporting is exact for each applicable window.
 
+## Latched pauses and resume (P12-RM05)
+
+Warning-only policies never pause. With `pause_on_threshold`,
+reaching the warning threshold inside an admission or dispatch
+transaction durably latches `(allowance_key, window_key)`
+(schema v20 `allowance_latches`, additive): later requests —
+even smaller ones that would fit — deny
+`threshold_pause_latched` until an authorized resume
+(`set_pause` operation, auditable reason; CLI `resume-allowance`)
+clears the latch. Resume revalidates nothing by itself and
+creates no retry: admission/dispatch recheck authority,
+windows, pending exposure, and hard limits as usual, and the
+hard cap always applies. Latches survive restart and serialize
+against competing admissions through the same transactions.
+
 ## Thresholds (configurable, exact boundaries)
 
 Policy: warning threshold `W` and hard limit `H`, integers with
@@ -77,7 +92,18 @@ its projected total, not its starting position. Denial precedence
 6. `paused` — operator pause gate is set. Pause is an additional
    restriction only: it can never admit work beyond the hard
    limit, and hard-limit denial is reported first.
-7. `duplicate_request_conflict` — same operation id replayed with
+7. `threshold_pause` / `threshold_pause_latched` (P12-RM05) —
+   a pause-on-threshold policy reached its threshold (latching
+   the window durably), or the window is already latched.
+   Latched windows deny even smaller follow-ups until an
+   authorized resume (`set_pause` + reason, product-scoped to
+   every latched product) clears them; resume never overrides
+   the hard limit above. Rolling-window latches are keyed by
+   period: reaching the threshold in a later period re-latches
+   that period; a prior period's latch does not carry into a
+   new period (the new period starts unlatched, with fresh
+   capacity).
+8. `duplicate_request_conflict` — same operation id replayed with
    different parameters (identical replays return the original
    reservation and count once).
 

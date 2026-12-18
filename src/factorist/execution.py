@@ -342,6 +342,7 @@ class ExecutionService:
         # move projected totals (bounded by their reservations,
         # except overrun settlements).
         gate = self.store.allowance_dispatch_gate(
+            actor,
             admission["admission_id"],
             internal_calls=payload.get("internal_calls"),
             now=now,

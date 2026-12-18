@@ -54,7 +54,7 @@ class OperationsService:
             "requests": store.list_product_rows("requests", product_id, window_start, window_end),
             "admissions": store.list_product_rows("admissions", product_id, window_start, window_end),
             "facts": store.list_fact_rows(
-                ("stop_requested", "pause_set", "pause_cleared", "attempt_reconciled"),
+                ("stop_requested", "pause_set", "pause_cleared", "attempt_reconciled", "allowance_resumed"),
                 product_id,
                 window_start,
                 window_end,
