@@ -570,6 +570,7 @@ CREATE TABLE IF NOT EXISTS allowance_reservations (
     hard_limit INTEGER,
     pause_on_threshold INTEGER,
     allowance_warning INTEGER NOT NULL DEFAULT 0,
+    external_consumption INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(allowance_key, operation_id)
@@ -948,6 +949,7 @@ class RequestStore:
             ("hard_limit", "INTEGER"),
             ("pause_on_threshold", "INTEGER"),
             ("allowance_warning", "INTEGER NOT NULL DEFAULT 0"),
+            ("external_consumption", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if column not in columns:
                 try:
@@ -1161,7 +1163,7 @@ class RequestStore:
             "allowance_reservations": {
                 "reservation_id", "admission_id", "operation_id",
                 "allowance_key", "actor_id", "grant_id", "budget_digest",
-                "unit", "denominator", "windows_json", "window_key",
+                "unit", "denominator", "windows_json", "window_key", "external_consumption",
                 "max_bound", "state", "confirmed_amount",
                 "settled_window_key", "overrun", "request_bound",
                 "warning_threshold", "hard_limit", "pause_on_threshold",
@@ -4102,10 +4104,13 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("admission paused for this product", reason="paused"),
                 )
-            # P12-O: allowance capacity is rechecked inside this
-            # transaction (BEGIN IMMEDIATE serializes admissions
-            # across connections), so slot + reservation commit
-            # together or not at all.
+            # P12-O/RM04: allowance capacity is rechecked inside
+            # this transaction (BEGIN IMMEDIATE serializes
+            # admissions across connections), so slot +
+            # reservation commit together or not at all. Window
+            # keys were chosen at decision time; a rollover during
+            # routing is caught by the dispatch gate's per-window
+            # recomputation (worst case a dispatch denial).
             reservation_spec = payload.get("allowance_reservation")
             if reservation_spec is not None:
                 existing_op = conn.execute(
@@ -4149,7 +4154,10 @@ class RequestStore:
                         )
                     denominator = reservation_spec.get("denominator")
                     projected = (
-                        sums["confirmed"] + sums["outstanding"] + reservation_spec["max_bound"]
+                        int(reservation_spec.get("external_consumption") or 0)
+                        + sums["confirmed"]
+                        + sums["outstanding"]
+                        + reservation_spec["max_bound"]
                     )
                     if denominator is not None and projected > denominator:
                         conn.execute("ROLLBACK")
@@ -4248,8 +4256,8 @@ class RequestStore:
                     " operation_id, allowance_key, actor_id, grant_id, budget_digest,"
                     " unit, denominator, windows_json, window_key, max_bound, state,"
                     " request_bound, warning_threshold, hard_limit, pause_on_threshold,"
-                    " allowance_warning, created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?)",
+                    " allowance_warning, external_consumption, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         f"rsv-{sequence}", admission_id,
                         reservation_spec["operation_id"],
@@ -4266,6 +4274,7 @@ class RequestStore:
                         reservation_spec.get("hard_limit"),
                         1 if reservation_spec.get("pause_on_threshold") else 0,
                         1 if reservation_spec.get("allowance_warning") else 0,
+                        int(reservation_spec.get("external_consumption") or 0),
                         now_s, now_s,
                     ),
                 )
@@ -4303,17 +4312,116 @@ class RequestStore:
     # reservation commits atomically with the slot claim above;
     # settlement converts outstanding -> confirmed exactly once.
 
-    def _allowance_sums(self, conn, allowance_key, window_key):
-        confirmed = conn.execute(
-            "SELECT COALESCE(SUM(confirmed_amount), 0) FROM allowance_reservations"
-            " WHERE allowance_key = ? AND state = 'settled' AND settled_window_key = ?",
-            (allowance_key, window_key),
-        ).fetchone()[0]
-        outstanding = conn.execute(
-            "SELECT COALESCE(SUM(max_bound), 0) FROM allowance_reservations"
+    def _allowance_sums(self, conn, allowance_key, window_key, now_epoch=None):
+        # Confirmed consumption (P12-RM04): a settled reservation
+        # credits every window it was reserved for. Rolling
+        # entries credit the period containing settlement when
+        # known (by membership of the recomputed key); fixed
+        # entries credit membership keys. Legacy rows without
+        # descriptors credit their scalar settled_window_key.
+        confirmed = 0
+        for row in conn.execute(
+            "SELECT windows_json, window_key, confirmed_amount, settled_window_key, updated_at"
+            " FROM allowance_reservations"
+            " WHERE allowance_key = ? AND state = 'settled'",
+            (allowance_key,),
+        ).fetchall():
+            try:
+                entries = [
+                    entry for entry in json.loads(row["windows_json"] or "[]")
+                    if isinstance(entry, dict)
+                ]
+            except ValueError:
+                entries = []
+            keys = {entry.get("key") for entry in entries}
+            credited = window_key in keys or row["settled_window_key"] == window_key
+            if not credited:
+                # Rolling entries credit the period containing
+                # the settlement instant (updated_at), so a
+                # post-rollover settlement lands in the current
+                # period of every reserved rolling chain.
+                from .freshness import to_epoch as _settled_epoch
+
+                settled_epoch = _settled_epoch(row["updated_at"])
+                if settled_epoch is not None:
+                    for entry in entries:
+                        if entry.get("kind") != "rolling":
+                            continue
+                        try:
+                            start0 = int(entry["start"])
+                            duration = int(entry["end"]) - start0
+                            target_start = int(str(window_key).split(":")[0])
+                            target_end = int(str(window_key).split(":")[1])
+                        except (KeyError, TypeError, ValueError, IndexError):
+                            continue
+                        if duration <= 0 or settled_epoch < start0:
+                            continue
+                        offset = int((settled_epoch - start0) // duration)
+                        period_start = start0 + offset * duration
+                        if target_start == period_start and target_end - target_start == duration:
+                            credited = True
+                            break
+            if credited:
+                confirmed += int(row["confirmed_amount"] or 0)
+        # Outstanding bounds count only against windows they were
+        # reserved for (P12-RM04 dedupe): a reservation bound to a
+        # disjoint rolling period must not consume capacity in
+        # the current period, and vice versa. Membership is
+        # computed over windows_json keys; legacy rows carry the
+        # single windows[0] key.
+        outstanding = 0
+        for row in conn.execute(
+            "SELECT windows_json, window_key, max_bound FROM allowance_reservations"
             " WHERE allowance_key = ? AND state IN ('outstanding', 'retained_unknown')",
             (allowance_key,),
-        ).fetchone()[0]
+        ).fetchall():
+            try:
+                entries = [
+                    entry for entry in json.loads(row["windows_json"] or "[]")
+                    if isinstance(entry, dict)
+                ]
+            except ValueError:
+                entries = []
+            keys = {entry.get("key") for entry in entries}
+            if window_key in keys:
+                outstanding += int(row["max_bound"] or 0)
+            elif row["window_key"] == window_key:
+                # Legacy/raw rows with empty descriptor lists
+                # still attribute via the scalar window_key.
+                outstanding += int(row["max_bound"] or 0)
+            else:
+                # Rollover carry (P12-O/RM04): an outstanding bound
+                # reserved under a rolling period counts against
+                # the next period of the same anchor chain until
+                # settled; disjoint fixed/calendar windows never
+                # carry into each other.
+                for entry in entries:
+                    if entry.get("kind") != "rolling":
+                        continue
+                    # The target must be a later period of this
+                    # rolling chain (aligned start), not an
+                    # unrelated fixed window that happens to
+                    # start on a chain boundary: membership in a
+                    # fixed entry of the same reservation handles
+                    # the fixed case above; a bare aligned target
+                    # with no rolling entry of its own in this
+                    # reservation is still the rollover case
+                    # only when the reservation itself is rolling.
+                    try:
+                        start0, duration = int(entry["start"]), int(entry["end"]) - int(entry["start"])
+                        parts = str(window_key).split(":")
+                        target, target_end = int(parts[0]), int(parts[1])
+                    except (KeyError, TypeError, ValueError, IndexError):
+                        continue
+                    if (
+                        duration > 0
+                        and target_end - target == duration
+                        and target >= start0
+                        and (target - start0) % duration == 0
+                        and target > start0
+                    ):
+                        outstanding += int(row["max_bound"] or 0)
+                        break
         units = [
             row[0]
             for row in conn.execute(
@@ -4379,6 +4487,65 @@ class RequestStore:
                     AdmissionDenied("reservation belongs to another actor", reason="actor_mismatch"),
                 )
             if action in ("settle", "resolve_unknown"):
+                # P12-RM04: the settlement window must be one of
+                # the windows this reservation was made under
+                # (rolling entries may roll forward to a later
+                # aligned period containing settlement time).
+                reserved_keys = set()
+                try:
+                    reserved_entries = [
+                        entry for entry in json.loads(row["windows_json"] or "[]")
+                        if isinstance(entry, dict)
+                    ]
+                except ValueError:
+                    reserved_entries = []
+                for entry in reserved_entries:
+                    if entry.get("key"):
+                        reserved_keys.add(entry["key"])
+                    if entry.get("kind") == "rolling":
+                        try:
+                            start0 = int(entry["start"])
+                            duration = int(entry["end"]) - start0
+                            epoch_now = parse_time(now).timestamp()
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        if duration > 0 and epoch_now >= start0:
+                            offset = int((epoch_now - start0) // duration)
+                            reserved_keys.add(
+                                f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                            )
+                if row["window_key"]:
+                    reserved_keys.add(row["window_key"])
+                # Rollover settlement may credit any later aligned
+                # period of a reserved rolling chain.
+                try:
+                    target_start = int(str(window_key).split(":")[0])
+                except (TypeError, ValueError):
+                    target_start = None
+                if target_start is not None:
+                    for entry in reserved_entries:
+                        if entry.get("kind") != "rolling":
+                            continue
+                        try:
+                            start0 = int(entry["start"])
+                            duration = int(entry["end"]) - start0
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                        try:
+                            target_end = int(str(window_key).split(":")[1])
+                        except (TypeError, ValueError, IndexError):
+                            target_end = None
+                        if (
+                            duration > 0
+                            and target_end is not None
+                            and target_end - target_start == duration
+                            and target_start >= start0
+                            and (target_start - start0) % duration == 0
+                        ):
+                            reserved_keys.add(window_key)
+                if window_key not in reserved_keys:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settlement window is not one of the reserved windows", reason="invalid_window_key"))
                 if not (
                     isinstance(actual, int)
                     and not isinstance(actual, bool)
@@ -4457,18 +4624,12 @@ class RequestStore:
     def allowance_dispatch_gate(self, admission_id, internal_calls=None, now=None):
         """Revalidate allowance thresholds against current balances.
 
-        Fast path: admissions without a reservation return allow
-        without taking a write transaction. Otherwise the check
-        runs in a short BEGIN IMMEDIATE transaction so it
-        serializes against concurrent admissions/reservations.
-        Returns {outcome: allow|deny, reason, projected}. The
-        reservation's own bound is already inside outstanding, so
-        projected includes it exactly once. No reservation is
-        created or mutated here. The gate releases its lock
-        before the Delegist subprocess launches; concurrent
-        admissions after the gate are still bounded by their own
-        reservations, while overrun settlements are the residual
-        movement (documented in the P12-P spec).
+        Every window the reservation was made under is checked:
+        rolling entries recompute to the period containing `now`
+        (rollover carry), fixed entries must still contain
+        `now`; a window no longer applicable denies
+        `window_expired`. Fast path: admissions without a
+        reservation return allow without a write transaction.
         """
         conn = self._conn
         probe = conn.execute(
@@ -4492,25 +4653,6 @@ class RequestStore:
             if row["state"] != "outstanding":
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "reservation_not_outstanding", "projected": None}
-            # Current window key: for rolling windows that have
-            # rolled over since admission, recompute the active
-            # window from the persisted span length.
-            window_key = row["window_key"]
-            windows = json.loads(row["windows_json"] or "[]")
-            if windows and windows[0].get("kind") == "rolling" and now is not None:
-                from .freshness import to_epoch as _to_epoch
-
-                epoch = _to_epoch(now)
-                start0, end0 = windows[0].get("start"), windows[0].get("end")
-                if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
-                    if epoch >= end0:
-                        duration = end0 - start0
-                        offset = int((epoch - start0) // duration)
-                        window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
-            sums = self._allowance_sums(conn, row["allowance_key"], window_key)
-            if sums.get("retained_unknown"):
-                conn.execute("COMMIT")
-                return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
             if row["request_bound"] is not None:
                 if internal_calls is None:
                     conn.execute("COMMIT")
@@ -4525,20 +4667,82 @@ class RequestStore:
                 if internal_calls > row["request_bound"]:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "fanout_exceeded", "projected": None}
-            projected = sums["confirmed"] + sums["outstanding"]
-            if row["denominator"] is not None and projected > row["denominator"]:
-                conn.execute("COMMIT")
-                return {"outcome": "deny", "reason": "insufficient_capacity", "projected": projected}
-            if row["hard_limit"] is not None and projected > row["hard_limit"]:
-                conn.execute("COMMIT")
-                return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": projected}
-            if (
-                row["pause_on_threshold"]
-                and row["warning_threshold"] is not None
-                and projected >= row["warning_threshold"]
-            ):
-                conn.execute("COMMIT")
-                return {"outcome": "deny", "reason": "threshold_pause", "projected": projected}
+            windows = json.loads(row["windows_json"] or "[]")
+            epoch_now = None
+            if now is not None:
+                from .freshness import to_epoch as _to_epoch
+
+                epoch_now = _to_epoch(now)
+            projected = 0
+            for entry in windows:
+                kind = entry.get("kind")
+                if kind == "rolling":
+                    start0, end0 = entry.get("start"), entry.get("end")
+                    if epoch_now is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
+                        if epoch_now < start0:
+                            conn.execute("COMMIT")
+                            return {"outcome": "deny", "reason": "window_expired", "projected": None}
+                        duration = end0 - start0
+                        offset = int((epoch_now - start0) // duration)
+                        key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                    else:
+                        key = entry.get("key") or row["window_key"]
+                elif kind == "fixed":
+                    if epoch_now is not None and not (entry.get("start") <= epoch_now < entry.get("end")):
+                        conn.execute("COMMIT")
+                        return {"outcome": "deny", "reason": "window_expired", "projected": None}
+                    key = entry.get("key") or row["window_key"]
+                elif kind == "fixed_request_count":
+                    key = "fixed"
+                else:
+                    key = entry.get("key") or row["window_key"]
+                sums = self._allowance_sums(conn, row["allowance_key"], key)
+                if sums.get("retained_unknown"):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
+                window_projected = (
+                    int(row["external_consumption"] or 0)
+                    + sums["confirmed"]
+                    + sums["outstanding"]
+                )
+                projected = max(projected, window_projected)
+                if row["denominator"] is not None and window_projected > row["denominator"]:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "insufficient_capacity", "projected": window_projected}
+                if row["hard_limit"] is not None and window_projected > row["hard_limit"]:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": window_projected}
+                if (
+                    row["pause_on_threshold"]
+                    and row["warning_threshold"] is not None
+                    and window_projected >= row["warning_threshold"]
+                ):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
+            if not windows:
+                # Legacy descriptor-less rows: scalar window sums.
+                sums = self._allowance_sums(conn, row["allowance_key"], row["window_key"])
+                if sums.get("retained_unknown"):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
+                projected = (
+                    int(row["external_consumption"] or 0)
+                    + sums["confirmed"]
+                    + sums["outstanding"]
+                )
+                if row["denominator"] is not None and projected > row["denominator"]:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "insufficient_capacity", "projected": projected}
+                if row["hard_limit"] is not None and projected > row["hard_limit"]:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "hard_limit_exceeded", "projected": projected}
+                if (
+                    row["pause_on_threshold"]
+                    and row["warning_threshold"] is not None
+                    and projected >= row["warning_threshold"]
+                ):
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "threshold_pause", "projected": projected}
             conn.execute("COMMIT")
             return {"outcome": "allow", "reason": None, "projected": projected}
         except BaseException:

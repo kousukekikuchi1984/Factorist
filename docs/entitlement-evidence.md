@@ -42,7 +42,7 @@ One entitlement observation is a record with these fields
 | `scope_id` | Opaque scope the allowance covers | Required; consumption outside this scope does not count |
 | `unit` | Entitlement unit (e.g. `request`, `token`, `credit`) | Required; must match the observation unit and, for capacity, the denominator unit. Currency units belong to charge evidence, never here |
 | `denominator` | Total allowance in `unit` per window, or `null` | Integer ≥ 0 when present; `null` ⇒ no capacity claim is possible |
-| `window` | `fixed` or `rolling` | Fixed: half-open `[start, end)`, canonical UTC, `end > start`. Rolling: `anchor_at` + positive `duration_seconds`; the active window containing the decision time is derived arithmetically |
+| `window` | `fixed`, `rolling`, or a non-empty list of such entries (P12-RM04) | Fixed: half-open `[start, end)`, canonical UTC, `end > start`. Rolling: `anchor_at` + positive `duration_seconds`; the active period containing the decision time is derived arithmetically. A list states several simultaneously applicable windows; every listed entry must contain the decision (and observation) instant |
 | `observed_at` | When consumption was observed | Canonical UTC timestamp; not after the decision time |
 | `expires_at` | When this observation stops being usable evidence | Must be present for fresh evidence; `expires_at <= decided_at` (or missing) makes the observation stale |
 | `status` | `measured`, `estimated`, `unavailable`, `unsupported` | Same semantics as the measurement contract: unavailable = expected but absent (null value + reason); unsupported = source cannot supply it (null value + reason); measured zero is a real measurement |

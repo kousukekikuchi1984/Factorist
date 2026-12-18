@@ -1003,15 +1003,21 @@ class ExecutionService:
                 # the ledger window.
                 window_key = reservation["window_key"]
                 windows = json.loads(reservation["windows_json"] or "[]")
-                if windows and windows[0].get("kind") == "rolling":
+                # Scalar settled_window_key: the current period of
+                # the first rolling entry (if any); confirmed
+                # credit itself is per-window in _allowance_sums.
+                for entry in windows:
+                    if entry.get("kind") != "rolling":
+                        continue
                     from .freshness import to_epoch as _to_epoch
 
                     epoch = _to_epoch(now)
-                    start0, end0 = windows[0].get("start"), windows[0].get("end")
+                    start0, end0 = entry.get("start"), entry.get("end")
                     if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0 and epoch >= end0:
                         duration = end0 - start0
                         offset = int((epoch - start0) // duration)
                         window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                    break
                 # Settle FIRST: a matched result is persisted only
                 # after settlement succeeds, so a failed settle
                 # (actor mismatch, retained, ...) never leaves a

@@ -44,9 +44,11 @@ must be non-negative integers and the settlement window key
 must be well-formed; both are validated after existence/actor
 checks. Any retained-unknown reservation blocks new
 reservations for that allowance (`unknown_effects_outstanding`)
-until explicitly resolved. Balance `outstanding` is
-allowance-global (carried reservations included), so per-window
-reporting is exact for the current window.
+until explicitly resolved. Since P12-RM04 balance
+`outstanding` is window-scoped: a bound counts only against
+windows it was reserved for (plus the rolling rollover carry
+into later aligned periods until settled), and per-window
+reporting is exact for each applicable window.
 
 ## Thresholds (configurable, exact boundaries)
 
@@ -210,6 +212,24 @@ denies declared internal calls above the bound
 dispatch that omits the declaration entirely when a bound was
 recorded (`fanout_unbounded`). Counting Delegist
 launches alone is never treated as request accounting.
+
+## Multi-window capacity (P12-RM04)
+
+A policy window may be a list of entries (fixed calendar and/or
+rolling anchors); every entry active at decision time applies
+and the slot + reservations for all of them commit atomically
+or not at all. Trusted external consumption from the evidence
+observation (`value`, plus `other_consumption` for shared keys —
+the evaluator has already proved whole-attempt coverage and
+window containment) is combined with confirmed local usage and
+outstanding bounds without double counting: outstanding bounds
+count only against windows they were reserved for, except the
+rolling rollover carry, where an unsettled bound from the prior
+anchored period still consumes the next period until settled.
+No applicable window at decision time denies
+(`outside_window`). Ambiguous coverage/units/bounds hold before
+routing (`ambiguous_sharing`, `incompatible_unit`,
+`unknown_maximum_cost`).
 
 ## Existing behavior vs this target
 

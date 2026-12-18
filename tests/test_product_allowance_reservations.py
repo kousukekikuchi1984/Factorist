@@ -129,9 +129,12 @@ class AllowanceReservationTest(AdmissionTestCase):
 
     def test_at_hard_limit_admits_with_warning(self):
         # projected == hard_limit is admissible (deny only above),
-        # and necessarily at/above the warning threshold.
+        # and necessarily at/above the warning threshold. Since
+        # P12-RM04 the evidence observation (value 3 above) counts
+        # as trusted external consumption, so bound 97 projects
+        # to exactly the limit (3 + 97 == 100).
         policy = self.policy(warning_threshold=80, hard_limit=100, denominator=1000)
-        outcome = self.admit_with_reservation(policy=policy, max_bound=100)
+        outcome = self.admit_with_reservation(policy=policy, max_bound=97)
         self.assertTrue(outcome["admitted"], outcome)
         self.assertTrue(outcome.get("allowance_warning"))
 
