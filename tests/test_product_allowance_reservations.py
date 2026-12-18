@@ -70,7 +70,13 @@ class AllowanceReservationTest(AdmissionTestCase):
 
     def admit_with_reservation(self, command_id="cmd-rsv-1", operation_id="op-1", max_bound=10, work_id="W2", policy=None, doc=None, now=NOW, request_bound=None):
         operation = {"operation_id": operation_id, "max_bound": max_bound}
-        if request_bound is not None:
+        # Default proven fan-out bound (RM06 requires one for every
+        # allowance operation); explicit request_bound overrides,
+        # and the fanout-cap test passes request_bound=None-missing
+        # semantics via a sentinel below.
+        if request_bound is None:
+            operation["request_bound"] = 100
+        else:
             operation["request_bound"] = request_bound
         payload = self.admit_payload(
             work_id=work_id,
@@ -170,8 +176,21 @@ class AllowanceReservationTest(AdmissionTestCase):
 
     def test_fanout_cap_requires_bounded_operation(self):
         policy = self.policy(max_requests_per_operation=3)
+        # Default helper bound (100) exceeds the cap of 3.
         with self.assertRaises(AdmissionDenied) as ctx:
             self.admit_with_reservation(policy=policy, max_bound=10)
+        self.assertEqual(ctx.exception.fields["reason"], "request_bound_exceeded")
+        # Explicitly missing bound also denies fanout_unbounded.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.admit(
+                self.actor(), "cmd-rsv-fan-missing",
+                self.admit_payload(
+                    allowance_policy=policy,
+                    allowance_evidence=self.evidence(),
+                    allowance_operation={"operation_id": "op-missing", "max_bound": 10},
+                ),
+                NOW,
+            )
         self.assertEqual(ctx.exception.fields["reason"], "fanout_unbounded")
         with self.assertRaises(AdmissionDenied) as ctx:
             self.admit_with_reservation(
@@ -416,7 +435,7 @@ class AllowanceReservationTest(AdmissionTestCase):
             required_account="acct",
             allowance_policy=self.policy(),
             allowance_evidence=self.evidence(),
-            allowance_operation={"operation_id": "op-fault", "max_bound": 10},
+            allowance_operation={"operation_id": "op-fault", "max_bound": 10, "request_bound": 100},
         )
         with self.assertRaises(RuntimeError):
             service.admit(self.actor(), "cmd-rsv-fault", payload, NOW)
@@ -526,7 +545,7 @@ class AllowanceReservationTest(AdmissionTestCase):
                 required_account="acct",
                 allowance_policy=self.policy(),
                 allowance_evidence=self.evidence(),
-                allowance_operation={"operation_id": operation_id, "max_bound": 60},
+                allowance_operation={"operation_id": operation_id, "max_bound": 60, "request_bound": 100},
             )
 
         barrier = threading.Barrier(2)

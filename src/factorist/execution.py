@@ -149,12 +149,16 @@ class CountingSender:
     fan-out bound exists.
     """
 
-    def __init__(self, adapter, bound):
+    def __init__(self, adapter, bound, on_invoke=None):
         self._adapter = adapter
         self.binary = getattr(adapter, "binary", None)
         self.bound = bound
         self.count = 0
-        self.enforceable = bound is not None
+        self._on_invoke = on_invoke
+
+    @property
+    def enforceable(self):
+        return self.bound is not None
 
     def run_once(self, argv, env, timeout=600):
         if self.bound is not None and self.count >= self.bound:
@@ -162,6 +166,8 @@ class CountingSender:
                 f"internal call {self.count + 1} exceeds proven bound {self.bound}"
             )
         self.count += 1
+        if self._on_invoke is not None:
+            self._on_invoke(self.count)
         return self._adapter.run_once(argv, env, timeout=timeout)
 
 
@@ -625,6 +631,7 @@ class ExecutionService:
                             if stop_requested
                             else "paused_before_launch"
                         ],
+                        "internal_calls": 0,
                     },
                     now,
                     reason=reason,

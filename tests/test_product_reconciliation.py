@@ -122,6 +122,7 @@ class BillingReconciliationTest(VerificationTestCase):
                 "allowance_operation": {
                     "operation_id": "op-recon-1",
                     "max_bound": 10,
+                    "request_bound": 100,
                 },
             },
             NOW,

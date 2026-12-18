@@ -162,6 +162,7 @@ class AllowancePolicyBindingTest(VerificationTestCase):
         payload["allowance_operation"] = {
             "operation_id": "op-rm01-1",
             "max_bound": max_bound,
+            "request_bound": 100,
         }
         return self.admission.admit(self.actor("os:olga"), command_id, payload, NOW)
 

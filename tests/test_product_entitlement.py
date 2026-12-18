@@ -249,7 +249,7 @@ class AllowanceAdmissionTest(AdmissionTestCase):
         return {
             "allowance_policy": policy,
             "allowance_evidence": evidence,
-            "allowance_operation": {"operation_id": "op-synthetic-001", "max_bound": 10},
+            "allowance_operation": {"operation_id": "op-synthetic-001", "max_bound": 10, "request_bound": 100},
         }
 
     def test_measurable_evidence_admits_and_routes(self):

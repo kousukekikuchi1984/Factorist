@@ -140,7 +140,7 @@ class CapacityWindowsTest(VerificationTestCase):
                 "required_account": "acct",
                 "allocist_input": copy.deepcopy(FIXTURE),
                 "allowance_evidence": evidence if evidence is not None else self._evidence(),
-                "allowance_operation": {"operation_id": operation_id, "max_bound": max_bound},
+                "allowance_operation": {"operation_id": operation_id, "max_bound": max_bound, "request_bound": 100},
             },
             NOW,
         )
@@ -226,7 +226,7 @@ class CapacityWindowsTest(VerificationTestCase):
                     "allocist_input": copy.deepcopy(FIXTURE),
                     "allowance_evidence": self._evidence(),
                     "allowance_operation": {
-                        "operation_id": operation_id, "max_bound": 60,
+                        "operation_id": operation_id, "max_bound": 60, "request_bound": 100,
                     },
                 }
                 barrier.wait(timeout=10)
@@ -295,7 +295,7 @@ class CapacityWindowsTest(VerificationTestCase):
                 "required_account": "acct",
                 "allocist_input": copy.deepcopy(FIXTURE),
                 "allowance_evidence": self._evidence(),
-                "allowance_operation": {"operation_id": "op-rm04-1", "max_bound": 10},
+                "allowance_operation": {"operation_id": "op-rm04-1", "max_bound": 10, "request_bound": 100},
             },
             NOW,
         )

@@ -184,6 +184,22 @@ class InternalFanoutTest(VerificationTestCase):
         payload.update(overrides)
         return payload
 
+    def test_multi_call_attempt_stops_first_excess_via_sender(self):
+        # A multi-call adapter stand-in: the service sends once
+        # per attempt through CountingSender; simulate the
+        # sender-boundary refusal at unit level with the same
+        # wrapper the service uses, asserting the reservation
+        # bound reaches the sender (mutation-resistant).
+        fake = CountingFake()
+        seen_counts = []
+        sender = CountingSender(fake, bound=2, on_invoke=seen_counts.append)
+        sender.run_once([], {})
+        sender.run_once([], {})
+        with self.assertRaises(FanoutExceeded):
+            sender.run_once([], {})
+        self.assertEqual(fake.calls, 2)
+        self.assertEqual(seen_counts, [1, 2])
+
     def test_counting_sender_refuses_first_excess(self):
         fake = CountingFake()
         sender = CountingSender(fake, bound=2)

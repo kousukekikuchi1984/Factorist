@@ -4743,7 +4743,12 @@ class RequestStore:
             ):
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "fanout_malformed", "projected": None}
-            if row["request_bound"] is not None and row["request_bound"] <= 0:
+            if row["request_bound"] is None or row["request_bound"] <= 0:
+                # P12-RM06: a reservation without a proven bound is
+                # unknown fan-out; refuse before starting. (Legacy
+                # pre-RM06 rows stay held until reconciled/settled
+                # through their existing paths — the gate denies
+                # new dispatches only.)
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "fanout_unbounded", "projected": None}
             windows = json.loads(row["windows_json"] or "[]")
