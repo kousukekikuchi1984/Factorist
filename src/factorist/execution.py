@@ -399,21 +399,7 @@ class ExecutionService:
                     reason=gate["reason"],
                 ),
             )
-        # P12-RM07: reject unsupported routes before launch when
-        # the trusted route policy requires observations the
-        # pinned adapter cannot provide. No workspace/attempt/
-        # sender invocation is created.
-        route_policy = plan.get("route_authority")
-        unsupported = unsupported_required_observations(route_policy)
-        if unsupported:
-            raise self.store._deny(
-                actor, command_id, now,
-                AdmissionDenied(
-                    "route requires identity observations unsupported by pinned adapter: "
-                    + ", ".join(unsupported),
-                    reason="identity_proof_unsupported",
-                ),
-            )
+
         expected_base = target.get("base_commit")
         if not (
             isinstance(expected_base, str)
@@ -569,6 +555,37 @@ class ExecutionService:
             current = self.store.attempt_by_sequence(prepared["sequence"])
             return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
+        # P12-RM07: reject unsupported routes before launch when the
+        # trusted route policy requires observations the pinned adapter
+        # cannot provide. Classified as held before sender invocation;
+        # no adapter call occurs and internal_calls stays 0.
+        route_policy = plan.get("route_authority")
+        unsupported = unsupported_required_observations(route_policy)
+        if unsupported:
+            after = tree_snapshot(worker)
+            classified = self.store.classify_attempt(
+                actor,
+                attempt_id,
+                {
+                    "product_id": payload["product_id"],
+                    "state": "held",
+                    "receipt_status": None,
+                    "dispatcher_exit": None,
+                    "adapter_exit": None,
+                    "receipt_digest": None,
+                    "report_ref": None,
+                    "report_digest": None,
+                    "identity_evidence": "missing",
+                    "tree_digest_after": _tree_digest(after),
+                    "patch_digest": hashlib.sha256(b"[]").hexdigest(),
+                    "patch_paths": [],
+                    "hold_reasons": ["identity_proof_unsupported", *[f"unsupported_{name}" for name in unsupported]],
+                    "internal_calls": 0,
+                },
+                now,
+                reason=reason,
+            )
+            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
         # P12-RM03: recheck freshness a second time at the sender
         # boundary, after workspace preparation, with the trusted
         # clock. A denial here classifies the prepared attempt as
