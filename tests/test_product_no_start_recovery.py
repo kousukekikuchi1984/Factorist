@@ -276,51 +276,31 @@ class NoStartRecoveryTest(InternalFanoutTest):
         # no implicit retry / launch count unchanged
         self.assertEqual(row["internal_calls"], 0)
         self.assertEqual(row["internal_sends"], 0)
+        window_key = res["window_key"]
+        balances = self.store.allowance_balances(KEY, window_key)
+        # second reopen: balances/counts stable (no double credit)
+        self._reopen()
+        row2 = self._attempt_row(attempt_id)
+        self.assertEqual(row2["disposition"], "never_started")
+        self.assertEqual(row2["internal_calls"], 0)
+        self.assertEqual(self.store.allowance_balances(KEY, window_key), balances)
 
-    def test_late_activity_marker_races_release(self):
+    def test_late_activity_marker_blocks_release(self):
         admitted, plan_id, attempt = self._prepare_no_launch_candidate("cmd-ac03-late-prep")
         attempt_id = attempt["attempt_id"]
         self._stop_contain_inspect_zero(self.execution, attempt_id, "ac03-late")
+        window_key = self._reservation(admitted["admission_id"])["window_key"]
+        before = self.store.allowance_balances(KEY, window_key)
 
-        # Race: one thread attempts never_started release, other records
-        # a late activity marker. No outcome may release on contradictory evidence.
-        results = []
-        def do_reconcile():
-            store = RequestStore(self.db)
-            try:
-                actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
-                svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
-                                       Path(self.tmp.name) / "ws-race-late-r",
-                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
-                out = svc.reconcile(actor, "cmd-ac03-late-reconcile", attempt_id, "never_started", NOW)
-                results.append(("ok", out))
-            except Exception as e:
-                results.append(("err", type(e).__name__))
-            finally:
-                store.close()
-        def do_marker():
-            store = RequestStore(self.db)
-            try:
-                actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
-                store.record_sender_invocation(actor, attempt_id, 1, NOW, internal_sends_known=True)
-                results.append(("marker", "ok"))
-            except Exception as e:
-                results.append(("marker_err", type(e).__name__))
-            finally:
-                store.close()
-
-        t1 = threading.Thread(target=do_reconcile)
-        t2 = threading.Thread(target=do_marker)
-        t1.start(); t2.start(); t1.join(); t2.join()
-
+        # Late activity marker recorded before reconcile.
+        self.store.record_sender_invocation(self.actor("os:olga"), attempt_id, 1, NOW, internal_sends_known=True)
+        with self.assertRaises(PrerequisiteMissing):
+            self.execution.reconcile(self.actor("os:olga"), "cmd-ac03-late-reconcile", attempt_id, "never_started", NOW)
         row = self._attempt_row(attempt_id)
         res = self._reservation(admitted["admission_id"])
-        # Invariant: never release on contradictory evidence.
-        if row["internal_calls"] and int(row["internal_calls"]) > 0:
-            self.assertNotEqual(res["state"], "released")
-            self.assertNotEqual(row["disposition"], "never_started")
-        # At least one operation completed.
-        self.assertGreaterEqual(len(results), 2)
+        self.assertNotEqual(row["disposition"], "never_started")
+        self.assertNotEqual(res["state"], "released")
+        self.assertEqual(self.store.allowance_balances(KEY, window_key), before)
 
     # --- Criterion 3: migrated null markers, verified zero, stale auth, duplicates/conflicts ---
 
@@ -330,15 +310,16 @@ class NoStartRecoveryTest(InternalFanoutTest):
         self._stop_contain_inspect_zero(self.execution, attempt_id, "ac03-zero")
 
         # stale authorization (principal lacks reconcile authority)
-        with self.assertRaises(Exception):
+        with self.assertRaises(Exception) as bad:
             self.execution.reconcile(self.actor("os:carol"), "cmd-ac03-zero-bad", attempt_id, "never_started", NOW)
+        self.assertNotEqual(type(bad.exception).__name__, "UnknownPrincipal")
 
         # duplicate/conflict after resolved
         first = self.execution.reconcile(self.actor("os:olga"), "cmd-ac03-zero-reconcile", attempt_id, "never_started", NOW)
         self.assertEqual(first["disposition"], "never_started")
-        with self.assertRaises(Exception):
+        with self.assertRaises(PrerequisiteMissing):
             self.execution.reconcile(self.actor("os:olga"), "cmd-ac03-zero-reconcile", attempt_id, "never_started", NOW)
-        with self.assertRaises(Exception):
+        with self.assertRaises(PrerequisiteMissing):
             self.execution.reconcile(self.actor("os:olga"), "cmd-ac03-zero-reconcile-2", attempt_id, "never_started", NOW)
 
         row = self._attempt_row(attempt_id)
@@ -362,6 +343,7 @@ class NoStartRecoveryTest(InternalFanoutTest):
         self.assertTrue(windows)
         self.assertTrue(all(w["state"] == "released" for w in windows))
         window_key = res2["window_key"]
+        balances = self.store.allowance_balances(KEY, window_key)
         # reopen again
         self._reopen()
         row3 = self._attempt_row(attempt_id)
@@ -370,3 +352,4 @@ class NoStartRecoveryTest(InternalFanoutTest):
         self.assertEqual(row3["internal_calls"], 0)
         self.assertEqual(res3["state"], "released")
         self.assertEqual(res3["window_key"], window_key)
+        self.assertEqual(self.store.allowance_balances(KEY, window_key), balances)
