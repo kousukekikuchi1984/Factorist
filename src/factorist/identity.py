@@ -1,18 +1,90 @@
-"""Post-execution model identity verdicts (P12-Q, D4).
+"""Post-execution model identity verdicts (P12-Q, D4; RM07).
 
-Pure evaluator implementing docs/model-identity-verdict.md as
-amended by the pinned Delegist report contract
-(docs/worker-usage.md at the pinned revision): `selected_before`
-and `selected_after` are configuration IDs in the selector
-namespace; `effective` is a native assistant label (Claude
-same-session usage only) whose exact-ID adjudication Delegist
-already records via `compliance`/`first_effective_mismatch`, so a
-differing bare label alone cannot diagnose substitution;
-provider/account observations are evaluated when the report
-carries them and are otherwise unavailable in pinned reports
-(never manufactured). A completed receipt or a present report
-alone never implies acceptance.
+Pure evaluator implementing docs/model-identity-verdict.md.
+`selected_before`/`selected_after` are configuration IDs in the
+selector namespace; `effective` is a native assistant label
+(Claude same-session usage only) whose exact-ID adjudication
+Delegist already records via `compliance`/`first_effective_mismatch`,
+so a differing bare label alone cannot diagnose substitution.
+
+RM07: mandatory observations are derived from the trusted route
+policy (route authority/binding), not from the admission claim.
+Provider/account observations are compared only when the route
+policy requires them and the observation is present in a
+compatible namespace; a required-but-missing observation is
+insufficient evidence. A required observation that the pinned
+adapter cannot produce is reported as unsupported by the adapter
+so callers can reject before launch when the limitation is known.
+A completed receipt or a present report alone never implies
+acceptance.
 """
+
+# Pinned Delegist adapter capability (offline, synthetic evidence
+# only): no provider/account identity observations are emitted by
+# the pinned report contract. Routes that require them are
+# unsupported before launch.
+PINNED_ADAPTER_CAPABILITIES = {
+    "provider_observation": False,
+    "account_observation": False,
+}
+
+
+def required_observations(route_policy=None):
+    """Return the observation names required by trusted route policy.
+
+    Selector/model-selection proof is always required. Provider and
+    account observations are required only when the trusted route
+    policy binds them (a route authority is present). This derives
+    the requirement from policy, not from admission claims or from
+    what a report happens to contain.
+    """
+    required = {
+        "requested", "selected_before", "selected_after",
+        "provider_observation", "account_observation",
+    }
+    if not isinstance(route_policy, dict):
+        # Legacy/no trusted route authority: keep selector proof
+        # mandatory; provider/account observations are advisory
+        # when present (pinned adapter cannot prove them).
+        required.discard("provider_observation")
+        required.discard("account_observation")
+        return required
+    required_fields = route_policy.get("required_observations")
+    if isinstance(required_fields, (list, set, tuple)):
+        # Explicit policy wins (only known names).
+        known = {
+            "requested", "selected_before", "selected_after",
+            "provider_observation", "account_observation",
+        }
+        return {name for name in required_fields if name in known} | {
+            "requested", "selected_before", "selected_after"
+        }
+    bindings = route_policy.get("permitted_bindings")
+    if isinstance(bindings, list) and bindings:
+        # A trusted route authority exists: provider/account are
+        # part of the route identity contract and must be proven.
+        return required
+    # Policy object present but no binding constraints: selector only.
+    required.discard("provider_observation")
+    required.discard("account_observation")
+    return required
+
+
+def unsupported_required_observations(route_policy=None, adapter_capabilities=None):
+    """Required observations the adapter is known not to provide.
+
+    Used before launch to reject unsupported routes when the
+    limitation is known (no dispatch, no uncertain charge).
+    """
+    caps = PINNED_ADAPTER_CAPABILITIES if adapter_capabilities is None else adapter_capabilities
+    unsupported = []
+    for name in sorted(required_observations(route_policy)):
+        if name in ("requested", "selected_before", "selected_after"):
+            continue
+        if not (isinstance(caps, dict) and caps.get(name) is True):
+            unsupported.append(name)
+    return unsupported
+
 
 def _ident(value, default_namespace="selector"):
     if value is None:
@@ -28,11 +100,14 @@ def _ident(value, default_namespace="selector"):
     return None
 
 
-def evaluate_identity(admission, report, receipt_status="completed"):
+def evaluate_identity(admission, report, receipt_status="completed", route_policy=None, adapter_capabilities=None):
     """Return (verdict, violations, missing) for one execution report.
 
     verdict is identity_confirmed, identity_violation, or
     insufficient_evidence. Violations outrank missing proof.
+    route_policy is the trusted route authority/policy; it
+    determines which observations are mandatory. adapter_capabilities
+    declares what the pinned adapter can prove (known limitations).
     """
     violations = []
     missing = []
@@ -50,6 +125,8 @@ def evaluate_identity(admission, report, receipt_status="completed"):
         missing.append("contradictory_report")
 
     selector = admission.get("selector") if isinstance(admission, dict) else None
+    required = required_observations(route_policy)
+    caps = PINNED_ADAPTER_CAPABILITIES if adapter_capabilities is None else adapter_capabilities
     namespace_seen = False
 
     def compare_selector(field, raw):
@@ -119,16 +196,31 @@ def evaluate_identity(admission, report, receipt_status="completed"):
     elif isinstance(usage, dict) and usage.get("requested_model") is not None:
         compare_selector("usage_requested_model", usage.get("requested_model"))
 
-    # Provider/account observations: evaluated when the report
-    # carries them; pinned reports may not provide them at all,
-    # in which case they are unavailable evidence (documented),
-    # never manufactured from the admission claim.
+    # Provider/account observations (RM07): mandatory when the
+    # trusted route policy requires them. Never infer an observed
+    # identity from the admission claim. A required but missing
+    # observation is insufficient evidence (missing required
+    # observation) — not confirmation and not a substitution.
+    # When the adapter is known unable to produce a required
+    # observation, record it as unsupported by the adapter so the
+    # caller can reject before launch / hold without guessing.
+    # Observations present in incompatible namespaces are
+    # insufficient evidence, never a mismatch.
     admission = admission if isinstance(admission, dict) else {}
     for field, key in (
         ("provider", "provider_observation"),
         ("account", "account_observation"),
     ):
-        if key not in report or report.get(key) is None:
+        observation_present = key in report and report.get(key) is not None
+        required_here = key in required
+        if not observation_present:
+            if required_here:
+                if not (isinstance(caps, dict) and caps.get(key) is True):
+                    missing.append(f"{key}_unsupported_by_adapter")
+                else:
+                    missing.append(f"{key}_missing")
+            # Not required: absence is unavailable evidence; never
+            # manufactured from admission.
             continue
         raw = report.get(key)
         ident = _ident(raw, default_namespace=field)
@@ -141,7 +233,9 @@ def evaluate_identity(admission, report, receipt_status="completed"):
                 missing.append("incompatible_namespace")
                 namespace_seen = True
             continue
-        if value != admission.get(field):
+        # Compare to the route-policy/admission-bound identity.
+        expected = admission.get(field)
+        if value != expected:
             violations.append(f"{field}_mismatch")
 
     if violations:

@@ -12,6 +12,24 @@ Delegist report contract (`docs/worker-usage.md` at
 exercises it over the synthetic #65 cases. A completed receipt,
 or a merely present report, never implies independent acceptance.
 
+## RM07 route-policy tightening (implemented)
+
+Trusted route policy (the approved plan's route authority) is the
+source of mandatory observation requirements. Selector proof is
+always mandatory. When route authority binds provider/account
+identity, provider/account observations are mandatory too.
+
+The pinned Delegist adapter does not emit provider/account
+observations (known adapter gap, synthetic/offline only). For a
+route whose trusted policy requires them, execution rejects before
+launch with `identity_proof_unsupported` (no workspace, no sender
+invocation, no uncertain charge). Missing required observations are
+reported as `*_observation_missing` or
+`*_observation_unsupported_by_adapter` (insufficient evidence),
+never inferred from admission claims and never treated as
+confirmed identity. Confirmed mismatches remain
+`identity_violation`.
+
 ## Identity sources
 
 | Identity element | Source | Compared against |

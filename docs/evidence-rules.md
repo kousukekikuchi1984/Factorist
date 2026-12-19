@@ -178,12 +178,20 @@ tests):
   single-field cases) is specified in
   [route identity checks](route-identity-checks.md); implemented
   in admission since P12-M.
-- **D4 — Report presence ≠ identity (closed by P12-Q).**
+- **D4 — Report presence ≠ identity (closed by P12-Q; tightened by P12-RM07).**
   Execution now evaluates requested/selected-before/
   selected-after, compliance/flag adjudication, namespace
   rules, and provider/account observations when present;
   insufficient proof and confirmed substitution both hold
-  with the original receipt status preserved. See
+  with the original receipt status preserved. RM07 derives
+  mandatory observations from trusted route policy (route
+  authority): provider/account become required when bound by
+  policy, missing required observations are insufficient
+  (never inferred from admission), and routes whose required
+  observations are unsupported by the pinned adapter are
+  rejected before launch (`identity_proof_unsupported`).
+  Pinned adapter gap: Delegist report carries no provider/
+  account observation fields. See
   [model identity verdicts](model-identity-verdict.md).
 - **D5 — No external launch/billing keys in the schema (closed
   by P12-R).** Reconciliation to provider records was procedural
