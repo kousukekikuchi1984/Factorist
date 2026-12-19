@@ -251,10 +251,15 @@ def main(argv):
         # host-side stale_facts check is unit-tested with a fake
         # Selected decision in tests/test_product_admission.py.
         assert stale_outcome["outcome"] == "deferred", stale_outcome
-        account_outcome = service.admit(
-            olga, "cmd-account", payload(required_account="other-acct"), NOW
-        )
-        assert account_outcome["reason"] == "account_mismatch", account_outcome
+        # P12-RM02-F: a changed account hint denies before routing
+        # against the trusted approved account (unapproved_account).
+        try:
+            service.admit(
+                olga, "cmd-account", payload(required_account="other-acct"), NOW
+            )
+            raise AssertionError("changed account admitted")
+        except AdmissionDenied as exc:
+            assert exc.fields["reason"] == "unapproved_account", exc.fields
         unavailable = service.admit(
             olga, "cmd-unavail", payload(available_resources=["ZZZ"]), NOW
         )
