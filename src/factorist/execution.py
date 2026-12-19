@@ -200,6 +200,7 @@ class CountingSender:
         self._observer_used = False
         self._observer_wired = False
         self._on_invoke = on_invoke
+        self._mode = adapter_fanout_capability(adapter)[0]
 
     @property
     def enforceable(self):
@@ -208,7 +209,7 @@ class CountingSender:
     @property
     def observed_internal_calls(self):
         """Actual internal sends when instrumented, else invocations."""
-        return self.internal_sends if self._observer_used else self.count
+        return self.internal_sends if self._mode == "instrumented" else self.count
 
     def note_internal_send(self):
         """Observer callback: an instrumented adapter reports each
@@ -228,7 +229,10 @@ class CountingSender:
                 f"internal call {self.count + 1} exceeds proven bound {self.bound}"
             )
         self.count += 1
-        if self._on_invoke is not None:
+        # Instrumented markers come only from actual internal sends
+        # (note_internal_send); the invocation marker would falsely
+        # claim a send that may never occur.
+        if self._mode != "instrumented" and self._on_invoke is not None:
             self._on_invoke(self.count)
         if not self._observer_wired:
             self._observer_wired = True
@@ -823,6 +827,7 @@ class ExecutionService:
         # adapters and bounded guarantees wider than the proven bound
         # hold here with zero sends; a version-contradicting
         # declaration is treated as opaque.
+        cap_mode = None
         if reservation_row is not None:
             cap_mode, cap_max = adapter_fanout_capability(self.adapter)
             _declared_version = getattr(self.adapter, "adapter_version", None)
@@ -975,6 +980,16 @@ class ExecutionService:
             timed_out = True
             stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
 
+        # P12-RM06-F1: an instrumented adapter that finishes without
+        # ever reporting a send provides no per-request evidence;
+        # fail closed (unknown outcome) rather than trusting it.
+        fanout_unverified = bool(
+            reservation_row is not None
+            and cap_mode == "instrumented"
+            and not sender._observer_used
+            and not fanout_exceeded
+            and not timed_out
+        )
         receipt = None
         try:
             parsed = json.loads(stdout) if stdout.strip() else None
@@ -983,7 +998,7 @@ class ExecutionService:
         except (json.JSONDecodeError, ValueError):
             receipt = None
         status = receipt.get("status") if receipt else None
-        if fanout_exceeded:
+        if fanout_exceeded or fanout_unverified:
             execution = "unknown"
         elif (
             timed_out
@@ -1112,6 +1127,8 @@ class ExecutionService:
         hold_reasons = []
         if fanout_exceeded:
             hold_reasons.append("fanout_exceeded")
+        if fanout_unverified:
+            hold_reasons.append("fanout_unverified")
         if execution == "unknown":
             hold_reasons.append("unknown_outcome")
         if identity_verdict == "identity_violation":

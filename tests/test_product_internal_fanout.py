@@ -207,8 +207,8 @@ class InternalFanoutTest(VerificationTestCase):
         with self.assertRaises(FanoutExceeded):
             sender.run_once([], {})
         self.assertEqual(fake.calls, 2)
-        # Invocation marker + instrumented internal-send marker per call.
-        self.assertEqual(seen_counts, [1, 1, 2, 2])
+        # Instrumented mode: only actual internal-send markers.
+        self.assertEqual(seen_counts, [1, 2])
         self.assertEqual(sender.observed_internal_calls, 2)
 
     def test_counting_sender_refuses_first_excess(self):
@@ -270,14 +270,18 @@ class InternalFanoutTest(VerificationTestCase):
                 self.binary = binary
 
             def set_internal_observer(self, observer):
-                self.fake.set_internal_observer(observer)
+                def wrapped():
+                    observer()
+                    row = self.store._conn.execute(
+                        "SELECT internal_calls, state FROM attempts WHERE plan_id=? AND work_id=?",
+                        (plan_id, "W2"),
+                    ).fetchone()
+                    seen["during_send_internal_calls"] = row["internal_calls"]
+                    seen["during_send_state"] = row["state"]
+
+                self.fake.set_internal_observer(wrapped)
+
             def run_once(self, argv, env, timeout=600):
-                row = self.store._conn.execute(
-                    "SELECT internal_calls, state FROM attempts WHERE plan_id=? AND work_id=?",
-                    (plan_id, "W2"),
-                ).fetchone()
-                seen["during_send_internal_calls"] = row["internal_calls"]
-                seen["during_send_state"] = row["state"]
                 return self.fake.run_once(argv, env, timeout=timeout)
         probe = MarkerProbe(self.store, self.fake, self.fake.binary)
         self.execution.adapter = probe

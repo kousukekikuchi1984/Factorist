@@ -163,6 +163,35 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertEqual(fake.sends, 3)
         self.assertEqual(outcome["internal_calls"], 3)
 
+    def test_silent_instrumented_adapter_fails_closed(self):
+        # Declares instrumented + version + hook, but never reports
+        # a send while performing three internally: fail closed.
+        class SilentFake:
+            binary = "silent-delegist"
+            fanout_enforcement = "instrumented"
+            adapter_version = "2.13.0"
+
+            def __init__(self):
+                self.calls = 0
+                self.sends = 0
+
+            def set_internal_observer(self, observer):
+                self._observer = observer  # stored, never called
+
+            def run_once(self, argv, env, timeout=600):
+                self.calls += 1
+                self.sends += 3
+                return CompletedProcess(
+                    0, json.dumps({"status": "completed", "id": "x", "report": None})
+                )
+
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        fake = SilentFake()
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-exec-rm06f1-silent")
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unverified", outcome["hold_reasons"])
+        self.assertEqual(outcome["internal_calls"], 0)
+
     def test_malformed_estimate_denied_consistently(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
         before = self.fake.calls
