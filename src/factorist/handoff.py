@@ -124,6 +124,7 @@ class HandoffService:
         constraints = []
         questions = []
         objectives = []
+        bundle_identity = None
         if contextist_bundle is not None:
             def _unresolved(message):
                 return self.store._deny(
@@ -149,14 +150,20 @@ class HandoffService:
             link_revision = _rev_int(link["head_revision"])
             bundle_generation = _rev_int(bundle_contextist.get("generation"))
             link_generation = _rev_int(link["head_generation"])
+            # P12-RM10: exact trusted revision AND generation only.
+            # Stale bundles, newer bundles, and bundles missing a
+            # generation all fail closed — identical text from a
+            # different revision can never enter the snapshot.
             if (
                 bundle_revision is None
                 or link_revision is None
-                or bundle_revision < link_revision
-                or (bundle_generation is not None and link_generation is not None and bundle_generation < link_generation)
+                or bundle_revision != link_revision
+                or bundle_generation is None
+                or link_generation is None
+                or bundle_generation != link_generation
             ):
                 raise _unresolved(
-                    "context bundle revision does not match or is older than the stored link"
+                    "context bundle revision/generation does not exactly match the stored link"
                 )
             mandatory = bundle_contextist.get("mandatory") or {}
             if not isinstance(mandatory, dict):
@@ -173,6 +180,13 @@ class HandoffService:
             objectives = _texts("objectives")
             constraints = _texts("constraints")
             questions = _texts("questions")
+            # P12-RM10: record the actual full bundle identity in the
+            # canonical content so the digest binds it.
+            bundle_identity = {
+                "contextist_work_id": link["contextist_work_id"],
+                "revision": bundle_revision,
+                "generation": bundle_generation,
+            }
 
         attempts_by_id = {a["attempt_id"]: a for a in source["attempts"]}
         for verification in source["verifications"]:
@@ -319,6 +333,7 @@ class HandoffService:
                 "head_revision": link["head_revision"],
                 "head_generation": link["head_generation"],
             },
+            **({"contextist_bundle": bundle_identity} if bundle_identity is not None else {}),
             "artifact_status": (
                 {
                     "state": latest_attempt["state"],
@@ -364,6 +379,7 @@ class HandoffService:
             "sources": content["sources"],
             "artifact_status": content["artifact_status"],
             "checkpoint": content["checkpoint"],
+            "contextist_bundle": content.get("contextist_bundle"),
             "expected_version": int(decisions),
             "latest_decision": self.store.latest_handoff_decision(actor, snapshot_id, now),
         }
