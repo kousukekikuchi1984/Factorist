@@ -5449,11 +5449,22 @@ class RequestStore:
         try:
             # Product-scope revalidation INSIDE the transaction
             # (no TOCTOU window for concurrent latches).
+            # P12-RM05-F: resume authority is bound to the pool scope:
+            # every product with latched windows or reservations on
+            # this allowance key must be within the actor's products.
             scoped_products = {
                 row["product_id"]
                 for row in conn.execute(
                     "SELECT DISTINCT product_id FROM allowance_latches"
                     " WHERE allowance_key = ? AND product_id IS NOT NULL",
+                    (allowance_key,),
+                ).fetchall()
+            } | {
+                row["product_id"]
+                for row in conn.execute(
+                    "SELECT DISTINCT a.product_id FROM allowance_reservations r"
+                    " JOIN admissions a ON a.admission_id = r.admission_id"
+                    " WHERE r.allowance_key = ?",
                     (allowance_key,),
                 ).fetchall()
             }
@@ -5474,6 +5485,17 @@ class RequestStore:
                     "sequence": seen["outcome_sequence"],
                     "replayed": True,
                 }
+            retained_unknown = conn.execute(
+                "SELECT COUNT(*) FROM allowance_reservations"
+                " WHERE allowance_key = ? AND state = 'retained_unknown'",
+                (allowance_key,),
+            ).fetchone()[0]
+            if retained_unknown:
+                conn.execute("ROLLBACK")
+                raise _deny_now(AdmissionDenied(
+                    "allowance resume blocked by retained unknown exposure",
+                    reason="unknown_effects_outstanding",
+                ))
             cleared = [
                 row["window_key"]
                 for row in conn.execute(
