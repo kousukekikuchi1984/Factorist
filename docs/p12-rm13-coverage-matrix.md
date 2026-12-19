@@ -82,4 +82,3 @@ CI discovers `tests/test_*.py` via `python3 -m unittest discover -s tests` and r
 - Unsupported/unverified external capabilities: real provider dispatch, real account/budget authorization, real capacity signals, real adapter identity/billing records, remote MCP/OAuth transport.
 - Operator rehearsal unperformed: no owner-approved limited trial, no live credential provisioning, no production rollout.
 - #39 remains OPEN / BLOCKED / NO-GO. No live trial was run. Stop after merged-main CI for #109.
-
