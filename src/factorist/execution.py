@@ -162,9 +162,16 @@ def adapter_fanout_capability(adapter):
     catalog version is treated as opaque by the caller.
     """
     mode = getattr(adapter, "fanout_enforcement", None)
-    if mode == "instrumented":
+    # P12-RM06-F1: a bare declaration without version-bound evidence
+    # is opaque. Instrumented additionally requires the observer
+    # hook, without which the cap would silently degrade.
+    version = getattr(adapter, "adapter_version", None)
+    versioned = isinstance(version, str) and bool(version.strip())
+    if mode == "instrumented" and versioned and callable(
+        getattr(adapter, "set_internal_observer", None)
+    ):
         return "instrumented", None
-    if mode == "bounded":
+    if mode == "bounded" and versioned:
         guaranteed = getattr(adapter, "max_internal_requests_per_invocation", None)
         if isinstance(guaranteed, int) and not isinstance(guaranteed, bool) and guaranteed >= 1:
             return "bounded", guaranteed

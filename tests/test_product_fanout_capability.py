@@ -137,6 +137,32 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
         self.assertEqual(fake.calls, 0)
 
+    def test_missing_version_declaration_treated_opaque(self):
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        fake = InstrumentedTripleFake()
+        fake.adapter_version = None
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-exec-rm06f1-nover")
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
+        self.assertEqual(fake.calls, 0)
+
+    def test_instrumented_without_observer_hook_treated_opaque(self):
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        fake = InstrumentedTripleFake()
+        fake.set_internal_observer = None  # declaration without the hook
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-exec-rm06f1-nosetter")
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
+        self.assertEqual(fake.calls, 0)
+
+    def test_instrumented_three_sends_under_bound_three(self):
+        # Internal sends exceed invocations: observed count is sends.
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=3)
+        fake = InstrumentedTripleFake()
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-exec-rm06f1-three")
+        self.assertEqual(fake.sends, 3)
+        self.assertEqual(outcome["internal_calls"], 3)
+
     def test_malformed_estimate_denied_consistently(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
         before = self.fake.calls
