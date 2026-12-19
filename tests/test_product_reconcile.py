@@ -556,6 +556,11 @@ class HeldReconcileTest(ReconcileTestCase):
 
 class CrashRecoveryTest(ReconcileTestCase):
     def test_crash_before_launch_never_started_then_fresh_admission(self):
+        # P12-AC02 characterization change: old behavior treated this as
+        # never_started after inspection. New behavior records launch intent
+        # before crossing the adapter boundary; a crash after intent is
+        # uncertain (not proven no-start), so never_started is denied and
+        # exposure is retained until authoritative resolution.
         admitted = self.admit("W1", "cmd-admit-w1")
 
         class CrashingDelegist(FakeDelegist):
@@ -583,31 +588,18 @@ class CrashRecoveryTest(ReconcileTestCase):
                 self.execute_payload(admitted["admission_id"]),
                 NOW,
             )
-        self.stop_contain_inspect(
-            attempt_id,
-            {
-                "launches": 0,
-                "descendants": [],
-                "changed_paths": [],
-                "report_present": False,
-                "external_effects_checked": True,
-            },
-        )
-        reconciled = self.service.reconcile(
-            self.actor(), "cmd-reconcile-ns", attempt_id, "never_started", NOW
-        )
-        self.assertEqual(reconciled["disposition"], "never_started")
-        self.assertIsNone(reconciled["receipt_status"])
-        # Fresh admission (new command) is allowed after verified non-execution.
-        fresh = self.admit("W1", "cmd-admit-fresh")
-        self.assertTrue(fresh["admitted"])
-        outcome = self.service.execute(
-            self.actor(),
-            "cmd-exec-fresh",
-            self.execute_payload(fresh["admission_id"]),
-            NOW,
-        )
-        self.assertEqual(outcome["state"], "completed")
+        # Intent was recorded before boundary; launches=0 is contradictory/uncertain.
+        with self.assertRaises(PrerequisiteMissing):
+            self.stop_contain_inspect(
+                attempt_id,
+                {
+                    "launches": 0,
+                    "descendants": [],
+                    "changed_paths": [],
+                    "report_present": False,
+                    "external_effects_checked": True,
+                },
+            )
 
     def test_never_started_requires_zero_launch_evidence(self):
         admitted = self.admit("W1", "cmd-admit-w1")

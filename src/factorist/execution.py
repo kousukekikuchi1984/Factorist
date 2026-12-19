@@ -250,6 +250,13 @@ class CountingSender:
         """Actual internal sends when mediated, else invocations."""
         return self.internal_sends if self._mode == "mediated" else self.count
 
+    @property
+    def known_internal_sends(self):
+        """Known internal send count, or None when unknown."""
+        if self._mode == "mediated":
+            return self.internal_sends
+        return None
+
     def _make_send_capability(self):
         # Narrow closure: no access to sender internals/sink object.
         def send(payload=None):
@@ -265,7 +272,10 @@ class CountingSender:
         self.internal_sends += 1
         self._sender_used = True
         if self._on_invoke is not None:
-            self._on_invoke(self.internal_sends)
+            try:
+                self._on_invoke(self.internal_sends, internal_sends_known=True)
+            except TypeError:
+                self._on_invoke(self.internal_sends)
         return self._sink(payload)
 
     # Compatibility for direct unit tests only.
@@ -285,7 +295,11 @@ class CountingSender:
         # the invocation marker would falsely claim a send that
         # may never occur.
         if self._mode != "mediated" and self._on_invoke is not None:
-            self._on_invoke(self.count)
+            # Invocation observed; internal send count remains unknown.
+            try:
+                self._on_invoke(self.count, internal_sends_known=False)
+            except TypeError:
+                self._on_invoke(self.count)
         if not self._sender_wired:
             self._sender_wired = True
             setter = getattr(self._adapter, "set_internal_sender", None)
@@ -422,21 +436,26 @@ class ExecutionService:
                         f"command {command_id} was already used for another operation"
                     ),
                 )
-            # No-launch classifications (freshness/stop/pause held
-            # before the sender boundary) report launches: 0 on
-            # replay exactly as on first outcome; every attempt
-            # past the boundary launched once.
-            if attempt.get("internal_calls") is not None:
-                attempt["launches"] = 1 if attempt["internal_calls"] > 0 else 0
-                return {**attempt, "replayed": True}
-            attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
-                "freshness_denied_at_launch" in attempt
-                or any(
-                    reason.endswith("_before_launch")
-                    for reason in attempt.get("hold_reasons") or []
-                )
-                or attempt.get("receipt_status") is None
-            ) else 1
+            # P12-AC02: preserve launch/invocation/send evidence independently.
+            # Never derive zero or launch count from another counter.
+            launch_state = attempt.get("launch_state")
+            invocation_state = attempt.get("invocation_state")
+            internal_sends = attempt.get("internal_sends")
+            if launch_state == "confirmed" or invocation_state in ("confirmed", "intent"):
+                attempt["launches"] = 1
+            elif launch_state == "none":
+                attempt["launches"] = 0
+            elif launch_state == "intent":
+                attempt["launches"] = 1
+            else:
+                # Unknown legacy evidence: preserve uncertainty.
+                # Do NOT coerce to 0 or 1.
+                attempt["launches"] = None
+            # Keep internal_sends unknown when unknown (no derivation from counters).
+            if internal_sends is None:
+                attempt["internal_sends"] = None
+            else:
+                attempt["internal_sends"] = internal_sends
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
@@ -763,11 +782,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [route_hold],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         if allowance_denial_reason is not None:
             after = tree_snapshot(worker)
             classified = self.store.classify_attempt(
@@ -788,11 +813,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [allowance_denial_reason],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         # P12-RM07: reject unsupported routes before launch when the
         # trusted route policy requires observations the pinned adapter
         # cannot provide. Classified as held before sender invocation;
@@ -819,11 +850,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": ["identity_proof_unsupported", *[f"unsupported_{name}" for name in unsupported]],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         # P12-RM03: recheck freshness a second time at the sender
         # boundary, after workspace preparation, with the trusted
         # clock. A denial here classifies the prepared attempt as
@@ -854,6 +891,9 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [launch_denial.fields.get("reason", "freshness_denied")],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
@@ -862,6 +902,9 @@ class ExecutionService:
                 **classified,
                 "launches": 0,
                 "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 "unauthorized_paths": [],
                 "freshness_denied_at_launch": True,
             }
@@ -906,14 +949,22 @@ class ExecutionService:
                         "patch_paths": [],
                         "hold_reasons": ["fanout_unenforceable"],
                         "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                     },
                     now,
                     reason=reason,
                 )
-                return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+                return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
-        def _record_invocation(count, _attempt_id=attempt_id):
-            self.store.record_sender_invocation(actor, _attempt_id, count, now)
+        def _record_invocation(count, _attempt_id=attempt_id, *, internal_sends_known=False):
+            self.store.record_sender_invocation(
+                actor, _attempt_id, count, now, internal_sends_known=internal_sends_known
+            )
 
         sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=internal_sink)
         # Stop-flag recheck immediately before crossing the boundary.
@@ -943,6 +994,9 @@ class ExecutionService:
                             else "paused_before_launch"
                         ],
                         "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                     },
                     now,
                     reason=reason,
@@ -972,7 +1026,10 @@ class ExecutionService:
                     )
                 except Exception:
                     pass
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
         # P12-RM05-F: durable final dispatch decision. Re-run the
         # allowance gate serially (its own short BEGIN IMMEDIATE
@@ -1003,11 +1060,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [final_gate["reason"] or "allowance_dispatch_denied"],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
@@ -1024,7 +1087,18 @@ class ExecutionService:
         dispatcher_exit = None
         fanout_exceeded = False
         try:
+            # P12-AC02: mark launch intent before crossing adapter boundary.
+            # Fail closed: do not cross if intent cannot be durably recorded.
+            self.store.mark_attempt_boundary(actor, attempt_id, "launch", "intent", now)
+            self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "intent", now)
             completed = sender.run_once(argv, env, timeout=timeout)
+            # P12-AC02: adapter invocation returned (boundary crossed).
+            try:
+                self.store.mark_attempt_boundary(actor, attempt_id, "launch", "confirmed", now)
+                self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "confirmed", now)
+            except Exception:
+                # Confirmation is best-effort; intent remains (conservative).
+                pass
             stdout = completed.stdout or ""
             dispatcher_exit = completed.returncode
         except FanoutExceeded:
@@ -1220,6 +1294,9 @@ class ExecutionService:
                 "patch_paths": changed,
                 "hold_reasons": hold_reasons,
                 "internal_calls": sender.observed_internal_calls,
+                "internal_sends": sender.known_internal_sends,
+                "launch_state": "confirmed",
+                "invocation_state": "confirmed",
             },
             now,
             reason=reason,
@@ -1259,6 +1336,7 @@ class ExecutionService:
             **classified,
             "launches": 1,
             "internal_calls": sender.observed_internal_calls,
+            "internal_sends": sender.known_internal_sends,
             "unauthorized_paths": unauthorized,
         }
 

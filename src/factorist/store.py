@@ -640,6 +640,9 @@ CREATE TABLE IF NOT EXISTS attempts (
     patch_paths_json TEXT NOT NULL DEFAULT '[]',
     hold_reasons_json TEXT NOT NULL DEFAULT '[]',
     internal_calls INTEGER,
+    launch_state TEXT,
+    invocation_state TEXT,
+    internal_sends INTEGER,
     launched_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -914,6 +917,50 @@ PAYLOAD_FIELDS = {"request_id", "product_id", "title"}
 IDENTITY_CLAIM_FIELDS = {"principal", "principal_id", "actor", "role", "grant_id"}
 
 
+def attempt_no_start(row):
+    """One conservative no-start predicate (P12-AC02).
+
+    Returns True only when durable evidence proves no launch,
+    no adapter invocation, and no internal send. Unknown or
+    conflicting evidence is NOT no-start (retains exposure).
+    """
+    def _get(name):
+        try:
+            return row[name]
+        except Exception:
+            return None
+    launch = _get("launch_state")
+    invocation = _get("invocation_state")
+    sends = _get("internal_sends")
+    # New explicit evidence.
+    if launch == "none" and invocation == "none" and sends == 0:
+        return True
+    # Conservative: unknown/conflicting/confirmed is not no-start.
+    return False
+
+
+def attempt_has_activity_evidence(row):
+    """True when any durable evidence indicates launch/invocation/send."""
+    def _get(name):
+        try:
+            return row[name]
+        except Exception:
+            return None
+    launch = _get("launch_state")
+    invocation = _get("invocation_state")
+    sends = _get("internal_sends")
+    if launch in ("intent", "confirmed"):
+        return True
+    if invocation in ("intent", "confirmed"):
+        return True
+    if isinstance(sends, int) and not isinstance(sends, bool) and sends > 0:
+        return True
+    ic = _get("internal_calls")
+    if isinstance(ic, int) and not isinstance(ic, bool) and ic > 0:
+        return True
+    return False
+
+
 class RequestStore:
     """SQLite-backed command boundary (see module docstring)."""
 
@@ -938,6 +985,7 @@ class RequestStore:
         self._migrate_plans_route_columns()
         self._migrate_attempts_columns()
         self._migrate_attempts_internal_calls()
+        self._migrate_attempts_launch_evidence()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
@@ -945,6 +993,8 @@ class RequestStore:
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 20:
             self._conn.execute("PRAGMA user_version=20")
+
+
 
     def _migrate_attempts_internal_calls(self):
         columns = {
@@ -958,7 +1008,6 @@ class RequestStore:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
-
     def _migrate_attempts_columns(self):
         columns = {
             row[1] for row in self._conn.execute("PRAGMA table_info(attempts)")
@@ -982,6 +1031,56 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+    def _migrate_attempts_launch_evidence(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(attempts)")
+        }
+        if not columns:
+            return
+        changed = False
+        for name, ddl in (
+            ("launch_state", "ALTER TABLE attempts ADD COLUMN launch_state TEXT"),
+            ("invocation_state", "ALTER TABLE attempts ADD COLUMN invocation_state TEXT"),
+            ("internal_sends", "ALTER TABLE attempts ADD COLUMN internal_sends INTEGER"),
+        ):
+            if name not in columns:
+                try:
+                    self._conn.execute(ddl)
+                    changed = True
+                except sqlite3.OperationalError:
+                    pass
+        if changed:
+            # Conservative backfill (P12-AC02): legacy rows only.
+            # internal_calls > 0  => sender marker proves invocation was attempted
+            # (pre-send marker); intent is the truthful conservative state.
+            # internal_calls == 0 => explicit no-send marker recorded by old code.
+            # internal_calls NULL => unknown (preserve uncertainty; no derived zero).
+            # internal_sends is NULL when unknown (never derived from invocation counter).
+            try:
+                self._conn.execute(
+                    """
+                    UPDATE attempts
+                    SET launch_state = CASE
+                            WHEN internal_calls > 0 THEN 'intent'
+                            WHEN internal_calls = 0 THEN 'none'
+                            ELSE 'unknown'
+                        END,
+                        invocation_state = CASE
+                            WHEN internal_calls > 0 THEN 'intent'
+                            WHEN internal_calls = 0 THEN 'none'
+                            ELSE 'unknown'
+                        END,
+                        internal_sends = CASE
+                            WHEN internal_calls IS NULL THEN NULL
+                            WHEN internal_calls = 0 THEN 0
+                            ELSE NULL
+                        END
+                    WHERE launch_state IS NULL AND invocation_state IS NULL AND internal_sends IS NULL
+                    """
+                )
+                self._conn.commit()
+            except sqlite3.OperationalError:
+                pass
 
     def _migrate_admissions_columns(self):
         # v12 (P12-N): persist the admitted snapshot-age bound so
@@ -1271,7 +1370,7 @@ class RequestStore:
                 "launched_by", "grant_id", "created_at", "finished_at",
                 "stop_requested_at", "containment_state", "inspection_json",
                 "disposition", "reconciled_at", "base_commit", "allowed_paths_json",
-                           "internal_calls",
+                "internal_calls", "launch_state", "invocation_state", "internal_sends",
             },
             "verifications": {
                 "verification_id", "attempt_id", "request_id", "plan_id",
@@ -5994,8 +6093,9 @@ class RequestStore:
             conn.execute(
                 "INSERT INTO attempts (attempt_id, admission_id, intent_id, request_id,"
                 " plan_id, work_id, product_id, state, selector, tree_digest_before,"
-                " launched_by, grant_id, created_at, base_commit, allowed_paths_json)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?, ?, ?)",
+                " launched_by, grant_id, created_at, base_commit, allowed_paths_json,"
+                " internal_calls, internal_sends, launch_state, invocation_state)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     attempt_id, payload["admission_id"], payload["intent_id"],
                     payload["request_id"], payload["plan_id"], payload["work_id"],
@@ -6004,6 +6104,7 @@ class RequestStore:
                     actor.grant_id, now_s,
                     payload.get("base_commit"),
                     json.dumps(payload.get("allowed_paths") or [], sort_keys=True),
+                    0, 0, 'none', 'none',
                 ),
             )
             self._append_fact(
@@ -6030,44 +6131,100 @@ class RequestStore:
             "replayed": False,
         }
 
-    def record_sender_invocation(self, actor, attempt_id, count, now):
-        """Durably record a sender invocation count before crossing.
+    def mark_attempt_boundary(self, actor, attempt_id, boundary, phase, now):
+        """P12-AC02: mark launch/invocation intent/confirmation.
 
-        Called immediately before each adapter invocation through
-        CountingSender (via ExecutionService), so a crash between
-        authorization and send leaves a durable marker instead of
-        an ambiguous NULL. Idempotent-max: never decreases.
+        boundary: 'launch' or 'invocation'
+        phase: 'intent' or 'confirmed'
+        Never downgrades a confirmed state.
         """
-        if not (
-            isinstance(count, int)
-            and not isinstance(count, bool)
-            and 0 <= count <= 2**63 - 1
-        ):
-            raise InvalidPayload("sender count must be a non-negative integer")
-        now_s = format_time(now)
+        if boundary not in ("launch", "invocation"):
+            raise InvalidPayload("boundary must be launch or invocation")
+        if phase not in ("intent", "confirmed"):
+            raise InvalidPayload("phase must be intent or confirmed")
+        col = "launch_state" if boundary == "launch" else "invocation_state"
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
             row = conn.execute(
-                "SELECT internal_calls, product_id FROM attempts WHERE attempt_id = ?",
+                f"SELECT {col}, product_id FROM attempts WHERE attempt_id = ?",
                 (attempt_id,),
             ).fetchone()
             if row is None:
-                conn.execute("ROLLBACK")
-                raise self._deny(
-                    actor, f"attempt:{attempt_id}", now,
-                    NotFound(f"attempt {attempt_id} not found"),
-                )
-            try:
-                authorize(actor, "execute", row["product_id"], now)
-            except StoreError as exc:
-                conn.execute("ROLLBACK")
-                raise self._deny(actor, f"attempt:{attempt_id}", now, exc) from exc
+                raise NotFound(f"attempt {attempt_id} not found")
+            authorize(actor, "execute", row["product_id"], now)
+            current = row[col]
+            rank = {"unknown": 0, "none": 0, None: 0, "intent": 1, "confirmed": 2}
+            if rank.get(phase, 0) >= rank.get(current, 0):
+                conn.execute(f"UPDATE attempts SET {col} = ? WHERE attempt_id = ?", (phase, attempt_id))
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+
+    def record_sender_invocation(self, actor, attempt_id, count, now, *, internal_sends=None, internal_sends_known=False):
+        """Durably record a sender invocation count before crossing.
+
+        Called immediately before each adapter invocation through
+        the trusted CountingSender. Idempotent: never decreases
+        the persisted count. This is the P12-RM06 stop-and-hold
+        evidence marker (the boundary log entry is the count).
+        """
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            raise InvalidPayload("count must be a non-negative integer")
+        if internal_sends is not None and (not isinstance(internal_sends, int) or isinstance(internal_sends, bool) or internal_sends < 0):
+            raise InvalidPayload("internal_sends must be a non-negative integer")
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT internal_calls, launch_state, invocation_state, internal_sends, product_id FROM attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFound(f"attempt {attempt_id} not found")
+            authorize(actor, "execute", row["product_id"], now)
             current = row["internal_calls"]
-            value = count if current is None else max(int(current), count)
+            new_count = count if (current is None or count > int(current)) else int(current)
+            sends = row["internal_sends"]
+            if internal_sends_known:
+                val = count if internal_sends is None else internal_sends
+                if sends is None or (isinstance(sends, int) and not isinstance(sends, bool) and val > sends):
+                    sends = val
+            else:
+                # Invocation/crossing evidence exists but send count is unknown.
+                # Do not keep/derive a fabricated zero.
+                if sends is None:
+                    sends = None
+                elif isinstance(sends, int) and not isinstance(sends, bool) and sends > 0:
+                    sends = sends  # keep known positive
+                else:
+                    # 0 (or unknown) becomes unknown once a non-mediated crossing is recorded.
+                    sends = None
+            # P12-AC02: mark launch/invocation as confirmed evidence
+            # before crossing irreversible send boundary.
             conn.execute(
-                "UPDATE attempts SET internal_calls = ? WHERE attempt_id = ?",
-                (value, attempt_id),
+                """
+                UPDATE attempts
+                SET internal_calls = ?,
+                    internal_sends = ?,
+                    launch_state = CASE
+                        WHEN launch_state = 'none' THEN 'confirmed'
+                        WHEN launch_state IS NULL OR launch_state = 'unknown' THEN 'confirmed'
+                        ELSE launch_state
+                    END,
+                    invocation_state = CASE
+                        WHEN invocation_state = 'none' THEN 'confirmed'
+                        WHEN invocation_state IS NULL OR invocation_state = 'unknown' THEN 'confirmed'
+                        ELSE invocation_state
+                    END
+                WHERE attempt_id = ?
+                """,
+                (new_count, sends, attempt_id),
             )
             conn.execute("COMMIT")
         except BaseException:
@@ -6077,7 +6234,6 @@ class RequestStore:
                 except sqlite3.Error:
                     pass
             raise
-        return value
 
     def classify_attempt(self, actor, attempt_id, classification, now, reason=None):
         """Record the classified outcome; intent state follows the attempt."""
@@ -6123,11 +6279,59 @@ class RequestStore:
                 internal_calls = row["internal_calls"]
             elif row["internal_calls"] is not None:
                 internal_calls = max(int(internal_calls), int(row["internal_calls"]))
+            if "internal_sends" in classification:
+                internal_sends = classification.get("internal_sends")
+                if internal_sends is None:
+                    # Explicit unknown: preserve known positive, otherwise unknown.
+                    prev = row["internal_sends"]
+                    if isinstance(prev, int) and not isinstance(prev, bool) and prev > 0:
+                        internal_sends = prev
+                    else:
+                        internal_sends = None
+                elif row["internal_sends"] is not None and not isinstance(internal_sends, bool):
+                    try:
+                        prev = row["internal_sends"]
+                        if isinstance(prev, int) and not isinstance(prev, bool):
+                            internal_sends = max(int(internal_sends), int(prev))
+                    except Exception:
+                        pass
+            else:
+                internal_sends = row["internal_sends"]
+            rank = {"unknown": 0, "none": 0, None: 0, "intent": 1, "confirmed": 2}
+            cur_launch = row["launch_state"]
+            cur_inv = row["invocation_state"]
+            launch_state = classification.get("launch_state")
+            invocation_state = classification.get("invocation_state")
+            # Infer no-start states only from explicit no-launch classification
+            # when there is no confirmed/intent evidence and state is not unknown.
+            if launch_state is None and invocation_state is None and internal_calls == 0 and classification.get("state") in ("held", "completed"):
+                inferred_none = bool(classification.get("no_launch")) or (
+                    classification.get("receipt_status") is None and classification.get("dispatcher_exit") is None
+                )
+                if inferred_none:
+                    # Never turn unknown into none; unknown means missing evidence.
+                    if cur_launch in (None, "none") and cur_launch != "unknown":
+                        launch_state = "none"
+                    if cur_inv in (None, "none") and cur_inv != "unknown":
+                        invocation_state = "none"
+            if launch_state is None:
+                launch_state = cur_launch
+            elif rank.get(cur_launch, 0) > rank.get(launch_state, 0):
+                launch_state = cur_launch
+            if invocation_state is None:
+                invocation_state = cur_inv
+            elif rank.get(cur_inv, 0) > rank.get(invocation_state, 0):
+                invocation_state = cur_inv
+            # Preserve explicit unknown over inferred none.
+            if cur_launch == "unknown" and launch_state == "none":
+                launch_state = "unknown"
+            if cur_inv == "unknown" and invocation_state == "none":
+                invocation_state = "unknown"
             conn.execute(
                 "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
                 " adapter_exit = ?, receipt_digest = ?, report_ref = ?, report_digest = ?,"
                 " identity_evidence = ?, tree_digest_after = ?, patch_digest = ?,"
-                " patch_paths_json = ?, hold_reasons_json = ?, internal_calls = ?, finished_at = ?"
+                " patch_paths_json = ?, hold_reasons_json = ?, internal_calls = ?, internal_sends = ?, launch_state = ?, invocation_state = ?, finished_at = ?"
                 " WHERE attempt_id = ?",
                 (
                     new_state, classification.get("receipt_status"),
@@ -6138,6 +6342,9 @@ class RequestStore:
                     json.dumps(classification.get("patch_paths") or [], sort_keys=True),
                     json.dumps(classification.get("hold_reasons") or [], sort_keys=True),
                     internal_calls,
+                    internal_sends,
+                    launch_state,
+                    invocation_state,
                     now_s, attempt_id,
                 ),
             )
@@ -6437,11 +6644,11 @@ class RequestStore:
             launches = inspection.get("launches")
             if isinstance(launches, bool) or not isinstance(launches, int) or launches < 0:
                 raise InvalidPayload("inspection.launches must be a non-negative integer")
-            # P12-RM06-F2: one no-start rule everywhere. A positive
+            # P12-AC02: one no-start rule everywhere. A positive
             # durable sender marker contradicts a zero-launch claim
             # (the marker proves the sender may have crossed, which
             # is not proof of delivery — hence hold, not release).
-            if launches == 0 and (row["internal_calls"] or 0) > 0:
+            if launches == 0 and attempt_has_activity_evidence(row):
                 raise PrerequisiteMissing(
                     "inspection launches contradict durable sender marker",
                     missing="sender_evidence_contradicts_no_start",
@@ -6542,7 +6749,7 @@ class RequestStore:
         alive = [d for d in (inspection or {}).get("descendants", []) if d.get("alive")]
         never_started_ok = bool(
             inspection
-            and (row["internal_calls"] is None or row["internal_calls"] == 0)
+            and attempt_no_start(row)
             and inspection.get("launches") == 0
             and inspection.get("changed_paths") == []
             and inspection.get("report_present") is False
@@ -6574,10 +6781,10 @@ class RequestStore:
                 ):
                     missing.append("inspection_incomplete")
                 if disposition == "never_started" and not never_started_ok:
-                    if (row["internal_calls"] or 0) > 0:
+                    if attempt_has_activity_evidence(row):
                         missing.append("sender_evidence_contradicts_no_start")
                     missing.append("never_started_evidence")
-        if disposition == "never_started" and (row["internal_calls"] or 0) > 0 and \
+        if disposition == "never_started" and attempt_has_activity_evidence(row) and \
                 "sender_evidence_contradicts_no_start" not in missing:
             missing.append("sender_evidence_contradicts_no_start")
         return {
@@ -6699,7 +6906,7 @@ class RequestStore:
                             missing="inspection_incomplete",
                         ),
                     )
-                if disposition == "never_started" and (row["internal_calls"] or 0) > 0:
+                if disposition == "never_started" and attempt_has_activity_evidence(row):
                     conn.execute("ROLLBACK")
                     raise self._deny(
                         actor, command_id, now,
@@ -6709,13 +6916,15 @@ class RequestStore:
                         ),
                     )
                 if disposition == "never_started" and not (
-                    inspection.get("launches") == 0
+                    attempt_no_start(row)
+                    and inspection.get("launches") == 0
                     and inspection.get("changed_paths") == []
                     and inspection.get("report_present") is False
                     and row["receipt_status"] is None
                     and row["dispatcher_exit"] is None
                     and row["report_ref"] is None
                     and not recorded_paths
+                    and inspection.get("external_effects_checked") is True
                 ):
                     conn.execute("ROLLBACK")
                     raise self._deny(
