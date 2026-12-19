@@ -4788,6 +4788,9 @@ class RequestStore:
                 " WHERE reservation_id = ?",
                 (*updates.values(), now_s, row["reservation_id"]),
             )
+            # P12-RM09: fault-injection point before settlement commit
+            # (interruption here rolls back; retry settles exactly once).
+            self._fault_hook("before_commit")
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
