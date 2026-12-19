@@ -218,7 +218,7 @@ def main(argv):
                 target,
                 mock_path,
                 case_tmp / "workspaces",
-            )
+             synthetic_clock=True)
             payload = {
                 "admission_id": admitted["admission_id"],
                 "plan_id": plan["plan_id"],

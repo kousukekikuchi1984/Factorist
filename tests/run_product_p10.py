@@ -248,7 +248,7 @@ def main(argv):
             target,
             mock_path,
             tmp / "workspaces",
-        )
+         synthetic_clock=True)
         outcome = execution.execute(
             actor("os:olga"),
             "cmd-exec-1",

@@ -329,7 +329,7 @@ def main(argv):
                 target,
                 mock_path,
                 case_tmp / "workspaces",
-            )
+             synthetic_clock=True)
             verifier = VerificationService(store, target, case_tmp / "workspaces")
             payload = {
                 "admission_id": admitted["admission_id"],

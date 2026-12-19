@@ -219,7 +219,7 @@ class ExecutionTestCase(unittest.TestCase):
         self.service = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
             max_snapshot_age_seconds=3600,
-        )
+         synthetic_clock=True)
         self.prepare_plan_admission()
 
     def _git(self, *args):
@@ -524,7 +524,7 @@ class ExecutionTestCase(unittest.TestCase):
         unbound = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces-unbound",
-        )
+         synthetic_clock=True)
         outcome = unbound.execute(
             self.actor(), "cmd-exec-persisted-bound", self.execute_payload(), NOW
         )

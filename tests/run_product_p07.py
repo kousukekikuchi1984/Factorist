@@ -230,7 +230,7 @@ def main(argv):
                 target,
                 mock_path,
                 case_tmp / "workspaces",
-            )
+             synthetic_clock=True)
             return store, service, admission_service, actor, plan, base_commit, launch_log
 
         def launch_count(log):
@@ -341,7 +341,7 @@ def main(argv):
         service = ExecutionService(
             store, DelegistAdapter(binaries["delegist"]), tmp / "killed" / "x",
             tmp / "killed" / "codex-acp", tmp / "killed" / "workspaces",
-        )
+         synthetic_clock=True)
         service.request_stop(actor(), "cmd-stop-2", attempt_id, NOW)
         service.confirm_containment(actor(), "cmd-contain-2", attempt_id, True, NOW)
         draft_inspection = {

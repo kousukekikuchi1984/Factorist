@@ -315,7 +315,7 @@ class InternalFanoutTest(VerificationTestCase):
                     store, self.fake, self.target, self.adapter_path,
                     Path(self.tmp.name) / f"ws-{command_id}",
                     max_snapshot_age_seconds=3600,
-                )
+                 synthetic_clock=True)
                 barrier.wait(timeout=10)
                 result = service.execute(
                     actor, command_id,
