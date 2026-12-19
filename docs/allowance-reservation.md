@@ -251,7 +251,10 @@ sender invocation, after preparation. Each gate is its own short
 `BEGIN IMMEDIATE` transaction (no transaction is held across
 workspace or sender work), so the final decision serializes
 against competing admissions, pauses/latches, resumes, and
-overrun settlements that land during preparation. A final-gate
+overrun settlements that land during preparation. Events
+committing after the final gate are not ordered against the send
+(no transaction spans sender work); the sender marker then
+provides the durable exposure record. A final-gate
 denial classifies the prepared attempt held with the gate reason
 and zero internal calls; verified `never_started` reconciliation
 then releases slot/intent/reservation exactly once. Resume is
