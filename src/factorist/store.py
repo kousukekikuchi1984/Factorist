@@ -1353,6 +1353,7 @@ class RequestStore:
                 "reservation_id", "admission_id", "operation_id",
                 "allowance_key", "actor_id", "grant_id", "budget_digest",
                 "unit", "denominator", "windows_json", "window_key", "external_consumption", "external_observed_at",
+                "window_observations_json",
                 "max_bound", "state", "confirmed_amount",
                 "settled_window_key", "overrun", "request_bound",
                 "warning_threshold", "hard_limit", "pause_on_threshold",
@@ -4771,6 +4772,10 @@ class RequestStore:
                 obs = data.get(window_key)
                 if isinstance(obs, dict):
                     return obs
+                # Stored per-window observations exist but this window key has no
+                # attribution (e.g. rolling rollover to a new period). Do not
+                # fall back to a legacy aggregate.
+                return None
         # Legacy fallback: single observation for all windows.
         return {
             "external_consumption": int(row["external_consumption"] or 0),
@@ -5070,15 +5075,15 @@ class RequestStore:
                 # P12-AC04: recheck coverage/expiry/cutoff attribution per window.
                 has_obs = bool(row["window_observations_json"]) if "window_observations_json" in row.keys() else False
                 multi_window = len(windows) > 1
-                if has_obs:
+                if has_obs and obs is None:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
+                if has_obs and obs is not None:
                     identity = obs.get("identity")
                     if multi_window and (not isinstance(identity, str) or not identity.strip()):
                         conn.execute("COMMIT")
                         return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
                     if multi_window and obs.get("coverage") != "whole_attempt":
-                        conn.execute("COMMIT")
-                        return {"outcome": "deny", "reason": "partial_coverage", "projected": None}
-                    if obs.get("coverage") is None and multi_window:
                         conn.execute("COMMIT")
                         return {"outcome": "deny", "reason": "partial_coverage", "projected": None}
                     observed_at = obs.get("observed_at")
@@ -5105,11 +5110,20 @@ class RequestStore:
                             if ks is None or not (ks <= obs_epoch < ke):
                                 conn.execute("COMMIT")
                                 return {"outcome": "deny", "reason": "outside_window", "projected": None}
-                    elif expires_at is not None:
-                        # Single-window new-style observation: recheck expiry.
-                        if exp_epoch is None or (epoch_now is not None and exp_epoch <= epoch_now):
+                    else:
+                        # Single-window new-style observation: recheck expiry when present.
+                        if expires_at is not None:
+                            if exp_epoch is None or (epoch_now is not None and exp_epoch <= epoch_now):
+                                conn.execute("COMMIT")
+                                return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                        # If expires_at is missing on a new-style row, treat as stale.
+                        elif has_obs:
                             conn.execute("COMMIT")
                             return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                if obs is None:
+                    # No stored observation for this window key and no legacy fallback.
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
                 sums = self._allowance_sums(
                     conn, row["allowance_key"], key,
                     confirmed_after_epoch=obs.get("external_observed_at"),

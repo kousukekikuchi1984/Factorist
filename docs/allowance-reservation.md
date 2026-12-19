@@ -50,6 +50,14 @@ windows it was reserved for (plus the rolling rollover carry
 into later aligned periods until settled), and per-window
 reporting is exact for each applicable window.
 
+P12-AC04 binds attribution to each active window: each reservation
+stores per-window observation attribution (`window_observations_json`:
+identity, coverage, unit, usage, observed_at/expires_at cutoff) and
+admission/dispatch use the matching window's cutoff/consumption.
+Dispatch denies when a stored observation is missing for the active
+window key (for example a rolling rollover to a new period) or when
+coverage/expiry attribution is stale/ambiguous.
+
 ## Latched pauses and resume (P12-RM05)
 
 Warning-only policies never pause. With `pause_on_threshold`,

@@ -346,17 +346,29 @@ def _window_observation(evidence, window_key, applicable_keys):
         if len(applicable_keys) == 1 and applicable_keys[0] == window_key:
             return evidence, []
         return None, ["ambiguous_sharing"]
+    required = ("value", "observed_at", "expires_at", "coverage", "unit", "identity")
     if isinstance(per_window, dict):
         obs = per_window.get(window_key)
         if not isinstance(obs, dict):
             return None, ["unknown_consumption"]
-        return {**{k: v for k, v in evidence.items() if k != "per_window"}, **obs, "window_key": window_key}, []
+        missing = [k for k in required if k not in obs]
+        if missing:
+            return None, ["ambiguous_sharing"]
+        # Inherit only non-attribution metadata.
+        base = {k: v for k, v in evidence.items() if k not in ("per_window", "covers_windows", "covers_all_windows", "value", "other_consumption", "observed_at", "expires_at", "coverage", "unit", "identity")}
+        return {**base, **obs, "window_key": window_key}, []
     if isinstance(per_window, list):
-        for item in per_window:
-            if isinstance(item, dict) and item.get("window_key") == window_key:
-                merged = {**{k: v for k, v in evidence.items() if k != "per_window"}, **item}
-                return merged, []
-        return None, ["unknown_consumption"]
+        matches = [item for item in per_window if isinstance(item, dict) and item.get("window_key") == window_key]
+        if len(matches) > 1:
+            return None, ["ambiguous_sharing"]
+        if len(matches) == 0:
+            return None, ["unknown_consumption"]
+        obs = matches[0]
+        missing = [k for k in required if k not in obs]
+        if missing:
+            return None, ["ambiguous_sharing"]
+        base = {k: v for k, v in evidence.items() if k not in ("per_window", "covers_windows", "covers_all_windows", "value", "other_consumption", "observed_at", "expires_at", "coverage", "unit", "identity")}
+        return {**base, **obs, "window_key": window_key}, []
     return None, ["evidence_malformed"]
 
 

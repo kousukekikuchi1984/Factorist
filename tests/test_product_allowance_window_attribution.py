@@ -3,7 +3,6 @@
 Offline, synthetic only.
 """
 
-import copy
 import sys
 import unittest
 from pathlib import Path
@@ -215,3 +214,49 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
         }
         admitted = self._admit(evidence=ev)
         self.assertTrue(admitted["admitted"], admitted)
+
+    def test_per_window_empty_wrapper_rejected(self):
+        # Blocking 1 regression: per-window wrappers must not inherit aggregate fields.
+        self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
+        from factorist.entitlement import applicable_windows, normalize_allowance_policy
+        from factorist.freshness import to_epoch
+        policy = self._policy(self._two_windows(), denominator=100)
+        normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
+        windows = applicable_windows(normalized, to_epoch(NOW))
+        ev = {
+            "status": "measured",
+            "source_kind": "provider_entitlement",
+            "value": 0,
+            "other_consumption": 0,
+            "observed_at": "2025-12-31T00:00:00Z",
+            "expires_at": "2027-01-01T00:00:00Z",
+            "coverage": "whole_attempt",
+            "unit": "request",
+            "identity": "obs-synth-1",
+            "per_window": {w["key"]: {} for w in windows},
+        }
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._admit(evidence=ev)
+        self.assertIn(ctx.exception.fields["reason"], ("ambiguous_sharing", "unknown_consumption", "partial_coverage"))
+
+    def test_dispatch_denies_missing_observation_after_rolling_rollover(self):
+        # Blocking 2 regression: rolling rollover cannot reuse old-window attribution.
+        rolling_only = [{"kind": "rolling", "anchor_at": "2025-12-01T00:00:00Z", "duration_seconds": 2592000}]
+        self._amend_and_approve(self._policy(rolling_only, denominator=100))
+        ev = {
+            "status": "measured",
+            "value": 0,
+            "unit": "request",
+            "coverage": "whole_attempt",
+            "source_kind": "provider_entitlement",
+            "identity": "obs-synth-1",
+            "observed_at": "2025-12-31T00:00:00Z",
+            "expires_at": "2027-03-01T00:00:00Z",
+            "other_consumption": 0,
+            "covers_all_windows": True,
+        }
+        admitted = self._admit(max_bound=1, evidence=ev)
+        self.assertTrue(admitted["admitted"], admitted)
+        gate = self.store.allowance_dispatch_gate(self.actor("os:olga"), admitted["admission_id"], now="2026-02-01T00:00:00Z")
+        self.assertEqual(gate["outcome"], "deny")
+        self.assertEqual(gate["reason"], "ambiguous_sharing")
