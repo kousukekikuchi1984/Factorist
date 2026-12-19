@@ -250,6 +250,13 @@ class CountingSender:
         """Actual internal sends when mediated, else invocations."""
         return self.internal_sends if self._mode == "mediated" else self.count
 
+    @property
+    def known_internal_sends(self):
+        """Known internal send count, or None when unknown."""
+        if self._mode == "mediated":
+            return self.internal_sends
+        return None
+
     def _make_send_capability(self):
         # Narrow closure: no access to sender internals/sink object.
         def send(payload=None):
@@ -1081,17 +1088,16 @@ class ExecutionService:
         fanout_exceeded = False
         try:
             # P12-AC02: mark launch intent before crossing adapter boundary.
-            try:
-                self.store.mark_attempt_boundary(actor, attempt_id, "launch", "intent", now)
-                self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "intent", now)
-            except Exception:
-                pass
+            # Fail closed: do not cross if intent cannot be durably recorded.
+            self.store.mark_attempt_boundary(actor, attempt_id, "launch", "intent", now)
+            self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "intent", now)
             completed = sender.run_once(argv, env, timeout=timeout)
             # P12-AC02: adapter invocation returned (boundary crossed).
             try:
                 self.store.mark_attempt_boundary(actor, attempt_id, "launch", "confirmed", now)
                 self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "confirmed", now)
             except Exception:
+                # Confirmation is best-effort; intent remains (conservative).
                 pass
             stdout = completed.stdout or ""
             dispatcher_exit = completed.returncode
@@ -1288,6 +1294,9 @@ class ExecutionService:
                 "patch_paths": changed,
                 "hold_reasons": hold_reasons,
                 "internal_calls": sender.observed_internal_calls,
+                "internal_sends": sender.known_internal_sends,
+                "launch_state": "confirmed",
+                "invocation_state": "confirmed",
             },
             now,
             reason=reason,
@@ -1327,6 +1336,7 @@ class ExecutionService:
             **classified,
             "launches": 1,
             "internal_calls": sender.observed_internal_calls,
+            "internal_sends": sender.known_internal_sends,
             "unauthorized_paths": unauthorized,
         }
 

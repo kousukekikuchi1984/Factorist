@@ -6270,11 +6270,18 @@ class RequestStore:
                 internal_calls = row["internal_calls"]
             elif row["internal_calls"] is not None:
                 internal_calls = max(int(internal_calls), int(row["internal_calls"]))
-            internal_sends = classification.get("internal_sends", classification.get("internal_calls"))
+            if "internal_sends" in classification:
+                internal_sends = classification.get("internal_sends")
+            else:
+                internal_sends = row["internal_sends"]
             if internal_sends is None:
                 internal_sends = row["internal_sends"]
-            elif row["internal_sends"] is not None:
-                internal_sends = max(int(internal_sends), int(row["internal_sends"]))
+            elif row["internal_sends"] is not None and not (isinstance(internal_sends, bool)):
+                # Monotonic for known counts only.
+                try:
+                    internal_sends = max(int(internal_sends), int(row["internal_sends"]))
+                except Exception:
+                    internal_sends = row["internal_sends"]
             rank = {"unknown": 0, "none": 0, None: 0, "intent": 1, "confirmed": 2}
             cur_launch = row["launch_state"]
             cur_inv = row["invocation_state"]
