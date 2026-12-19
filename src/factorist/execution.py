@@ -1365,12 +1365,11 @@ class ExecutionService:
                     "already_settled": reservation is not None,
                     "replayed": True,
                 }
+            # P12-RM08-F2: settle the EFFECTIVE billing amount (latest
+            # correction per chain), matching what evaluation matched.
+            _effective_billing, _corrs = self.store._effective_evidence(attempt_id)
             billing = next(
-                (
-                    e
-                    for e in self.store.list_reconciliation_evidence(attempt_id)
-                    if e["kind"] == "billing_line"
-                ),
+                (e for e in _effective_billing if e["kind"] == "billing_line"),
                 None,
             )
             settled = None

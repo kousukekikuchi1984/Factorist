@@ -152,6 +152,38 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
         self.assertEqual(result["status"], "unresolved")
         self.assertIn("settled_correction_pending_disposition", result["reasons"])
 
+    def test_settlement_uses_effective_corrected_amount(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted)
+        evidence_id = self._billing_evidence_id(attempt)
+        # Correction before settlement changes amount 3 -> 1.
+        self.store.record_reconciliation_correction(
+            self.actor("os:olga"), "cmd-corr-amt",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "evidence_id": evidence_id,
+                "expected_version": 1,
+                "source": "provider-export-2",
+                "amount": 1,
+            },
+            NOW, reason="Provider export corrected the amount",
+        )
+        settled = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-corr-amt", attempt["attempt_id"],
+            "2026-01-01T01:00:00Z",
+        )
+        self.assertEqual(settled["status"], "matched", settled)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-recon-1"
+        )
+        self.assertEqual(reservation["confirmed_amount"], 1)
+        # Correction predates settlement: later evaluation stays matched.
+        again = self.store.evaluate_reconciliation(
+            attempt["attempt_id"], "2026-01-01T01:00:00Z"
+        )
+        self.assertEqual(again["status"], "matched", again)
+
     def test_correction_survives_restart(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)

@@ -5188,8 +5188,22 @@ class RequestStore:
                 raise InvalidPayload("payload.attempt_id must be a non-empty string")
             if not (isinstance(evidence_id, str) and evidence_id.strip()):
                 raise InvalidPayload("payload.evidence_id must be a non-empty string")
-            if not (isinstance(source, str) and source.strip()):
+            if not (isinstance(source, str) and source.strip()) or len(source) > 512:
                 raise AdmissionDenied("correction source is required", reason="evidence_malformed")
+            if not (isinstance(reason, str) and reason.strip()):
+                raise AdmissionDenied(
+                    "correction reason is required", reason="correction_reason_required"
+                )
+            _allowed_keys = {
+                "attempt_id", "evidence_id", "expected_version", "source",
+                *self._EVIDENCE_INT_FIELDS, *self._EVIDENCE_STR_FIELDS,
+            }
+            _unknown_keys = sorted(set(payload) - _allowed_keys)
+            if _unknown_keys:
+                raise AdmissionDenied(
+                    "correction has unknown fields: " + ", ".join(_unknown_keys),
+                    reason="evidence_malformed",
+                )
             if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
                 raise AdmissionDenied("correction expected_version must be a positive integer", reason="evidence_malformed")
             for field in self._EVIDENCE_INT_FIELDS:
@@ -5481,7 +5495,7 @@ class RequestStore:
 
         if billing_ev is not None:
             reservation_row = conn.execute(
-                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                "SELECT unit, state, updated_at FROM allowance_reservations WHERE admission_id = ?",
                 (attempt["admission_id"],),
             ).fetchone()
             if (
@@ -5491,14 +5505,24 @@ class RequestStore:
                 reasons.append("unit_incompatible")
         else:
             reservation_row = conn.execute(
-                "SELECT unit, state FROM allowance_reservations WHERE admission_id = ?",
+                "SELECT unit, state, updated_at FROM allowance_reservations WHERE admission_id = ?",
                 (attempt["admission_id"],),
             ).fetchone()
         if _corrections and reservation_row is not None and reservation_row["state"] == "settled":
-            # P12-RM08-F2: corrected evidence against an already-settled
-            # reservation needs explicit disposition (#105), never a
-            # silent second charge or acceptance change here.
-            reasons.append("settled_correction_pending_disposition")
+            # P12-RM08-F2: corrections landing at/after settlement
+            # against an already-settled reservation need explicit
+            # disposition (#105), never a silent second charge.
+            # Corrections that were part of the settled evaluation
+            # (strictly before settlement) do not re-hold it.
+            from .freshness import to_epoch as _corr_epoch
+
+            _settled_epoch = _corr_epoch(reservation_row["updated_at"])
+            def _after_settlement(c):
+                created = _corr_epoch(c.get("created_at"))
+                return _settled_epoch is None or created is None or created >= _settled_epoch
+
+            if any(_after_settlement(c) for c in _corrections):
+                reasons.append("settled_correction_pending_disposition")
         status = "matched" if not reasons else "unresolved"
         if status == "unresolved" and reservation_row is not None and reservation_row["state"] == "settled":
             reasons.append("settled_reservation_unresolved")
