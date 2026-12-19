@@ -265,7 +265,10 @@ class CountingSender:
         self.internal_sends += 1
         self._sender_used = True
         if self._on_invoke is not None:
-            self._on_invoke(self.internal_sends, internal_sends_known=True)
+            try:
+                self._on_invoke(self.internal_sends, internal_sends_known=True)
+            except TypeError:
+                self._on_invoke(self.internal_sends)
         return self._sink(payload)
 
     # Compatibility for direct unit tests only.
@@ -286,7 +289,10 @@ class CountingSender:
         # may never occur.
         if self._mode != "mediated" and self._on_invoke is not None:
             # Invocation observed; internal send count remains unknown.
-            self._on_invoke(self.count, internal_sends_known=False)
+            try:
+                self._on_invoke(self.count, internal_sends_known=False)
+            except TypeError:
+                self._on_invoke(self.count)
         if not self._sender_wired:
             self._sender_wired = True
             setter = getattr(self._adapter, "set_internal_sender", None)
