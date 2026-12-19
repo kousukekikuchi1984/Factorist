@@ -6193,9 +6193,18 @@ class RequestStore:
             sends = row["internal_sends"]
             if internal_sends_known:
                 val = count if internal_sends is None else internal_sends
-                if sends is None or val > int(sends):
+                if sends is None or (isinstance(sends, int) and not isinstance(sends, bool) and val > sends):
                     sends = val
-            # else: preserve unknown sends (do not derive from invocation counter)
+            else:
+                # Invocation/crossing evidence exists but send count is unknown.
+                # Do not keep/derive a fabricated zero.
+                if sends is None:
+                    sends = None
+                elif isinstance(sends, int) and not isinstance(sends, bool) and sends > 0:
+                    sends = sends  # keep known positive
+                else:
+                    # 0 (or unknown) becomes unknown once a non-mediated crossing is recorded.
+                    sends = None
             # P12-AC02: mark launch/invocation as confirmed evidence
             # before crossing irreversible send boundary.
             conn.execute(
@@ -6272,16 +6281,22 @@ class RequestStore:
                 internal_calls = max(int(internal_calls), int(row["internal_calls"]))
             if "internal_sends" in classification:
                 internal_sends = classification.get("internal_sends")
+                if internal_sends is None:
+                    # Explicit unknown: preserve known positive, otherwise unknown.
+                    prev = row["internal_sends"]
+                    if isinstance(prev, int) and not isinstance(prev, bool) and prev > 0:
+                        internal_sends = prev
+                    else:
+                        internal_sends = None
+                elif row["internal_sends"] is not None and not isinstance(internal_sends, bool):
+                    try:
+                        prev = row["internal_sends"]
+                        if isinstance(prev, int) and not isinstance(prev, bool):
+                            internal_sends = max(int(internal_sends), int(prev))
+                    except Exception:
+                        pass
             else:
                 internal_sends = row["internal_sends"]
-            if internal_sends is None:
-                internal_sends = row["internal_sends"]
-            elif row["internal_sends"] is not None and not (isinstance(internal_sends, bool)):
-                # Monotonic for known counts only.
-                try:
-                    internal_sends = max(int(internal_sends), int(row["internal_sends"]))
-                except Exception:
-                    internal_sends = row["internal_sends"]
             rank = {"unknown": 0, "none": 0, None: 0, "intent": 1, "confirmed": 2}
             cur_launch = row["launch_state"]
             cur_inv = row["invocation_state"]
