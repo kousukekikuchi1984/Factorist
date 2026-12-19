@@ -180,67 +180,105 @@ def adapter_fanout_capability(adapter):
     return "opaque", None
 
 
+class _BoundedSink:
+    """Host-owned sink guard (P12-AC01).
+
+    Independent upper bound at the sink itself so a direct call
+    (bypassing the sender capability) is also refused. The sink is
+    owned by the host, not exposed to the adapter.
+    """
+
+    def __init__(self, bound, sink=None):
+        self._bound = bound
+        self._sink = sink
+        self.delivered = 0
+
+    def __call__(self, payload=None):
+        if self._bound is not None and self.delivered >= self._bound:
+            raise FanoutExceeded(
+                f"sink delivery {self.delivered + 1} exceeds proven bound {self._bound}"
+            )
+        self.delivered += 1
+        if self._sink is not None:
+            return self._sink(payload)
+        return payload
+
+
 class CountingSender:
     """Trusted sender boundary (P12-RM06/RM06-F1/AC01).
 
     Counts adapter invocations itself. For mediated adapters,
-    every internal request must go through this sender's
-    `send(...)` method which enforces the bound before forwarding
-    to the actual sink — the adapter never receives direct sink
-    access from the product. Caller estimates never reach this
-    class. Observer-hook-only reporting is not accepted as
-    enforceable evidence (AC01).
+    every internal request must go through the narrow send
+    capability installed by the host; the bound is enforced before
+    forwarding to the host-owned sink. The adapter never receives
+    the sink, the sender object, or mutable bound/count state.
+    Observer-hook-only reporting is not accepted as enforceable
+    evidence (AC01).
     """
+
+    __slots__ = (
+        "_adapter", "binary", "_bound", "count", "internal_sends",
+        "_sender_used", "_sender_wired", "_on_invoke", "_sink", "_mode",
+        "_send_capability",
+    )
 
     def __init__(self, adapter, bound, on_invoke=None, sink=None):
         self._adapter = adapter
         self.binary = getattr(adapter, "binary", None)
-        self.bound = bound
+        self._bound = bound
         self.count = 0
         self.internal_sends = 0
         self._sender_used = False
         self._sender_wired = False
         self._on_invoke = on_invoke
-        self._sink = sink
+        # Host-owned sink guard: independent upper bound even if a
+        # caller somehow reaches it directly.
+        self._sink = _BoundedSink(bound, sink)
         self._mode = adapter_fanout_capability(adapter)[0]
+        self._send_capability = self._make_send_capability()
+
+    @property
+    def bound(self):
+        return self._bound
 
     @property
     def enforceable(self):
-        return self.bound is not None
+        return self._bound is not None
 
     @property
     def observed_internal_calls(self):
         """Actual internal sends when mediated, else invocations."""
         return self.internal_sends if self._mode == "mediated" else self.count
 
-    def send(self, payload=None):
-        """Mediated internal send: enforce bound, then forward.
+    def _make_send_capability(self):
+        # Narrow closure: no access to sender internals/sink object.
+        def send(payload=None):
+            return self._send(payload)
+        return send
 
-        The bound sink is invoked only after the bound check
-        passes and the durable marker is recorded. Adapters do
-        not receive direct sink access on the mediated path.
-        """
-        if self.bound is not None and self.internal_sends >= self.bound:
+    def _send(self, payload=None):
+        """Mediated internal send: enforce bound, then forward."""
+        if self._bound is not None and self.internal_sends >= self._bound:
             raise FanoutExceeded(
-                f"internal send {self.internal_sends + 1} exceeds proven bound {self.bound}"
+                f"internal send {self.internal_sends + 1} exceeds proven bound {self._bound}"
             )
         self.internal_sends += 1
         self._sender_used = True
         if self._on_invoke is not None:
             self._on_invoke(self.internal_sends)
-        if self._sink is not None:
-            return self._sink(payload)
-        return payload
+        return self._sink(payload)
 
-    # Legacy name kept for compatibility; not used for
-    # mediated enforcement.
+    # Compatibility for direct unit tests only.
+    def send(self, payload=None):
+        return self._send(payload)
+
     def note_internal_send(self):
-        return self.send(None)
+        return self._send(None)
 
     def run_once(self, argv, env, timeout=600):
-        if self.bound is not None and self.count >= self.bound:
+        if self._bound is not None and self.count >= self._bound:
             raise FanoutExceeded(
-                f"internal call {self.count + 1} exceeds proven bound {self.bound}"
+                f"internal call {self.count + 1} exceeds proven bound {self._bound}"
             )
         self.count += 1
         # Mediated markers come only from actual internal sends;
@@ -252,7 +290,8 @@ class CountingSender:
             self._sender_wired = True
             setter = getattr(self._adapter, "set_internal_sender", None)
             if callable(setter):
-                setter(self)
+                # Pass only the narrow capability, never the sender.
+                setter(self._send_capability)
         return self._adapter.run_once(argv, env, timeout=timeout)
 
 
@@ -350,7 +389,7 @@ class ExecutionService:
             )
         return None
 
-    def execute(self, actor, command_id, payload, now, reason=None):
+    def execute(self, actor, command_id, payload, now, reason=None, internal_sink=None):
         if not isinstance(payload, dict):
             raise self.store._deny(
                 actor, command_id, now, InvalidPayload("execute payload must be an object")
@@ -876,7 +915,7 @@ class ExecutionService:
         def _record_invocation(count, _attempt_id=attempt_id):
             self.store.record_sender_invocation(actor, _attempt_id, count, now)
 
-        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=getattr(self.adapter, '_fanout_sink', None))
+        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=internal_sink)
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None

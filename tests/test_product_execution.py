@@ -110,7 +110,7 @@ class FakeDelegist:
     def run_once(self, argv, env, timeout=600):
         self.calls += 1
         if self._internal_sender is not None:
-            self._internal_sender.send("req-1")
+            self._internal_sender("req-1")
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write("launch\n")
         cwd = Path(argv[argv.index("--cwd") + 1])

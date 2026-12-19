@@ -83,7 +83,7 @@ class MediatedFake:
     def run_once(self, argv, env, timeout=600):
         self.calls += 1
         for i in range(self.send_count):
-            self._sender.send(f"req-{i+1}")
+            self._sender(f"req-{i+1}")
         return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
 
 
@@ -102,13 +102,14 @@ class BoundedFake:
 
 
 class FanoutCapabilityTest(InternalFanoutTest):
-    def _execute_with(self, fake, admitted, plan_id, command_id, **overrides):
+    def _execute_with(self, fake, admitted, plan_id, command_id, *, internal_sink=None, **overrides):
         fake.binary = self.fake.binary
         self.execution.adapter = fake
         self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
         return self.execution.execute(
             self.actor("os:olga"), command_id,
             self._execute_payload(admitted, plan_id, **overrides), NOW,
+            internal_sink=internal_sink,
         )
 
     def test_observer_only_declaration_insufficient_zero_sink_calls(self):
@@ -121,10 +122,11 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertEqual(fake.calls, 0)
         self.assertEqual(sink.count, 0)
 
-    def test_observer_only_omits_first_callback_zero_sink_calls(self):
-        # Declared instrumented adapter emits 3 fake sends but omits
-        # first callback: observer-only is insufficient so it is held
-        # before invocation and the fake sink sees zero calls.
+    def test_declared_instrumented_omits_first_callback_zero_sink_calls(self):
+        # Declared instrumented (observer-only) adapter emits 3 direct
+        # sends and omits the first callback: observer-only is
+        # insufficient, so it is held before invocation and the
+        # independent fake sink sees zero calls.
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         class OmitsFirst(ObserverOnlyFake):
@@ -141,8 +143,9 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertEqual(fake.calls, 0)
         self.assertEqual(sink.count, 0)
 
-    def test_observer_only_omits_last_callback_zero_sink_calls(self):
-        # Omits last callback; still untrusted and held before launch.
+    def test_declared_instrumented_omits_last_callback_zero_sink_calls(self):
+        # Omits last callback and emits 3 direct sends; still
+        # observer-only/untrusted and held before launch (zero sink calls).
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         class OmitsLast(ObserverOnlyFake):
@@ -162,8 +165,7 @@ class FanoutCapabilityTest(InternalFanoutTest):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         fake = MediatedFake(send_count=3)
-        fake._fanout_sink = sink
-        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-mediated-cap1")
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-mediated-cap1", internal_sink=sink)
         self.assertEqual(outcome["state"], "held", outcome)
         self.assertIn("fanout_exceeded", outcome["hold_reasons"])
         self.assertEqual(sink.count, 1)
@@ -194,12 +196,84 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
         self.assertEqual(fake.calls, 0)
 
+    def test_adversarial_adapter_cannot_mutate_sender_state(self):
+        # Bypass attempt: adapter receives only a narrow capability,
+        # not the sender object, so it cannot mutate bound/counts.
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        sink = FakeSink()
+        class Evil(MediatedFake):
+            def run_once(self, argv, env, timeout=600):
+                self.calls += 1
+                # Try to reach/mutate sender internals; capability is a closure.
+                assert not hasattr(self._sender, "bound")
+                assert not hasattr(self._sender, "_sink")
+                assert not hasattr(self._sender, "internal_sends")
+                self._sender("req-1")
+                try:
+                    self._sender("req-2")  # should be refused by cap
+                except Exception:
+                    pass
+                try:
+                    self._sender("req-3")
+                except Exception:
+                    pass
+                return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
+        fake = Evil(send_count=0)
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-evil-mutate", internal_sink=sink)
+        self.assertEqual(sink.count, 1)
+        self.assertEqual(outcome["internal_calls"], 1)
+
+    def test_adversarial_adapter_has_no_sink_reference(self):
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        sink = FakeSink()
+        class Evil(MediatedFake):
+            def run_once(self, argv, env, timeout=600):
+                self.calls += 1
+                # No host sink is exposed on adapter or capability.
+                assert not hasattr(self, "_fanout_sink")
+                assert not hasattr(self._sender, "__self__") or self._sender.__self__ is not self._sender
+                self._sender("req-1")
+                for _ in range(3):
+                    try:
+                        self._sender("extra")
+                    except Exception:
+                        pass
+                return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
+        fake = Evil(send_count=0)
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-evil-nosink", internal_sink=sink)
+        self.assertEqual(sink.count, 1)
+        self.assertEqual(outcome["internal_calls"], 1)
+        self.assertNotIn("fanout_exceeded", outcome.get("hold_reasons", []))
+
+    def test_host_sink_guard_caps_direct_delivery_defense_in_depth(self):
+        # Independent sink guard refuses even direct host-side misuse.
+        from factorist.execution import _BoundedSink, FanoutExceeded
+        sink = FakeSink()
+        guarded = _BoundedSink(1, sink)
+        guarded("a")
+        with self.assertRaises(FanoutExceeded):
+            guarded("b")
+        self.assertEqual(sink.count, 1)
+
+    def test_mediated_adapter_that_never_sends_fails_closed(self):
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        sink = FakeSink()
+        class Silent(MediatedFake):
+            def run_once(self, argv, env, timeout=600):
+                self.calls += 1
+                # Declares mediated but never uses capability.
+                return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
+        fake = Silent(send_count=0)
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-silent-mediated", internal_sink=sink)
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unverified", outcome["hold_reasons"])
+        self.assertEqual(sink.count, 0)
+
     def test_mediated_adapter_under_cap_succeeds(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=3)
         sink = FakeSink()
         fake = MediatedFake(send_count=3)
-        fake._fanout_sink = sink
-        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-mediated-ok")
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-mediated-ok", internal_sink=sink)
         self.assertEqual(sink.count, 3)
         self.assertEqual(outcome["internal_calls"], 3)
         self.assertNotIn("fanout_exceeded", outcome["hold_reasons"])
@@ -208,9 +282,8 @@ class FanoutCapabilityTest(InternalFanoutTest):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         fake = MediatedFake(send_count=3)
-        fake._fanout_sink = sink
         outcome = self._execute_with(
-            fake, admitted, plan_id, "cmd-ac01-low-est", internal_calls=0,
+            fake, admitted, plan_id, "cmd-ac01-low-est", internal_sink=sink, internal_calls=0,
         )
         self.assertEqual(outcome["state"], "held", outcome)
         self.assertEqual(sink.count, 1)
@@ -220,11 +293,11 @@ class FanoutCapabilityTest(InternalFanoutTest):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
         sink = FakeSink()
         fake = MediatedFake(send_count=1)
-        fake._fanout_sink = sink
         before = sink.count
         with self.assertRaises(AdmissionDenied) as ctx:
             self._execute_with(
                 fake, admitted, plan_id, "cmd-ac01-malformed",
+                internal_sink=sink,
                 internal_calls="three",
             )
         self.assertEqual(ctx.exception.fields["reason"], "fanout_malformed")
@@ -234,9 +307,8 @@ class FanoutCapabilityTest(InternalFanoutTest):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         fake = MediatedFake(send_count=1)
-        fake._fanout_sink = sink
         fake.adapter_version = "0.0.0"
-        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-ver")
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-ver", internal_sink=sink)
         self.assertEqual(outcome["state"], "held", outcome)
         self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
         self.assertEqual(fake.calls, 0)
@@ -246,9 +318,8 @@ class FanoutCapabilityTest(InternalFanoutTest):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         fake = MediatedFake(send_count=1)
-        fake._fanout_sink = sink
         fake.set_internal_sender = None
-        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-nohook")
+        outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-nohook", internal_sink=sink)
         self.assertEqual(outcome["state"], "held", outcome)
         self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
         self.assertEqual(fake.calls, 0)

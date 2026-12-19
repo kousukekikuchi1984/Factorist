@@ -51,7 +51,7 @@ class CountingFake:
     def run_once(self, argv, env, timeout=600):
         self.calls += 1
         if self._sender is not None:
-            self._sender.send("req")
+            self._sender("req")
         return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
 
 
@@ -272,8 +272,8 @@ class InternalFanoutTest(VerificationTestCase):
                 self._sender = None
 
             def set_internal_sender(self, sender):
-                # Wrap sender.send to observe durable state at send time.
-                real = sender.send
+                # Wrap the mediated capability to observe durable state at send time.
+                real = sender
                 def wrapped_send(payload=None):
                     result = real(payload)
                     row = self.store._conn.execute(
@@ -283,8 +283,7 @@ class InternalFanoutTest(VerificationTestCase):
                     seen["during_send_internal_calls"] = row["internal_calls"]
                     seen["during_send_state"] = row["state"]
                     return result
-                sender.send = wrapped_send
-                self.fake.set_internal_sender(sender)
+                self.fake.set_internal_sender(wrapped_send)
 
             def run_once(self, argv, env, timeout=600):
                 return self.fake.run_once(argv, env, timeout=timeout)
