@@ -550,8 +550,25 @@ class AdmissionService:
             external_consumption = int(evidence.get("value") or 0)
             if policy["sharing"] == "shared":
                 external_consumption += int(evidence.get("other_consumption") or 0)
+            # P12-RM04-F provenance/cutoff: the provider aggregate is
+            # total scope consumption as of observed_at (including
+            # local settlements up to that instant). It is attributed
+            # to every applicable window containing the observation
+            # (evaluator-enforced); local confirmed settlements are
+            # counted only after this cutoff (exactly once).
+            # Independent keys: the aggregate is only this attempt's
+            # own value (<= max_bound), which cannot prove it contains
+            # earlier local settlements, so no cutoff filtering there.
+            external_observed_at = (
+                to_epoch(evidence.get("observed_at"))
+                if policy["sharing"] == "shared"
+                else None
+            )
             for window in windows:
-                balances = self.store.allowance_balances(policy["allowance_key"], window["key"])
+                balances = self.store.allowance_balances(
+                    policy["allowance_key"], window["key"],
+                    confirmed_after_epoch=external_observed_at,
+                )
                 if balances.get("retained_unknown"):
                     raise _deny(
                         self.store, actor, command_id, now,
@@ -647,6 +664,7 @@ class AdmissionService:
                 "pause_on_threshold": bool(policy.get("pause_on_threshold")),
                 "allowance_warning": allowance_warning,
                 "external_consumption": external_consumption,
+                "external_observed_at": external_observed_at,
             }
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:

@@ -571,6 +571,7 @@ CREATE TABLE IF NOT EXISTS allowance_reservations (
     pause_on_threshold INTEGER,
     allowance_warning INTEGER NOT NULL DEFAULT 0,
     external_consumption INTEGER NOT NULL DEFAULT 0,
+    external_observed_at INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(allowance_key, operation_id)
@@ -974,6 +975,7 @@ class RequestStore:
             ("pause_on_threshold", "INTEGER"),
             ("allowance_warning", "INTEGER NOT NULL DEFAULT 0"),
             ("external_consumption", "INTEGER NOT NULL DEFAULT 0"),
+            ("external_observed_at", "INTEGER"),
         ):
             if column not in columns:
                 try:
@@ -1201,7 +1203,7 @@ class RequestStore:
             "allowance_reservations": {
                 "reservation_id", "admission_id", "operation_id",
                 "allowance_key", "actor_id", "grant_id", "budget_digest",
-                "unit", "denominator", "windows_json", "window_key", "external_consumption",
+                "unit", "denominator", "windows_json", "window_key", "external_consumption", "external_observed_at",
                 "max_bound", "state", "confirmed_amount",
                 "settled_window_key", "overrun", "request_bound",
                 "warning_threshold", "hard_limit", "pause_on_threshold",
@@ -4209,7 +4211,8 @@ class RequestStore:
                         ),
                     )
                 retained_sums = self._allowance_sums(
-                    conn, reservation_spec["allowance_key"], reservation_spec["windows"][0]["key"]
+                    conn, reservation_spec["allowance_key"], reservation_spec["windows"][0]["key"],
+                    confirmed_after_epoch=reservation_spec.get("external_observed_at"),
                 )
                 if retained_sums["retained_unknown"]:
                     conn.execute("ROLLBACK")
@@ -4222,7 +4225,8 @@ class RequestStore:
                     )
                 for window in reservation_spec["windows"]:
                     sums = self._allowance_sums(
-                        conn, reservation_spec["allowance_key"], window["key"]
+                        conn, reservation_spec["allowance_key"], window["key"],
+                        confirmed_after_epoch=reservation_spec.get("external_observed_at"),
                     )
                     if sums["units"] and set(sums["units"]) != {reservation_spec["unit"]}:
                         conn.execute("ROLLBACK")
@@ -4368,8 +4372,8 @@ class RequestStore:
                     " operation_id, allowance_key, actor_id, grant_id, budget_digest,"
                     " unit, denominator, windows_json, window_key, max_bound, state,"
                     " request_bound, warning_threshold, hard_limit, pause_on_threshold,"
-                    " allowance_warning, external_consumption, created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " allowance_warning, external_consumption, external_observed_at, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         f"rsv-{sequence}", admission_id,
                         reservation_spec["operation_id"],
@@ -4387,6 +4391,7 @@ class RequestStore:
                         1 if reservation_spec.get("pause_on_threshold") else 0,
                         1 if reservation_spec.get("allowance_warning") else 0,
                         int(reservation_spec.get("external_consumption") or 0),
+                        reservation_spec.get("external_observed_at"),
                         now_s, now_s,
                     ),
                 )
@@ -4424,7 +4429,7 @@ class RequestStore:
     # reservation commits atomically with the slot claim above;
     # settlement converts outstanding -> confirmed exactly once.
 
-    def _allowance_sums(self, conn, allowance_key, window_key, now_epoch=None):
+    def _allowance_sums(self, conn, allowance_key, window_key, now_epoch=None, confirmed_after_epoch=None):
         # Confirmed consumption (P12-RM04): a settled reservation
         # credits every window it was reserved for. Rolling
         # entries credit the period containing settlement when
@@ -4474,6 +4479,18 @@ class RequestStore:
                             credited = True
                             break
             if credited:
+                # P12-RM04-F exactly-once: settlements strictly before
+                # the external observation cutoff are already included
+                # in the provider aggregate (external_consumption), so
+                # they must not be counted again locally. Settlements
+                # at/after the cutoff count locally (conservative at
+                # the boundary instant).
+                if confirmed_after_epoch is not None:
+                    from .freshness import to_epoch as _cutoff_epoch
+
+                    settled_epoch = _cutoff_epoch(row["updated_at"])
+                    if settled_epoch is not None and settled_epoch < confirmed_after_epoch:
+                        continue
                 confirmed += int(row["confirmed_amount"] or 0)
         # Outstanding bounds count only against windows they were
         # reserved for (P12-RM04 dedupe): a reservation bound to a
@@ -4553,8 +4570,11 @@ class RequestStore:
             "units": units,
         }
 
-    def allowance_balances(self, allowance_key, window_key):
-        sums = self._allowance_sums(self._conn, allowance_key, window_key)
+    def allowance_balances(self, allowance_key, window_key, confirmed_after_epoch=None):
+        sums = self._allowance_sums(
+            self._conn, allowance_key, window_key,
+            confirmed_after_epoch=confirmed_after_epoch,
+        )
         return {"allowance_key": allowance_key, "window_key": window_key, **sums}
 
     def get_allowance_reservation_by_admission(self, admission_id):
@@ -4836,7 +4856,10 @@ class RequestStore:
                     key = "fixed"
                 else:
                     key = entry.get("key") or row["window_key"]
-                sums = self._allowance_sums(conn, row["allowance_key"], key)
+                sums = self._allowance_sums(
+                    conn, row["allowance_key"], key,
+                    confirmed_after_epoch=row["external_observed_at"],
+                )
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
@@ -4876,7 +4899,10 @@ class RequestStore:
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
             if not windows:
                 # Legacy descriptor-less rows: scalar window sums.
-                sums = self._allowance_sums(conn, row["allowance_key"], row["window_key"])
+                sums = self._allowance_sums(
+                    conn, row["allowance_key"], row["window_key"],
+                    confirmed_after_epoch=row["external_observed_at"],
+                )
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
