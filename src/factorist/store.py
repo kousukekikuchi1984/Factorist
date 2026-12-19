@@ -2709,7 +2709,11 @@ class RequestStore:
                 _refuse("handoff_access_denied")
             if grant["revoked_at"] is not None:
                 _refuse("grant_revoked")
-            if now_epoch >= parse_time(grant["expires_at"]).timestamp():
+            max_lifetime_seconds = 24 * 60 * 60
+            created_epoch = parse_time(grant["created_at"]).timestamp()
+            expires_epoch = parse_time(grant["expires_at"]).timestamp()
+            effective_expiry = min(expires_epoch, created_epoch + max_lifetime_seconds)
+            if now_epoch >= effective_expiry:
                 _refuse("grant_expired")
             latest = conn.execute(
                 "SELECT * FROM handoff_approvals WHERE snapshot_id = ?"

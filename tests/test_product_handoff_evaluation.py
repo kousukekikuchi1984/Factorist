@@ -86,6 +86,25 @@ class HandoffEvaluationExpiryTest(HandoffApprovalTest):
                 p["expires_at"] = "2025-01-01T00:00:00Z"
         self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
 
+    def test_legacy_overlong_grant_denied_on_read_by_max_lifetime(self):
+        _o, _v, snapshot, _a = self._snapshot_unaccepted()
+        grant = self._issue(snapshot, command_id="cmd-rm11-legacy", expires="2026-01-01T23:00:00Z")
+        # Simulate a pre-RM11 overlong stored expiry on an existing row.
+        raw = sqlite3.connect(self.db)
+        raw.execute("DROP TRIGGER IF EXISTS handoff_grants_no_update")
+        raw.execute(
+            "UPDATE handoff_grants SET expires_at = ? WHERE grant_row_id = ?",
+            ("2026-01-03T00:00:00Z", grant["grant_row_id"]),
+        )
+        raw.commit(); raw.close()
+        # Before 24h allowed.
+        read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], "2026-01-01T23:59:59Z")
+        self.assertEqual(read["snapshot_id"], snapshot["snapshot_id"])
+        # At 24h denied even though stored expires_at is +48h.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], "2026-01-02T00:00:00Z")
+        self.assertEqual(ctx.exception.fields["reason"], "grant_expired")
+
     def test_24h_ceiling_rejected_and_exact_boundary_denied(self):
         _o, _v, snapshot, _a = self._snapshot_unaccepted()
         # Overlong (>24h) rejected explicitly.
