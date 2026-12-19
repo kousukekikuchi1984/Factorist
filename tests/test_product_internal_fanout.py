@@ -36,21 +36,22 @@ class CountingFake:
 
     binary = "fake-delegist"
 
-    fanout_enforcement = "instrumented"
+    # P12-AC01: mediated sender is required (observer-only is insufficient).
+    fanout_enforcement = "mediated"
     adapter_version = "2.13.0"
 
     def __init__(self, internal_calls=0):
         self.internal_calls = internal_calls
         self.calls = 0
-        self._internal_observer = None
+        self._sender = None
 
-    def set_internal_observer(self, observer):
-        self._internal_observer = observer
+    def set_internal_sender(self, sender):
+        self._sender = sender
 
     def run_once(self, argv, env, timeout=600):
         self.calls += 1
-        if self._internal_observer is not None:
-            self._internal_observer()
+        if self._sender is not None:
+            self._sender("req")
         return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
 
 
@@ -261,25 +262,28 @@ class InternalFanoutTest(VerificationTestCase):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
         seen = {}
         class MarkerProbe:
-            fanout_enforcement = "instrumented"
+            fanout_enforcement = "mediated"
             adapter_version = "2.13.0"
 
             def __init__(self, store, fake, binary):
                 self.store = store
                 self.fake = fake
                 self.binary = binary
+                self._sender = None
 
-            def set_internal_observer(self, observer):
-                def wrapped():
-                    observer()
+            def set_internal_sender(self, sender):
+                # Wrap the mediated capability to observe durable state at send time.
+                real = sender
+                def wrapped_send(payload=None):
+                    result = real(payload)
                     row = self.store._conn.execute(
                         "SELECT internal_calls, state FROM attempts WHERE plan_id=? AND work_id=?",
                         (plan_id, "W2"),
                     ).fetchone()
                     seen["during_send_internal_calls"] = row["internal_calls"]
                     seen["during_send_state"] = row["state"]
-
-                self.fake.set_internal_observer(wrapped)
+                    return result
+                self.fake.set_internal_sender(wrapped_send)
 
             def run_once(self, argv, env, timeout=600):
                 return self.fake.run_once(argv, env, timeout=timeout)

@@ -236,23 +236,26 @@ with a cap refuse unbounded operations
 the caller-supplied internal-call estimate is advisory only
 (malformed values still deny consistently through service and
 CLI); enforcement is the trusted `CountingSender` at the
-adapter boundary. P12-RM06-F1 strengthens the evidence standard:
+adapter boundary. P12-RM06-F1/AC01 strengthens the evidence standard:
 a numeric bound alone does not prove per-request control below
 the adapter. Controlled routes (a reservation exists) require
-adapter capability evidence — `instrumented` adapters report
-every internal send through the host observer and are stopped
-before the excess send reaches the sender; `bounded` adapters
-declare a version-bound maximum internal requests per
-invocation and are admitted only when that guarantee fits the
-bound; opaque adapters (including the pinned Delegist binary,
-whose single subprocess invocation may contain many provider
-requests) refuse before launch (`fanout_unenforceable`). A
-declaration whose adapter version contradicts the admitted
+protected, version-bound capability evidence — `mediated`
+adapters expose a sender hook and receive only a narrow
+host-owned send capability (not the sender object or sink);
+each internal send is enforced before forwarding to a
+host-owned sink guard, so the excess send does not reach the
+sink. `bounded` adapters declare a version-bound maximum
+internal requests per invocation and are admitted only when
+that guarantee fits the bound. Observer-only/declaration-only
+adapters and opaque adapters (including the pinned Delegist
+binary, whose single subprocess invocation may contain many
+provider requests) refuse before launch (`fanout_unenforceable`).
+A declaration whose adapter version contradicts the admitted
 catalog version is treated as opaque. Durable accounting stays
 distinct: launches are attempts, invocations are adapter calls,
-and `internal_calls` records actual internal sends for
-instrumented adapters (invocations otherwise — never a
-fabricated internal count from a bound alone).
+and `internal_calls` records actual internal sends for mediated
+adapters (invocations otherwise — never a fabricated internal
+count from a bound alone).
 
 ## Final dispatch decision (P12-RM05-F)
 
