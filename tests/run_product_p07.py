@@ -190,6 +190,7 @@ def main(argv):
                     "target": {"repo": "factorist", "base_commit": base_commit},
                     "budget": {"cap": "25", "currency": "USD"},
                     "allowance_exempt": True,
+                    "route_authority": {"approved_account": "acct", "permitted_bindings": [{"resource": "A", "selector": "demo/m"}]},
                     "work_items": [
                         {"work_id": "W1", "title": "Implement", "depends_on": []},
                         {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},

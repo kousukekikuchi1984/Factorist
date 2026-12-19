@@ -264,6 +264,7 @@ class ExecutionTestCase(unittest.TestCase):
                 "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
                 "budget": {"cap": "25", "currency": "USD"},
                 "allowance_exempt": True,
+                "route_authority": {"approved_account": "acct", "permitted_bindings": [{"resource": "A", "selector": "demo/m"}]},
                 "work_items": [
                     {"work_id": "W1", "title": "Implement", "depends_on": []}
                 ],

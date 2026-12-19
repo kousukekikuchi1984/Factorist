@@ -16,8 +16,13 @@ or a merely present report, never implies independent acceptance.
 
 Trusted route policy (the approved plan's route authority) is the
 source of mandatory observation requirements. Selector proof is
-always mandatory. When route authority binds provider/account
-identity, provider/account observations are mandatory too.
+always mandatory. Provider/account observations are mandatory
+only when a permitted binding constrains that field (P12-RM02-F
+narrowing of the earlier any-bindings rule). `account` is not a
+permitted-binding field, so account observations are never
+binding-required; account is enforced via `approved_account`
+at admission/dispatch instead. provider is binding-required
+only when constrained.
 
 The pinned Delegist adapter does not emit provider/account
 observations (known adapter gap, synthetic/offline only). For a

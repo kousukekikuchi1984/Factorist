@@ -299,9 +299,14 @@ class AllowancePolicyBindingTest(VerificationTestCase):
         # The inherited revision's plan_digest equals the digest
         # approvals computes for the same declared terms (shared
         # plan_digest_material helper pins the coupling).
-        declared = compute_plan_digests(
-            {"plan_id": first_plan, **self._semantic(allowance_policy=self._policy(5))}
-        )
+        declared_semantic = self._semantic(allowance_policy=self._policy(5))
+        # P12-RM02-F: base revision carries a trusted route binding;
+        # the inherited revision carries it into the digest too.
+        declared_semantic["route_authority"] = {
+            "approved_account": "acct",
+            "permitted_bindings": [{"resource": "A", "selector": "demo/m"}],
+        }
+        declared = compute_plan_digests({"plan_id": first_plan, **declared_semantic})
         self.assertEqual(inherited["plan_digest"], declared["plan_digest"])
 
     def test_amend_omitting_allowance_under_changed_budget_rejected(self):

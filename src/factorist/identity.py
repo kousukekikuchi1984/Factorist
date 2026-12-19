@@ -61,8 +61,20 @@ def required_observations(route_policy=None):
         }
     bindings = route_policy.get("permitted_bindings")
     if isinstance(bindings, list) and bindings:
-        # A trusted route authority exists: provider/account are
-        # part of the route identity contract and must be proven.
+        # P12-RM02-F: provider/account observations are mandatory only
+        # when a permitted binding actually constrains that field.
+        # (Previously any non-empty bindings required both; that
+        # over-requirement made every authority-bound route hold
+        # under the pinned adapter. P12-RM07-F further validates
+        # this policy surface.)
+        required.discard("provider_observation")
+        required.discard("account_observation")
+        for binding in bindings:
+            if isinstance(binding, dict):
+                if "provider" in binding:
+                    required.add("provider_observation")
+                if "account" in binding:
+                    required.add("account_observation")
         return required
     # Policy object present but no binding constraints: selector only.
     required.discard("provider_observation")

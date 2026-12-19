@@ -419,7 +419,7 @@ class DocsTest(unittest.TestCase):
         text = read("docs/route-identity-checks.md")
         lowered = text.lower()
         for topic in [
-            "approved_account_missing",
+            "route_authority_missing",
             "binding_field_missing",
             "unsupported_binding",
             "account_mismatch",

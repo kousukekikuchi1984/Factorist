@@ -4140,6 +4140,17 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("plan was rejected", reason="plan_rejected"),
                 )
+            # P12-RM02-F (persistence boundary): direct store callers
+            # cannot record admissions without route authority either.
+            if plan["route_authority_json"] is None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "approved route authority is required for admission",
+                        reason="route_authority_missing",
+                    ),
+                )
             # P12-RM01-F (persistence boundary): direct store callers
             # cannot record admissions for legacy plans either.
             if plan["allowance_policy_json"] is None and not plan["allowance_exempt"]:
