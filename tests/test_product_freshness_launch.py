@@ -326,7 +326,7 @@ class FreshnessLaunchBoundaryTest(ExecutionTestCase):
                 "allocist_input": copy.deepcopy(FIXTURE),
                 "allowance_policy": policy,
                 "allowance_evidence": evidence,
-                "allowance_operation": {"operation_id": "op-rm03-1", "max_bound": 10},
+                "allowance_operation": {"operation_id": "op-rm03-1", "max_bound": 10, "request_bound": 100},
             },
             NOW,
         )

@@ -630,6 +630,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     patch_digest TEXT,
     patch_paths_json TEXT NOT NULL DEFAULT '[]',
     hold_reasons_json TEXT NOT NULL DEFAULT '[]',
+    internal_calls INTEGER,
     launched_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -888,6 +889,7 @@ class RequestStore:
         self._migrate_allowance_latches_columns()
         self._migrate_plans_route_columns()
         self._migrate_attempts_columns()
+        self._migrate_attempts_internal_calls()
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
@@ -895,6 +897,19 @@ class RequestStore:
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 20:
             self._conn.execute("PRAGMA user_version=20")
+
+    def _migrate_attempts_internal_calls(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(attempts)")
+        }
+        if columns and "internal_calls" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE attempts ADD COLUMN internal_calls INTEGER"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     def _migrate_attempts_columns(self):
         columns = {
@@ -1206,6 +1221,7 @@ class RequestStore:
                 "launched_by", "grant_id", "created_at", "finished_at",
                 "stop_requested_at", "containment_state", "inspection_json",
                 "disposition", "reconciled_at", "base_commit", "allowed_paths_json",
+                           "internal_calls",
             },
             "verifications": {
                 "verification_id", "attempt_id", "request_id", "plan_id",
@@ -4712,20 +4728,29 @@ class RequestStore:
             if row["state"] != "outstanding":
                 conn.execute("COMMIT")
                 return {"outcome": "deny", "reason": "reservation_not_outstanding", "projected": None}
-            if row["request_bound"] is not None:
-                if internal_calls is None:
-                    conn.execute("COMMIT")
-                    return {"outcome": "deny", "reason": "fanout_unbounded", "projected": None}
-                if not (
-                    isinstance(internal_calls, int)
-                    and not isinstance(internal_calls, bool)
-                    and 0 <= internal_calls <= 2**63 - 1
-                ):
-                    conn.execute("COMMIT")
-                    return {"outcome": "deny", "reason": "fanout_malformed", "projected": None}
-                if internal_calls > row["request_bound"]:
-                    conn.execute("COMMIT")
-                    return {"outcome": "deny", "reason": "fanout_exceeded", "projected": None}
+            # P12-RM06: caller-supplied internal_calls is advisory
+            # only. When supplied it must still be well-formed,
+            # but the enforceable bound is the reservation row's
+            # request_bound, enforced by the CountingSender at
+            # the adapter boundary — a low false estimate cannot
+            # relax it, and a high estimate cannot tighten it
+            # here. Omitted estimates are fine (sender counting
+            # is authoritative); malformed ones deny.
+            if internal_calls is not None and not (
+                isinstance(internal_calls, int)
+                and not isinstance(internal_calls, bool)
+                and 0 <= internal_calls <= 2**63 - 1
+            ):
+                conn.execute("COMMIT")
+                return {"outcome": "deny", "reason": "fanout_malformed", "projected": None}
+            if row["request_bound"] is None or row["request_bound"] <= 0:
+                # P12-RM06: a reservation without a proven bound is
+                # unknown fan-out; refuse before starting. (Legacy
+                # pre-RM06 rows stay held until reconciled/settled
+                # through their existing paths — the gate denies
+                # new dispatches only.)
+                conn.execute("COMMIT")
+                return {"outcome": "deny", "reason": "fanout_unbounded", "projected": None}
             windows = json.loads(row["windows_json"] or "[]")
             epoch_now = None
             if now is not None:
@@ -5577,6 +5602,55 @@ class RequestStore:
             "replayed": False,
         }
 
+    def record_sender_invocation(self, actor, attempt_id, count, now):
+        """Durably record a sender invocation count before crossing.
+
+        Called immediately before each adapter invocation through
+        CountingSender (via ExecutionService), so a crash between
+        authorization and send leaves a durable marker instead of
+        an ambiguous NULL. Idempotent-max: never decreases.
+        """
+        if not (
+            isinstance(count, int)
+            and not isinstance(count, bool)
+            and 0 <= count <= 2**63 - 1
+        ):
+            raise InvalidPayload("sender count must be a non-negative integer")
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT internal_calls, product_id FROM attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"attempt:{attempt_id}", now,
+                    NotFound(f"attempt {attempt_id} not found"),
+                )
+            try:
+                authorize(actor, "execute", row["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise self._deny(actor, f"attempt:{attempt_id}", now, exc) from exc
+            current = row["internal_calls"]
+            value = count if current is None else max(int(current), count)
+            conn.execute(
+                "UPDATE attempts SET internal_calls = ? WHERE attempt_id = ?",
+                (value, attempt_id),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return value
+
     def classify_attempt(self, actor, attempt_id, classification, now, reason=None):
         """Record the classified outcome; intent state follows the attempt."""
         try:
@@ -5605,11 +5679,32 @@ class RequestStore:
                     InvalidPayload(f"attempt {attempt_id} already classified as {row['state']}"),
                 )
             new_state = classification["state"]
+            internal_calls = classification.get("internal_calls")
+            if internal_calls is not None and not (
+                isinstance(internal_calls, int)
+                and not isinstance(internal_calls, bool)
+                and 0 <= internal_calls <= 2**63 - 1
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"attempt:{attempt_id}", now,
+                    InvalidPayload("classification.internal_calls must be a non-negative integer"),
+                )
+            if internal_calls is None:
+                internal_calls = row["internal_calls"]
+            elif row["internal_calls"] is not None:
+                # Never lower a durable pre-send marker.
+                internal_calls = max(int(internal_calls), int(row["internal_calls"]))
+            if internal_calls is None:
+                internal_calls = row["internal_calls"]
+            elif row["internal_calls"] is not None:
+                # Never lower a durable pre-send marker.
+                internal_calls = max(int(internal_calls), int(row["internal_calls"]))
             conn.execute(
                 "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
                 " adapter_exit = ?, receipt_digest = ?, report_ref = ?, report_digest = ?,"
                 " identity_evidence = ?, tree_digest_after = ?, patch_digest = ?,"
-                " patch_paths_json = ?, hold_reasons_json = ?, finished_at = ?"
+                " patch_paths_json = ?, hold_reasons_json = ?, internal_calls = ?, finished_at = ?"
                 " WHERE attempt_id = ?",
                 (
                     new_state, classification.get("receipt_status"),
@@ -5619,6 +5714,7 @@ class RequestStore:
                     classification.get("tree_digest_after"), classification.get("patch_digest"),
                     json.dumps(classification.get("patch_paths") or [], sort_keys=True),
                     json.dumps(classification.get("hold_reasons") or [], sort_keys=True),
+                    internal_calls,
                     now_s, attempt_id,
                 ),
             )

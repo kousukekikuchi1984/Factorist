@@ -483,41 +483,34 @@ class AdmissionService:
                         reason="unknown_maximum_cost",
                     ),
                 )
-            # P12-P fan-out: when the policy caps internal calls per
-            # operation, the operation must declare a proven bound
-            # within the cap; unbounded fan-out refuses the route.
+            # P12-P/RM06 fan-out: every allowance operation must
+            # declare a proven request bound. When the policy caps
+            # internal calls, the bound must also fit the cap;
+            # without a policy cap the declared bound itself is
+            # the independently enforceable maximum. Unknown or
+            # unbounded fan-out refuses the route before routing.
             request_bound = operation.get("request_bound")
-            if policy.get("max_requests_per_operation") is not None:
-                if not (
-                    isinstance(request_bound, int)
-                    and not isinstance(request_bound, bool)
-                    and 0 <= request_bound <= 2**63 - 1
-                ):
-                    raise _deny(
-                        self.store, actor, command_id, now,
-                        AdmissionDenied(
-                            "operation fan-out bound is required by policy",
-                            reason="fanout_unbounded",
-                        ),
-                    )
-                if request_bound > policy["max_requests_per_operation"]:
-                    raise _deny(
-                        self.store, actor, command_id, now,
-                        AdmissionDenied(
-                            "operation fan-out bound exceeds policy cap",
-                            reason="request_bound_exceeded",
-                        ),
-                    )
-            elif request_bound is not None and not (
+            if not (
                 isinstance(request_bound, int)
                 and not isinstance(request_bound, bool)
-                and 0 <= request_bound <= 2**63 - 1
+                and 1 <= request_bound <= 2**63 - 1
             ):
                 raise _deny(
                     self.store, actor, command_id, now,
                     AdmissionDenied(
-                        "operation fan-out bound is malformed",
+                        "operation fan-out bound is required",
                         reason="fanout_unbounded",
+                    ),
+                )
+            if (
+                policy.get("max_requests_per_operation") is not None
+                and request_bound > policy["max_requests_per_operation"]
+            ):
+                raise _deny(
+                    self.store, actor, command_id, now,
+                    AdmissionDenied(
+                        "operation fan-out bound exceeds policy cap",
+                        reason="request_bound_exceeded",
                     ),
                 )
             if self.store.get_allowance_reservation(policy["allowance_key"], operation_id) is not None:

@@ -155,7 +155,7 @@ class AllowancePauseTest(VerificationTestCase):
                 "required_account": "acct",
                 "allocist_input": copy.deepcopy(FIXTURE),
                 "allowance_evidence": self._evidence(),
-                "allowance_operation": {"operation_id": operation_id, "max_bound": max_bound},
+                "allowance_operation": {"operation_id": operation_id, "max_bound": max_bound, "request_bound": 100},
             },
             NOW,
         )
@@ -353,7 +353,7 @@ class AllowancePauseTest(VerificationTestCase):
                     "required_account": "acct",
                     "allocist_input": copy.deepcopy(FIXTURE),
                     "allowance_evidence": self._evidence(),
-                    "allowance_operation": {"operation_id": "op-restart", "max_bound": 1},
+                    "allowance_operation": {"operation_id": "op-restart", "max_bound": 1, "request_bound": 100},
                 },
                 NOW,
             )
@@ -396,7 +396,7 @@ class AllowancePauseTest(VerificationTestCase):
                     "required_account": "acct",
                     "allocist_input": copy.deepcopy(FIXTURE),
                     "allowance_evidence": self._evidence(),
-                    "allowance_operation": {"operation_id": operation_id, "max_bound": 80},
+                    "allowance_operation": {"operation_id": operation_id, "max_bound": 80, "request_bound": 100},
                 }
                 barrier.wait(timeout=10)
                 result = service.admit(actor, command_id, payload, NOW)

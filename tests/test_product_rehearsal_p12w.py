@@ -169,6 +169,7 @@ class P12WRehearsalTest(VerificationTestCase):
                 "allowance_operation": {
                     "operation_id": "op-rehearsal-1",
                     "max_bound": max_bound,
+                    "request_bound": 100,
                 },
             },
             NOW,
