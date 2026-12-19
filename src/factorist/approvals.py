@@ -61,9 +61,12 @@ def validate_semantic(semantic):
     for field in ("cap", "currency"):
         if not (isinstance(budget.get(field), str) and budget[field].strip()):
             raise InvalidPayload(f"semantic.budget.{field} is required")
-    # P12-RM01: allowance policy is bound by plan approval, or the
-    # plan explicitly records an authorized exemption. Both, or a
-    # non-bool exemption flag, is ambiguous and fails closed.
+    # P12-RM01/RM01-F: allowance policy is bound by plan approval, or
+    # the plan explicitly records an authorized exemption. Both, or a
+    # non-bool exemption flag, is ambiguous and fails closed. Neither
+    # is legacy-only and is rejected at creation/amendment resolution
+    # (see create_plan and store amend resolution); compute_plan_digests
+    # remains a pure digest helper so budget digests can be derived.
     has_policy = semantic.get("allowance_policy") is not None
     exempt = semantic.get("allowance_exempt", False)
     if not isinstance(exempt, bool):
@@ -211,6 +214,14 @@ class ApprovalService:
 
     def create_plan(self, actor, command_id, semantic, now, reason=None):
         validate_semantic(semantic)
+        # P12-RM01-F: new plan revisions must carry an explicit
+        # approved allowance policy or an explicit approved exemption.
+        # Missing fields never infer exemption, and a caller-supplied
+        # policy at admission cannot substitute for this approval.
+        if semantic.get("allowance_policy") is None and not semantic.get("allowance_exempt"):
+            raise InvalidPayload(
+                "semantic.allowance_policy or semantic.allowance_exempt=true is required"
+            )
         self._check_spec_drift(semantic)
         payload = {
             "request_id": semantic["request_id"],

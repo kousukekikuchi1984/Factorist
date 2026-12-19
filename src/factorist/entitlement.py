@@ -7,8 +7,8 @@ P12-RM01 the canonical policy itself is persisted on the
 approved plan revision (schema v19) and is authoritative at
 admission: payload restatements must match it exactly, and
 evidence for the stored terms is required before routing.
-Legacy plans without a stored policy keep the earlier
-payload-bound path. This module is a pure decision helper —
+Legacy plans without a stored policy or explicit exemption
+are historical only (P12-RM01-F); admission/dispatch deny them. This module is a pure decision helper —
 it performs no I/O, knows no provider semantics, and never
 infers consumption from tokens, names, or charge labels.
 Allocist remains the recommender and is not consulted here.

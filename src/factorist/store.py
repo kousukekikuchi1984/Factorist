@@ -3160,6 +3160,13 @@ class RequestStore:
                     raise InvalidPayload(f"payload.{field} must be a non-empty string")
             self._validate_reason(reason)
             digests = self._plan_digests(payload)
+            # P12-RM01-F (persistence boundary): creation requires resolved
+            # explicit authorization; omitted/partial terms failing closed
+            # here also cover direct store callers bypassing ApprovalService.
+            if digests["allowance_policy_json"] is None and not digests["allowance_exempt"]:
+                raise InvalidPayload(
+                    "plan creation requires an approved allowance policy or explicit exemption"
+                )
             work_items = self._validate_work_items(payload.get("work_items"))
             authorize(actor, "create_plan", payload.get("product_id"), now)
         except StoreError as exc:
@@ -3589,6 +3596,14 @@ class RequestStore:
             # inherits the base revision's policy/exemption while
             # the budget revision is unchanged; dropping them
             # silently (or under a changed budget) is rejected.
+            if digests.get("allowance_omitted") and not (
+                base["allowance_policy_json"] is not None or base["allowance_exempt"]
+            ):
+                # P12-RM01-F: a legacy base cannot be inherited into new
+                # work; require an explicit fresh declaration.
+                raise InvalidPayload(
+                    "amend must declare an approved allowance policy or explicit exemption"
+                )
             if digests.get("allowance_omitted") and (
                 base["allowance_policy_json"] is not None or base["allowance_exempt"]
             ):
@@ -3616,6 +3631,10 @@ class RequestStore:
                     },
                     digests["allowance_policy_digest"],
                     bool(digests["allowance_exempt"]),
+                )
+            if not digests.get("allowance_omitted") and digests.get("allowance_policy_json") is None and not digests.get("allowance_exempt"):
+                raise InvalidPayload(
+                    "amend must declare an approved allowance policy or explicit exemption"
                 )
             # P12-RM02: route authority inherits on omitted amend
             # (same budget-digest guard); a newly declared authority
@@ -4120,6 +4139,17 @@ class RequestStore:
                 raise self._deny(
                     actor, command_id, now,
                     AdmissionDenied("plan was rejected", reason="plan_rejected"),
+                )
+            # P12-RM01-F (persistence boundary): direct store callers
+            # cannot record admissions for legacy plans either.
+            if plan["allowance_policy_json"] is None and not plan["allowance_exempt"]:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "plan carries no approved allowance policy or explicit exemption",
+                        reason="allowance_authorization_missing",
+                    ),
                 )
             existing_attempt = conn.execute(
                 "SELECT disposition FROM attempts WHERE plan_id = ? AND work_id = ?"
@@ -4707,6 +4737,21 @@ class RequestStore:
         reservation return allow without a write transaction.
         """
         conn = self._conn
+        # P12-RM01-F (dispatch boundary): a legacy plan with neither a
+        # stored policy nor an explicit exemption denies even on the
+        # no-reservation fast path. Caller-supplied estimates/policies
+        # cannot substitute for plan approval.
+        if admission_id is not None:
+            _adm = conn.execute(
+                "SELECT plan_id FROM admissions WHERE admission_id = ?", (admission_id,)
+            ).fetchone()
+            if _adm is not None:
+                _plan = conn.execute(
+                    "SELECT allowance_policy_json, allowance_exempt FROM plans WHERE plan_id = ?",
+                    (_adm["plan_id"],),
+                ).fetchone()
+                if _plan is not None and _plan["allowance_policy_json"] is None and not _plan["allowance_exempt"]:
+                    return {"outcome": "deny", "reason": "allowance_authorization_missing", "projected": None}
         probe = conn.execute(
             "SELECT reservation_id FROM allowance_reservations WHERE admission_id = ?",
             (admission_id,),

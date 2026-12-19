@@ -6,6 +6,7 @@ policies/evidence only.
 """
 
 import copy
+import hashlib
 import sys
 import threading
 import unittest
@@ -33,6 +34,79 @@ def fresh_doc(evaluated=1767225000, expires=1767228600):
 
 
 class AllowanceReservationTest(AdmissionTestCase):
+    def setUp(self):
+        super().setUp()
+        self._rev_counter = 0
+        self._policy_lock = threading.Lock()
+
+    def _ensure_stored_policy(self, policy):
+        # P12-RM01-F: payload policy cannot substitute for plan approval.
+        # Amend+approve a revision carrying this exact policy once.
+        from factorist.approvals import compute_plan_digests, canonical_policy_digest
+        from factorist.entitlement import normalize_allowance_policy
+
+        plan = self.store.get_plan(self.actor(), self.plan["plan_id"], NOW)
+        try:
+            normalized = normalize_allowance_policy(
+                policy,
+                approved_budget_digest=plan["budget_digest"],
+                approved_currency=policy.get("currency") or plan.get("allowance_policy", {}).get("currency") if plan.get("allowance_policy") else policy.get("currency"),
+            )
+            want = canonical_policy_digest(normalized)
+        except Exception:
+            want = None
+        if want is not None and plan.get("allowance_policy_digest") == want:
+            return self.plan["plan_id"]
+        with self._policy_lock:
+            plan = self.store.get_plan(self.actor(), self.plan["plan_id"], NOW)
+            if want is not None and plan.get("allowance_policy_digest") == want:
+                return self.plan["plan_id"]
+            self._rev_counter += 1
+            n = self._rev_counter
+            semantic = {
+                "request_id": "R1",
+                "product_id": "factorist",
+                "mode": "supervised",
+                "requirements": ["Reviewers need compact commit display"],
+                "specification_refs": [
+                    {
+                        "source_id": "manifest-rule",
+                        "revision": 1,
+                        "digest": hashlib.sha256(b"rule").hexdigest(),
+                    }
+                ],
+                "criteria": ["summary output stable", "storage unchanged"],
+                "target": {"repo": "factorist", "base_commit": "57adbdc6992ee321625d9e90100f99367bf7f61c"},
+                "budget": {"cap": "25", "currency": "USD"},
+                "allowance_policy": policy,
+                "work_items": [
+                    {"work_id": "W1", "title": "Freeze oracle", "depends_on": []},
+                    {"work_id": "W2", "title": "Implement", "depends_on": ["W1"]},
+                ],
+            }
+            amended = self.approvals.amend_plan(
+                self.actor("os:carol"), f"cmd-amend-rsv-{n}",
+                {"plan_id": self.plan["plan_id"], **semantic}, NOW,
+            )
+            plan_id = amended["plan_id"]
+            self.plan = {"plan_id": plan_id}
+            self.approvals.approve_requirement(
+                self.actor("os:paula"), f"cmd-req-rsv-{n}", plan_id, NOW
+            )
+            self.approvals.approve_plan(
+                self.actor("os:leo"), f"cmd-planok-rsv-{n}", plan_id, NOW
+            )
+            self.approvals.approve_run(
+                self.actor("os:olga"), f"cmd-run-w1-rsv-{n}", plan_id, "W1", NOW
+            )
+            self.approvals.record_work_pass(
+                self.actor("os:olga"), f"cmd-pass-w1-rsv-{n}", plan_id, "W1", NOW
+            )
+            self.approvals.approve_run(
+                self.actor("os:olga"), f"cmd-run-w2-rsv-{n}", plan_id, "W2", NOW
+            )
+            return plan_id
+
     def policy(self, **overrides):
         base = {
             "mode": "windowed",
@@ -69,6 +143,8 @@ class AllowanceReservationTest(AdmissionTestCase):
         return base
 
     def admit_with_reservation(self, command_id="cmd-rsv-1", operation_id="op-1", max_bound=10, work_id="W2", policy=None, doc=None, now=NOW, request_bound=None):
+        policy = policy or self.policy()
+        self._ensure_stored_policy(policy)
         operation = {"operation_id": operation_id, "max_bound": max_bound}
         # Default proven fan-out bound (RM06 requires one for every
         # allowance operation); explicit request_bound overrides,
@@ -81,7 +157,7 @@ class AllowanceReservationTest(AdmissionTestCase):
         payload = self.admit_payload(
             work_id=work_id,
             required_account="acct",
-            allowance_policy=policy or self.policy(),
+            allowance_policy=policy,
             allowance_evidence=self.evidence(),
             allowance_operation=operation,
         )
@@ -288,6 +364,7 @@ class AllowanceReservationTest(AdmissionTestCase):
         self.assertEqual(gate["reason"], "threshold_pause")
 
     def test_unknown_max_bound_denies_before_routing(self):
+        self._ensure_stored_policy(self.policy())
         payload = self.admit_payload(
             required_account="acct",
             allowance_policy=self.policy(),
@@ -431,6 +508,7 @@ class AllowanceReservationTest(AdmissionTestCase):
         service = AdmissionService(
             hooked, self.fake, CATALOG, max_snapshot_age_seconds=3600
         )
+        self._ensure_stored_policy(self.policy())
         payload = self.admit_payload(
             required_account="acct",
             allowance_policy=self.policy(),
@@ -548,6 +626,7 @@ class AllowanceReservationTest(AdmissionTestCase):
                 allowance_operation={"operation_id": operation_id, "max_bound": 60, "request_bound": 100},
             )
 
+        self._ensure_stored_policy(self.policy())
         barrier = threading.Barrier(2)
 
         def claim(command_id, payload):

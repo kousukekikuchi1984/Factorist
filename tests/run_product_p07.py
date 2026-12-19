@@ -189,6 +189,7 @@ def main(argv):
                     "criteria": ["summary stable"],
                     "target": {"repo": "factorist", "base_commit": base_commit},
                     "budget": {"cap": "25", "currency": "USD"},
+                    "allowance_exempt": True,
                     "work_items": [
                         {"work_id": "W1", "title": "Implement", "depends_on": []},
                         {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},

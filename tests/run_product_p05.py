@@ -155,6 +155,7 @@ def main(argv):
                     "base_commit": "57adbdc6992ee321625d9e90100f99367bf7f61c",
                 },
                 "budget": {"cap": "25", "currency": "USD"},
+                "allowance_exempt": True,
                 "work_items": [
                     {"work_id": "W1", "title": "Freeze oracle", "depends_on": []},
                     {"work_id": "W2", "title": "Implement", "depends_on": ["W1"]},
