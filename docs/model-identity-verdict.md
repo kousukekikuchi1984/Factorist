@@ -26,9 +26,11 @@ only when constrained.
 
 The pinned Delegist adapter does not emit provider/account
 observations (known adapter gap, synthetic/offline only). For a
-route whose trusted policy requires them, execution rejects before
-launch with `identity_proof_unsupported` (no workspace, no sender
-invocation, no uncertain charge). Missing required observations are
+route whose trusted policy requires them, execution classifies
+the prepared attempt held with `identity_proof_unsupported`
+before sender invocation (prepared workspace/attempt exist; no
+sender call, no uncertain charge, and the held attempt remains
+reconcilable via verified `never_started`). Missing required observations are
 reported as `*_observation_missing` or
 `*_observation_unsupported_by_adapter` (insufficient evidence),
 never inferred from admission claims and never treated as

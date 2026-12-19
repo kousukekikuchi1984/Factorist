@@ -274,6 +274,14 @@ def validate_route_authority(authority):
     """
     if not isinstance(authority, dict):
         raise InvalidPayload("route_authority must be an object")
+    # P12-RM07-F: only the two protected fields are permitted at the
+    # top level. Unvalidated policy surfaces (e.g. a caller-supplied
+    # required_observations override) are rejected, never honored.
+    unknown_top = sorted(set(authority) - {"approved_account", "permitted_bindings"})
+    if unknown_top:
+        raise InvalidPayload(
+            "route_authority has unknown fields: " + ", ".join(unknown_top)
+        )
     account = authority.get("approved_account")
     if not (isinstance(account, str) and account.strip()):
         raise InvalidPayload("route_authority.approved_account is required")
