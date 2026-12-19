@@ -3,7 +3,7 @@
 Basis: managing revision `116b955c3b8da927e37b8e164410a8b12a09f8ee`
 (P12-G merged). This turns divergences D1–D3 from
 [evidence rules](evidence-rules.md) into a testable contract,
-implemented in admission by P12-M and hardened in P12-RM01/RM02
+implemented in admission by P12-M and hardened in P12-RM01/RM02/RM02-F
 (schema v19/v20: plan-bound allowance policy and route
 authority; see the RM02 note below), against
 `src/factorist/admission.py` today and the pinned Allocist
@@ -139,8 +139,9 @@ input-agent, missing discovery), observation-only selection
 (both flags), incomplete discovery, non-list advertised list,
 selector not advertised, missing catalog entry, a blank binding
 field, and one multi-mismatch case (account + provider + model +
-adapter version) whose primary reason is `account_mismatch`
-with all four reasons reported in order. (The catalog-selector
+adapter version) whose primary reason is `unapproved_account`
+(binding account differs from stored authority) with all five
+reasons reported in order. (The catalog-selector
 case necessarily moves selector, resource selector, and
 advertised together to isolate the catalog check.)
 
@@ -161,7 +162,7 @@ freshness/selection/advertised checks — every denial reserves
 nothing and falls back to nothing, so overlapping mismatches
 deny under the first applicable product reason. The earlier characterization tests
 were updated in the same change to assert these denials
-(`test_absent_required_account_denied_before_routing`,
+(`test_absent_hint_uses_trusted_binding`,
 `test_binding_mismatches_denied_account_first`,
 `test_provider_model_profile_resource_account_mismatches_denied`,
 `test_resource_selector_mismatch_denied`,
@@ -189,7 +190,12 @@ authority deny at admission (`route_authority_missing`) and hold
 at dispatch; amends omitting the authority inherit it under an
 unchanged budget digest and must restate it under a changed
 budget. Dispatch revalidates digest, approved account, and
-constrained binding fields against the admission.
+constrained binding fields against the admission. Permitted
+bindings are conjunctive partial constraints: fields a binding
+omits are unconstrained by that entry (other admission checks
+still apply); `account` is not a binding field, so account
+identity is enforced via `approved_account`, not an
+account-observation requirement through bindings.
 
 ## Still unverified
 

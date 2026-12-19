@@ -60,7 +60,7 @@ unverified by design.
 
 | ID | Divergence | Product check (primary tests) | Class | Remaining external dependency |
 | --- | --- | --- | --- | --- |
-| D1 | Approved account optional | `test_product_admission.py` / `test_product_route_binding_dispatch.py` (`route_authority_missing` before routing, P12-RM02-F) | product check | Operator supplies the approved account reference per run |
+| D1 | Approved account optional | `test_product_admission.py` / `test_product_route_binding_dispatch.py` (`route_authority_missing` before routing, P12-RM02-F) | product check | Approved account is bound once on the plan revision (operator-approved) |
 | D2 | Binding vs resource document | `test_product_admission.py`, `test_route_identity.py` | product check over Allocist reference output | Real Allocist routing output equality in live runs |
 | D3 | Adapter version/profile consistency | `test_product_admission.py`, `test_route_identity.py` | product check | Real discovery adapter behavior |
 | D4 | Report presence ≠ identity | `test_model_identity_verdict.py`, `test_product_execution.py`, `test_product_rehearsal_p12w.py` (identity present; substitution held) | product check over Delegist reference reports | Provider/account observations are unavailable in pinned reports (advisory only) |

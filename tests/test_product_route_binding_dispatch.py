@@ -264,15 +264,21 @@ class RouteBindingDispatchTest(VerificationTestCase):
             self.actor("os:olga"), "cmd-admit-rm02f-replay", payload, NOW,
         )
         self.assertTrue(replayed.get("replayed"), replayed)
-        reopened = __import__("factorist.store", fromlist=["RequestStore"]).RequestStore(self.db)
+        # Restart: a fresh store+execution service on the same DB
+        # still holds at dispatch (route authority rechecked there;
+        # the allowance gate itself has no route check).
+        from factorist.execution import ExecutionService
+        from factorist.store import RequestStore
+
+        reopened = RequestStore(self.db)
         self.addCleanup(reopened.close)
-        gate = reopened.allowance_dispatch_gate(
-            self.actor("os:olga"), admitted["admission_id"], now=NOW
+        restarted_execution = ExecutionService(
+            reopened, self.fake, self.target, self.adapter_path,
+            Path(self.tmp.name) / "workspaces-restart-rm02f",
+            max_snapshot_age_seconds=3600,
         )
-        # Gate allowance path is exempt (no reservation); route hold
-        # is at execution. Execute must hold with zero sends.
         before = self.fake.calls
-        outcome = self.execution.execute(
+        outcome = restarted_execution.execute(
             self.actor("os:olga"), "cmd-exec-rm02f-replay",
             self._execute_payload(admitted, plan_id), NOW,
         )

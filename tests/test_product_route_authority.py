@@ -164,7 +164,7 @@ class RouteAuthorityTest(VerificationTestCase):
 
     def test_omitted_required_account_uses_stored_authority(self):
         self._amend_and_approve(self._authority())
-        # Legacy plans deny omitted account (approved_account_missing);
+        # Legacy plans deny without authority (route_authority_missing);
         # stored authority plans resolve it from approval instead.
         outcome = self._admit(command_id="cmd-admit-omit-acct", omit_account=True)
         self.assertTrue(outcome["admitted"], outcome)

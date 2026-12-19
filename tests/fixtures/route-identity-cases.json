@@ -75,6 +75,16 @@
       }
     },
     {
+      "id": "hint_absent_with_authority_admits",
+      "overrides": {
+        "required_account": null
+      },
+      "expected": {
+        "outcome": "admit_candidate",
+        "reasons": []
+      }
+    },
+    {
       "id": "approved_account_blank",
       "overrides": {
         "required_account": " ",

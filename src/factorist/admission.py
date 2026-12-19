@@ -735,8 +735,6 @@ class AdmissionService:
                 deny_reason = "resource_identity_mismatch"
             elif resource_doc.get("agent") != binding.get("agent"):
                 deny_reason = "resource_identity_mismatch"
-            elif stored_authority is not None and binding.get("account") != required_account:
-                deny_reason = "unapproved_account"
             elif binding.get("account") != resource_doc.get("account"):
                 deny_reason = "account_mismatch"
             elif binding.get("provider") != resource_doc.get("provider"):
