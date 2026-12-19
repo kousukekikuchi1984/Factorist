@@ -98,9 +98,11 @@ class CapacityWindowsTest(VerificationTestCase):
             "unit": "request",
             "coverage": "whole_attempt",
             "source_kind": "provider_entitlement",
+            "identity": "synthetic-observer-1",
             "observed_at": "2025-12-31T00:00:00Z",
             "expires_at": "2027-01-01T00:00:00Z",
             "other_consumption": other,
+            "covers_all_windows": True,
         }
 
     def _amend_and_approve(self, policy):

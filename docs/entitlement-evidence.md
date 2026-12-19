@@ -54,6 +54,25 @@ One entitlement observation is a record with these fields
 [allowance reservation](allowance-reservation.md)), `observation_only`, or `none`. Only the first two can support a `verified_zero`/`measurable_complete` outcome. The enum names the claimed level; real admissibility additionally requires its evidence record — a provider-side limit observation for `provider_enforced`, live reservation records for `host_reserved` — an asserted label alone is not evidence |
 | `charge` | Separate charge observation, if any | Recorded alongside, never merged: `{value, currency, status}`; its source and window are recorded with any real charge observation |
 
+## Per-window attribution (P12-AC04)
+
+When a policy has multiple applicable windows, each active window needs
+independent trusted attribution: identity, coverage (`whole_attempt`), unit,
+usage (`value` and, for shared allowances, `other_consumption`), and cutoff
+(`observed_at`, with `expires_at`). Missing/stale/ambiguous attribution denies.
+
+Evidence may provide this as `per_window` observations keyed by window key (or
+list entries with `window_key`). A shared aggregate may be used only when it
+explicitly proves coverage for each affected window (`covers_all_windows: true`
+or `covers_windows` listing every applicable window key) and the same
+observation is valid inside each window.
+
+Single-window legacy evidence remains accepted when its attribution is
+self-contained (the existing single-observation shape).
+
+Dispatch rechecks stored per-window coverage/expiry/cutoff before
+launch/reconciliation transitions that rely on the reservation.
+
 ## Outcome and reason taxonomy
 
 The reference classifier evaluates one case at a synthetic
