@@ -4648,27 +4648,49 @@ class RequestStore:
                 # the settlement instant (updated_at), so a
                 # post-rollover settlement lands in the current
                 # period of every reserved rolling chain.
-                from .freshness import to_epoch as _settled_epoch
+                # Do not also credit by instant when settled_window_key
+                # is already an explicit aligned period of this chain
+                # (prevents double-counting across windows).
+                settled_key = row["settled_window_key"]
+                settled_key_is_chain_period = False
+                if settled_key:
+                    try:
+                        sk_start, sk_end = [int(x) for x in str(settled_key).split(":", 1)]
+                    except Exception:
+                        sk_start = sk_end = None
+                    if sk_start is not None:
+                        for entry in entries:
+                            if entry.get("kind") != "rolling":
+                                continue
+                            try:
+                                start0 = int(entry["start"]); duration = int(entry["end"]) - start0
+                            except Exception:
+                                continue
+                            if duration > 0 and sk_end - sk_start == duration and sk_start >= start0 and (sk_start - start0) % duration == 0:
+                                settled_key_is_chain_period = True
+                                break
+                if not settled_key_is_chain_period:
+                    from .freshness import to_epoch as _settled_epoch
 
-                settled_epoch = _settled_epoch(row["updated_at"])
-                if settled_epoch is not None:
-                    for entry in entries:
-                        if entry.get("kind") != "rolling":
-                            continue
-                        try:
-                            start0 = int(entry["start"])
-                            duration = int(entry["end"]) - start0
-                            target_start = int(str(window_key).split(":")[0])
-                            target_end = int(str(window_key).split(":")[1])
-                        except (KeyError, TypeError, ValueError, IndexError):
-                            continue
-                        if duration <= 0 or settled_epoch < start0:
-                            continue
-                        offset = int((settled_epoch - start0) // duration)
-                        period_start = start0 + offset * duration
-                        if target_start == period_start and target_end - target_start == duration:
-                            credited = True
-                            break
+                    settled_epoch = _settled_epoch(row["updated_at"])
+                    if settled_epoch is not None:
+                        for entry in entries:
+                            if entry.get("kind") != "rolling":
+                                continue
+                            try:
+                                start0 = int(entry["start"])
+                                duration = int(entry["end"]) - start0
+                                target_start = int(str(window_key).split(":")[0])
+                                target_end = int(str(window_key).split(":")[1])
+                            except (KeyError, TypeError, ValueError, IndexError):
+                                continue
+                            if duration <= 0 or settled_epoch < start0:
+                                continue
+                            offset = int((settled_epoch - start0) // duration)
+                            period_start = start0 + offset * duration
+                            if target_start == period_start and target_end - target_start == duration:
+                                credited = True
+                                break
             if credited:
                 # P12-RM04-F exactly-once: settlements strictly before
                 # the external observation cutoff are already included
@@ -5076,6 +5098,11 @@ class RequestStore:
                 has_obs = bool(row["window_observations_json"]) if "window_observations_json" in row.keys() else False
                 multi_window = len(windows) > 1
                 if has_obs and obs is None:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
+                # P12-AC05: legacy multi-window rows with an ambiguous old aggregate
+                # (no per-window observations) get no new dispatch rights.
+                if multi_window and not has_obs:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
                 if has_obs and obs is not None:
