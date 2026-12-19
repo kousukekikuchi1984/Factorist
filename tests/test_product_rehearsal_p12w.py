@@ -168,7 +168,7 @@ class P12WRehearsalTest(VerificationTestCase):
             "coverage": "whole_attempt",
             "source_kind": "provider_entitlement",
             "observed_at": "2025-12-31T00:00:00Z",
-            "expires_at": "2027-01-01T00:00:00Z",
+            "expires_at": "2026-01-01T23:00:00Z",  # P12-RM11: within 24h synthetic ceiling
             "other_consumption": 0,
         }
         admitted = self.admission.admit(
@@ -334,7 +334,7 @@ class P12WRehearsalTest(VerificationTestCase):
                 "snapshot_id": snapshot["snapshot_id"],
                 "digest": snapshot["digest"],
                 "recipient_principal_id": "reader",
-                "expires_at": "2027-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T23:00:00Z",  # P12-RM11: within 24h synthetic ceiling
             },
             NOW,
         )
@@ -433,9 +433,30 @@ class P12WRehearsalTest(VerificationTestCase):
                 "snapshot_id": snapshot["snapshot_id"],
                 "digest": snapshot["digest"],
                 "recipient_principal_id": "reader",
-                "expires_at": "2027-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T23:00:00Z",  # P12-RM11: within 24h synthetic ceiling
             },
             NOW,
+        )
+        # P12-RM11 (#107): artifact acceptance does NOT end handoff
+        # read access. (Old behavior: acceptance => evaluation_complete
+        # denial.) New behavior: a separate owner evaluation-complete
+        # decision is required.
+        response = self._mcp_read(
+            self._mcp_adapter(store=reopened), snapshot["snapshot_id"]
+        )
+        self.assertEqual(response["result"]["content"][0]["type"], "text")
+        handoff_reopened.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-eval-complete-rehearsal",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 2,
+                "decision": "evaluation_complete",
+            },
+            NOW,
+            "Evaluation completed after accepted artifact handoff",
         )
         response = self._mcp_read(
             self._mcp_adapter(store=reopened), snapshot["snapshot_id"]

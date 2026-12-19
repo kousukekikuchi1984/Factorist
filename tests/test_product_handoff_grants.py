@@ -16,7 +16,7 @@ from factorist.handoff import HandoffService  # noqa: E402
 from factorist.store import AdmissionDenied, ChangedPayload, Forbidden, InvalidPayload  # noqa: E402
 from test_product_verification import NOW, VerificationTestCase, patched_validator  # noqa: E402
 
-EXPIRES = "2027-01-01T00:00:00Z"
+EXPIRES = "2026-01-01T23:00:00Z"  # within 24h of NOW (P12-RM11)
 
 
 class HandoffGrantTest(VerificationTestCase):
@@ -115,24 +115,50 @@ class HandoffGrantTest(VerificationTestCase):
 
     def test_exact_expiry_denies(self):
         _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
-        self._issue(snapshot, expires="2026-06-01T00:00:00Z")
+        # P12-RM11: grant must be within 24h ceiling; exact expiry still denies.
+        self._issue(snapshot, expires="2026-01-01T12:00:00Z")
         with self.assertRaises(AdmissionDenied) as ctx:
             self.handoff.read_granted(
-                self.actor("os:reader"), snapshot["snapshot_id"], "2026-06-01T00:00:00Z"
+                self.actor("os:reader"), snapshot["snapshot_id"], "2026-01-01T12:00:00Z"
             )
         self.assertEqual(ctx.exception.fields["reason"], "grant_expired")
 
     def test_evaluation_completion_ends_access(self):
+        # P12-RM11 (#107): evaluation completion is independent of
+        # artifact acceptance. Old behavior: acceptance ended read
+        # access (reason evaluation_complete). New behavior:
+        # acceptance does NOT end read access; a separate owner
+        # decision (evaluation_complete) for the named reader and
+        # exact snapshot ends it.
         outcome, verification, snapshot, _approval = self._approved_snapshot(accept=False)
         self._issue(snapshot)
         read = self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
         self.assertEqual(read["digest"], snapshot["digest"])
+        # Artifact acceptance does not end handoff read access.
         self.acceptance.accept_and_sync(
             self.actor("os:rhea"),
             "cmd-accept-u-complete",
             outcome["attempt_id"],
             verification["verification_id"],
             NOW,
+        )
+        read_after_accept = self.handoff.read_granted(
+            self.actor("os:reader"), snapshot["snapshot_id"], NOW
+        )
+        self.assertEqual(read_after_accept["digest"], snapshot["digest"])
+        # Separate owner evaluation-complete decision ends access.
+        self.handoff.decide_snapshot(
+            self.actor("os:owner"),
+            "cmd-handoff-eval-complete",
+            {
+                "snapshot_id": snapshot["snapshot_id"],
+                "digest": snapshot["digest"],
+                "recipient_principal_id": "reader",
+                "expected_version": 1,
+                "decision": "evaluation_complete",
+            },
+            NOW,
+            "Evaluation finished; close reader access",
         )
         with self.assertRaises(AdmissionDenied) as ctx:
             self.handoff.read_granted(self.actor("os:reader"), snapshot["snapshot_id"], NOW)
@@ -368,7 +394,7 @@ class HandoffGrantTest(VerificationTestCase):
 
     def test_cli_read_handoff_snapshot_smoke(self):
         _o, _v, snapshot, _a = self._approved_snapshot(accept=False)
-        self._issue(snapshot, expires="2030-01-01T00:00:00Z")
+        self._issue(snapshot, expires="2026-01-01T12:00:00Z")
 
         def run_cli(*args):
             env = dict(os.environ)
@@ -387,6 +413,7 @@ class HandoffGrantTest(VerificationTestCase):
             "--external-id", "os:reader",
             "read-handoff-snapshot",
             "--snapshot-id", snapshot["snapshot_id"],
+            "--now", NOW,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)

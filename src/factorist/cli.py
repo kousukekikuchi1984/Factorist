@@ -294,18 +294,21 @@ def main(argv=None):
     issue_grant.add_argument("--command-id", required=True)
     issue_grant.add_argument("--payload-file", required=True)
     issue_grant.add_argument("--reason", default=None)
+    issue_grant.add_argument("--now", default=None)
     revoke_grant = sub.add_parser(
         "revoke-handoff-grant", help="revoke a handoff read grant"
     )
     revoke_grant.add_argument("--command-id", required=True)
     revoke_grant.add_argument("--grant-row-id", required=True)
     revoke_grant.add_argument("--reason", required=True)
+    revoke_grant.add_argument("--now", default=None)
     read_handoff = sub.add_parser(
         "read-handoff-snapshot", help="read an approved snapshot under a grant"
     )
     read_handoff.add_argument("--snapshot-id", required=True)
     read_handoff.add_argument("--offset", type=int, default=0)
     read_handoff.add_argument("--limit", type=int, default=None)
+    read_handoff.add_argument("--now", default=None)
 
     verify_parser = sub.add_parser("verify-attempt", help="run the protected oracle on an attempt")
     verify_parser.add_argument("--command-id", required=True)
@@ -647,24 +650,38 @@ def main(argv=None):
                         outcome = {**outcome, "ok": False}
         elif args.command == "issue-handoff-grant":
             from .handoff import HandoffService
-
+            cmd_now = now
+            if getattr(args, "now", None):
+                try:
+                    from .store import parse_time as _parse_time
+                    cmd_now = _parse_time(args.now)
+                except (TypeError, ValueError):
+                    _emit({"ok": False, "error": {"code": "invalid_payload", "message": "invalid now timestamp"}})
+                    return 2
             outcome = HandoffService(store).issue_grant(
-                actor, args.command_id, _load_payload_file(args.payload_file), now,
+                actor, args.command_id, _load_payload_file(args.payload_file), cmd_now,
                 reason=args.reason,
                 known_recipients={entry["principal_id"] for entry in mapping},
             )
         elif args.command in ("revoke-handoff-grant", "read-handoff-snapshot"):
             from .handoff import HandoffService
-
+            cmd_now = now
+            if getattr(args, "now", None):
+                try:
+                    from .store import parse_time as _parse_time
+                    cmd_now = _parse_time(args.now)
+                except (TypeError, ValueError):
+                    _emit({"ok": False, "error": {"code": "invalid_payload", "message": "invalid now timestamp"}})
+                    return 2
             handoff = HandoffService(store)
             if args.command == "revoke-handoff-grant":
                 outcome = handoff.revoke_grant(
                     actor, args.command_id,
-                    {"grant_row_id": args.grant_row_id}, now, args.reason,
+                    {"grant_row_id": args.grant_row_id}, cmd_now, args.reason,
                 )
             else:
                 outcome = handoff.read_granted(
-                    actor, args.snapshot_id, now,
+                    actor, args.snapshot_id, cmd_now,
                     offset=args.offset, limit=args.limit,
                 )
         elif args.command == "record-reconciliation-evidence":
