@@ -252,7 +252,15 @@ or not at all. Trusted external consumption from the evidence
 observation (`value`, plus `other_consumption` for shared keys —
 the evaluator has already proved whole-attempt coverage and
 window containment) is combined with confirmed local usage and
-outstanding bounds without double counting: outstanding bounds
+outstanding bounds without double counting. P12-RM04-F pins the
+cutoff contract: the aggregate is total scope consumption as of
+`observed_at` (persisted per reservation as
+`external_observed_at`), attributed to every applicable window
+containing the observation; local confirmed settlements are
+counted only when settled after that cutoff, so settlements
+already reflected in the aggregate are counted exactly once and
+later settlements are counted once locally. Legacy reservations
+without a cutoff keep the unfiltered confirmed sum (conservative). outstanding bounds
 count only against windows they were reserved for, except the
 rolling rollover carry, where an unsettled bound from the prior
 anchored period still consumes the next period until settled.
