@@ -743,6 +743,7 @@ CREATE TABLE IF NOT EXISTS reconciliation_evidence (
     ended_at INTEGER,
     reported_at INTEGER,
     status TEXT,
+    claimed_attempt_id TEXT,
     created_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -1013,14 +1014,15 @@ class RequestStore:
             row[1]
             for row in self._conn.execute("PRAGMA table_info(reconciliation_evidence)")
         }
-        if columns and "unit" not in columns:
-            try:
-                self._conn.execute(
-                    "ALTER TABLE reconciliation_evidence ADD COLUMN unit TEXT"
-                )
-            except sqlite3.OperationalError as exc:
-                if "duplicate column" not in str(exc).lower():
-                    raise
+        for column, ddl in (("unit", "TEXT"), ("claimed_attempt_id", "TEXT")):
+            if columns and column not in columns:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE reconciliation_evidence ADD COLUMN {column} {ddl}"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
 
     def _migrate_plans_route_columns(self):
         columns = {
@@ -1257,7 +1259,7 @@ class RequestStore:
                 "account", "model", "selector", "artifact_digest", "revision",
                 "launch_id", "decision_id", "admission_id", "amount", "currency",
                 "unit", "usage_scope", "window_start", "window_end", "started_at",
-                "ended_at", "reported_at", "status", "created_by", "grant_id",
+                "ended_at", "reported_at", "status", "claimed_attempt_id", "created_by", "grant_id",
                 "created_at",
             },
             "reconciliation_results": {
@@ -4979,7 +4981,7 @@ class RequestStore:
     _EVIDENCE_STR_FIELDS = (
         "digest", "account", "model", "selector", "artifact_digest",
         "revision", "launch_id", "decision_id", "admission_id",
-        "currency", "usage_scope", "status", "unit",
+        "currency", "usage_scope", "status", "unit", "claimed_attempt_id",
     )
 
     def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
@@ -5006,6 +5008,14 @@ class RequestStore:
                 raise AdmissionDenied("unknown evidence kind", reason="evidence_kind_invalid")
             if not (isinstance(record_id, str) and record_id.strip()):
                 raise AdmissionDenied("evidence record_id is required", reason="evidence_record_missing")
+            # P12-RM08-F1 protected attribution: a record claiming a
+            # different attempt is cross-attempt reuse, denied here.
+            _claimed = payload.get("claimed_attempt_id")
+            if _claimed is not None and _claimed != attempt_id:
+                raise AdmissionDenied(
+                    "evidence claimed_attempt_id does not match attempt",
+                    reason="cross_attempt_reuse",
+                )
             for field in self._EVIDENCE_INT_FIELDS:
                 value = payload.get(field)
                 if value is not None and not (
@@ -5150,6 +5160,14 @@ class RequestStore:
                 reasons.append(f"duplicate_record:{kind}")
             if not records:
                 reasons.append(f"missing_record:{kind}")
+            for _rec in records:
+                # P12-RM08-F1: protected attribution. Missing claimed
+                # attribution (incl. legacy rows) fails closed;
+                # a claim for another attempt is cross-attempt.
+                if _rec.get("claimed_attempt_id") is None:
+                    reasons.append(f"missing_attribution:{kind}")
+                elif _rec.get("claimed_attempt_id") != attempt_id:
+                    reasons.append(f"cross_attempt_record:{kind}")
 
         def first(kind):
             records = evidence.get(kind, [])
