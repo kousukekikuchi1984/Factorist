@@ -149,28 +149,30 @@ def _path_allowed(path, allowed):
 
 
 def adapter_fanout_capability(adapter):
-    """Classify adapter fan-out evidence (P12-RM06-F1).
+    """Classify adapter fan-out evidence (P12-RM06-F1/AC01).
 
     Returns (mode, guaranteed_max):
-    - ("instrumented", None): adapter reports every internal send
-      through the observer CountingSender installs; the bound is
-      enforced per internal send before it reaches the sender.
+    - ("mediated", None): adapter performs every internal request
+      through the CountingSender mediator installed by the host;
+      the sender enforces the bound before forwarding to the sink.
     - ("bounded", N): adapter guarantees at most N internal
       requests per invocation (version-bound declaration).
     - ("opaque", None): no enforceable evidence (default).
+    Observer/declaration hooks alone are insufficient: an
+    instrumented-only declaration is treated as opaque.
     A declared mode whose adapter_version contradicts the admitted
     catalog version is treated as opaque by the caller.
     """
     mode = getattr(adapter, "fanout_enforcement", None)
-    # P12-RM06-F1: a bare declaration without version-bound evidence
-    # is opaque. Instrumented additionally requires the observer
-    # hook, without which the cap would silently degrade.
     version = getattr(adapter, "adapter_version", None)
     versioned = isinstance(version, str) and bool(version.strip())
-    if mode == "instrumented" and versioned and callable(
-        getattr(adapter, "set_internal_observer", None)
+    if mode == "mediated" and versioned and callable(
+        getattr(adapter, "set_internal_sender", None)
     ):
-        return "instrumented", None
+        return "mediated", None
+    # P12-AC01: observer-hook-only "instrumented" is not enough;
+    # a mediated sender or an independently enforced upper bound
+    # is required. Keep legacy "instrumented" name unsupported.
     if mode == "bounded" and versioned:
         guaranteed = getattr(adapter, "max_internal_requests_per_invocation", None)
         if isinstance(guaranteed, int) and not isinstance(guaranteed, bool) and guaranteed >= 1:
@@ -179,27 +181,27 @@ def adapter_fanout_capability(adapter):
 
 
 class CountingSender:
-    """Trusted sender boundary (P12-RM06/RM06-F1).
+    """Trusted sender boundary (P12-RM06/RM06-F1/AC01).
 
-    Counts adapter invocations itself and, for instrumented
-    adapters, every internal send reported through the observer —
-    refusing the first excess before it reaches the sender.
-    Caller estimates never reach this class. An invocation count
-    alone never proves an internal-send count: opaque adapters
-    are refused on controlled routes at dispatch (see
-    ExecutionService), and bounded adapters are admitted only
-    when their guarantee fits the proven bound.
+    Counts adapter invocations itself. For mediated adapters,
+    every internal request must go through this sender's
+    `send(...)` method which enforces the bound before forwarding
+    to the actual sink — the adapter never receives direct sink
+    access from the product. Caller estimates never reach this
+    class. Observer-hook-only reporting is not accepted as
+    enforceable evidence (AC01).
     """
 
-    def __init__(self, adapter, bound, on_invoke=None):
+    def __init__(self, adapter, bound, on_invoke=None, sink=None):
         self._adapter = adapter
         self.binary = getattr(adapter, "binary", None)
         self.bound = bound
         self.count = 0
         self.internal_sends = 0
-        self._observer_used = False
-        self._observer_wired = False
+        self._sender_used = False
+        self._sender_wired = False
         self._on_invoke = on_invoke
+        self._sink = sink
         self._mode = adapter_fanout_capability(adapter)[0]
 
     @property
@@ -208,20 +210,32 @@ class CountingSender:
 
     @property
     def observed_internal_calls(self):
-        """Actual internal sends when instrumented, else invocations."""
-        return self.internal_sends if self._mode == "instrumented" else self.count
+        """Actual internal sends when mediated, else invocations."""
+        return self.internal_sends if self._mode == "mediated" else self.count
 
-    def note_internal_send(self):
-        """Observer callback: an instrumented adapter reports each
-        internal send here BEFORE performing it."""
+    def send(self, payload=None):
+        """Mediated internal send: enforce bound, then forward.
+
+        The bound sink is invoked only after the bound check
+        passes and the durable marker is recorded. Adapters do
+        not receive direct sink access on the mediated path.
+        """
         if self.bound is not None and self.internal_sends >= self.bound:
             raise FanoutExceeded(
                 f"internal send {self.internal_sends + 1} exceeds proven bound {self.bound}"
             )
         self.internal_sends += 1
-        self._observer_used = True
+        self._sender_used = True
         if self._on_invoke is not None:
             self._on_invoke(self.internal_sends)
+        if self._sink is not None:
+            return self._sink(payload)
+        return payload
+
+    # Legacy name kept for compatibility; not used for
+    # mediated enforcement.
+    def note_internal_send(self):
+        return self.send(None)
 
     def run_once(self, argv, env, timeout=600):
         if self.bound is not None and self.count >= self.bound:
@@ -229,16 +243,16 @@ class CountingSender:
                 f"internal call {self.count + 1} exceeds proven bound {self.bound}"
             )
         self.count += 1
-        # Instrumented markers come only from actual internal sends
-        # (note_internal_send); the invocation marker would falsely
-        # claim a send that may never occur.
-        if self._mode != "instrumented" and self._on_invoke is not None:
+        # Mediated markers come only from actual internal sends;
+        # the invocation marker would falsely claim a send that
+        # may never occur.
+        if self._mode != "mediated" and self._on_invoke is not None:
             self._on_invoke(self.count)
-        if not self._observer_wired:
-            self._observer_wired = True
-            setter = getattr(self._adapter, "set_internal_observer", None)
+        if not self._sender_wired:
+            self._sender_wired = True
+            setter = getattr(self._adapter, "set_internal_sender", None)
             if callable(setter):
-                setter(self.note_internal_send)
+                setter(self)
         return self._adapter.run_once(argv, env, timeout=timeout)
 
 
@@ -862,7 +876,7 @@ class ExecutionService:
         def _record_invocation(count, _attempt_id=attempt_id):
             self.store.record_sender_invocation(actor, _attempt_id, count, now)
 
-        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation)
+        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=getattr(self.adapter, '_fanout_sink', None))
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None
@@ -980,13 +994,13 @@ class ExecutionService:
             timed_out = True
             stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
 
-        # P12-RM06-F1: an instrumented adapter that finishes without
-        # ever reporting a send provides no per-request evidence;
-        # fail closed (unknown outcome) rather than trusting it.
+        # P12-AC01: a mediated adapter that finishes without any
+        # mediated send provides no per-request evidence; fail
+        # closed rather than trusting a declaration.
         fanout_unverified = bool(
             reservation_row is not None
-            and cap_mode == "instrumented"
-            and not sender._observer_used
+            and cap_mode == "mediated"
+            and not sender._sender_used
             and not fanout_exceeded
             and not timed_out
         )

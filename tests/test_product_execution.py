@@ -97,20 +97,20 @@ class FakeDelegist:
         self.exit_code = exit_code
         self.stdout_override = stdout_override
         self.calls = 0
-        # P12-RM06-F1: synthetic instrumented adapter (one observed
-        # internal send per invocation), version-bound to the
-        # catalog adapter version used by the fixtures.
-        self.fanout_enforcement = "instrumented"
+        # P12-AC01: synthetic mediated adapter (one internal send
+        # per invocation routed through the trusted sender), version-bound
+        # to the catalog adapter version used by the fixtures.
+        self.fanout_enforcement = "mediated"
         self.adapter_version = "2.13.0"
-        self._internal_observer = None
+        self._internal_sender = None
 
-    def set_internal_observer(self, observer):
-        self._internal_observer = observer
+    def set_internal_sender(self, sender):
+        self._internal_sender = sender
 
     def run_once(self, argv, env, timeout=600):
         self.calls += 1
-        if self._internal_observer is not None:
-            self._internal_observer()
+        if self._internal_sender is not None:
+            self._internal_sender.send("req-1")
         with self.log_path.open("a", encoding="utf-8") as handle:
             handle.write("launch\n")
         cwd = Path(argv[argv.index("--cwd") + 1])
