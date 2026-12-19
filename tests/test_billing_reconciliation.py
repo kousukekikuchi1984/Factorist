@@ -194,6 +194,7 @@ def reconcile(bundle):
             reasons.append("billing_amount_invalid")
         if billing.get("status") != "measured":
             reasons.append("billing_status_not_measured")
+        started = ended = None
         if launch is not None:
             window = billing.get("window")
             window = window if isinstance(window, dict) else {}
@@ -346,6 +347,13 @@ class BillingReconciliationTest(unittest.TestCase):
         # After reporting time, the same evidence matches.
         delayed["reconciled_at"] = 1600
         self.assertEqual(reconcile(delayed)["status"], "matched")
+
+    def test_missing_launch_record_does_not_crash_timing(self):
+        bundle = complete_bundle()
+        bundle["records"] = [r for r in bundle["records"] if r["kind"] != "external_launch"]
+        result = reconcile(bundle)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("missing_record:external_launch", result["reasons"])
 
     def test_before_launch_and_unknown_timing_unresolved(self):
         # P12-RM08-F1 aligned boundary semantics: reported one

@@ -29,6 +29,33 @@ class ReconciliationOrderingTest(BillingReconciliationTest):
             self.actor("os:olga"), command_id,
             {"attempt_id": attempt["attempt_id"], **record}, NOW,
         )
+    def test_populated_migration_restores_claimed_column(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing(
+            attempt, admitted, "cmd-ev-rm08f1-mig",
+            claimed_attempt_id=attempt["attempt_id"],
+        )
+        import sqlite3
+
+        from factorist.store import RequestStore
+
+        raw = sqlite3.connect(self.db)
+        raw.execute("ALTER TABLE reconciliation_evidence DROP COLUMN claimed_attempt_id")
+        raw.commit()
+        raw.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        cols = {
+            row[1]
+            for row in reopened._conn.execute("PRAGMA table_info(reconciliation_evidence)")
+        }
+        self.assertIn("claimed_attempt_id", cols)
+        rows = reopened.list_reconciliation_evidence(attempt["attempt_id"])
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(r["claimed_attempt_id"] is None for r in rows))
+
     def test_missing_attribution_unresolved(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)

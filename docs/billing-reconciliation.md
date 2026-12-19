@@ -67,8 +67,8 @@ deterministic reasons, and unresolved reservations are preserved:
   itself is not a violation once reported and joined).
   P12-RM08-F1 boundary semantics (product and reference aligned):
   missing/non-integer `reported_at` is `billing_timing_unknown`;
-  reported exactly at launch start is valid, one second before
-  is `billing_reported_before_launch`. Product evidence records
+  reported exactly at launch start is valid, any earlier
+  report (e.g. one second before) is `billing_reported_before_launch`. Product evidence records
   also carry protected attribution: `claimed_attempt_id` must
   match the attempt (record-time `cross_attempt_reuse`; at
   evaluation `missing_attribution:<kind>` for absent claims
