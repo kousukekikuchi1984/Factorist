@@ -171,7 +171,14 @@ class HandoffScopedEvidenceTest(HandoffApprovalTest):
         self.assertFalse(ship2["shipped_claim_supported"])
         self.assertFalse(ship2["acceptance_recorded"])
 
+        # Malformed/contradictory acceptance entry must not become an affirmative claim.
+        malformed = _scoped_facts("snap-x", "digest-x", {"sources": [], "acceptance": ["oops"]})
+        ship3 = [f for f in malformed if f["question_scope"] == "shipment_status"][0]
+        self.assertEqual(ship3["claim"], "shipment_evidence_insufficient")
+        self.assertFalse(ship3["acceptance_recorded"])
+        self.assertFalse(ship3["shipped_claim_supported"])
+
         # Out-of-scope: no release field can be invented; scoped_facts never assert shipped.
-        for fact in contradicted:
+        for fact in contradicted + malformed:
             self.assertNotEqual(fact.get("claim"), "shipped")
             self.assertFalse(fact.get("shipped_claim_supported") is True)

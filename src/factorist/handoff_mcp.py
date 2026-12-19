@@ -145,8 +145,8 @@ def _scoped_facts(snapshot_id, digest, content):
     if not isinstance(acceptances, list):
         acceptances = []
     # Shipment is never claimed from acceptance alone.
-    if acceptances:
-        latest = acceptances[-1] if isinstance(acceptances[-1], dict) else {}
+    latest = acceptances[-1] if acceptances and isinstance(acceptances[-1], dict) else None
+    if latest is not None and latest.get("acceptance_id"):
         facts.append(
             {
                 "fact_id": f"shipment_status:{latest.get('acceptance_id')}",
