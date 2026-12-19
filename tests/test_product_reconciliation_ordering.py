@@ -11,10 +11,93 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+from factorist.store import AdmissionDenied  # noqa: E402
 from test_product_reconciliation import BillingReconciliationTest, STARTED, REPORTED, NOW  # noqa: E402
 
 
 class ReconciliationOrderingTest(BillingReconciliationTest):
+    def _record_billing(self, attempt, admitted, command_id, **overrides):
+        record = {
+            "kind": "billing_line", "record_id": "billing:synthetic-001",
+            "account": "acct", "model": "m", "amount": 3, "currency": "USD",
+            "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
+            "window_start": 1767220000, "window_end": 1767230000,
+            "reported_at": REPORTED,
+        }
+        record.update(overrides)
+        return self.store.record_reconciliation_evidence(
+            self.actor("os:olga"), command_id,
+            {"attempt_id": attempt["attempt_id"], **record}, NOW,
+        )
+    def test_populated_migration_restores_claimed_column(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing(
+            attempt, admitted, "cmd-ev-rm08f1-mig",
+            claimed_attempt_id=attempt["attempt_id"],
+        )
+        import sqlite3
+
+        from factorist.store import RequestStore
+
+        raw = sqlite3.connect(self.db)
+        raw.execute("ALTER TABLE reconciliation_evidence DROP COLUMN claimed_attempt_id")
+        raw.commit()
+        raw.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        cols = {
+            row[1]
+            for row in reopened._conn.execute("PRAGMA table_info(reconciliation_evidence)")
+        }
+        self.assertIn("claimed_attempt_id", cols)
+        rows = reopened.list_reconciliation_evidence(attempt["attempt_id"])
+        self.assertEqual(len(rows), 7)
+        self.assertTrue(all(r["claimed_attempt_id"] is None for r in rows))
+
+    def test_missing_attribution_unresolved(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing(attempt, admitted, "cmd-ev-rm08f1-attr")
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("missing_attribution:billing_line", result["reasons"])
+
+    def test_claimed_mismatch_denied_at_record_time(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._record_billing(
+                attempt, admitted, "cmd-ev-rm08f1-claim",
+                claimed_attempt_id="attempt-999",
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "cross_attempt_reuse")
+
+    def test_duplicate_billing_record_unresolved(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted)
+        self._record_billing(
+            attempt, admitted, "cmd-ev-rm08f1-dup",
+            record_id="billing:synthetic-002", claimed_attempt_id=attempt["attempt_id"],
+        )
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("duplicate_record:billing_line", result["reasons"])
+
+    def test_window_conflict_unresolved(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing(
+            attempt, admitted, "cmd-ev-rm08f1-window",
+            window_start=STARTED + 100, claimed_attempt_id=attempt["attempt_id"],
+        )
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertIn("window_conflict", result["reasons"])
+
     def test_reported_before_launch_start_unresolved(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)
@@ -64,7 +147,7 @@ class ReconciliationOrderingTest(BillingReconciliationTest):
         ]
         for i, record in enumerate(records):
             self.store.record_reconciliation_evidence(
-                actor, f"cmd-ev-rm08-{i}-{record['kind']}", {"attempt_id": attempt_id, **record}, NOW
+                actor, f"cmd-ev-rm08-{i}-{record['kind']}", {"attempt_id": attempt_id, "claimed_attempt_id": attempt_id, **record}, NOW
             )
         result = self.execution.reconcile_billing_evidence(
             self.actor("os:olga"), "cmd-recon-rm08-unknown", attempt["attempt_id"], NOW

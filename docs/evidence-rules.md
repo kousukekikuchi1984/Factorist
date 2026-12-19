@@ -210,7 +210,10 @@ tests):
   since P12-R. RM08 adds causal timing: billing reported_at must be
   known and must not precede launch start (`billing_timing_unknown`,
   `billing_reported_before_launch`); future/evaluated-at ordering
-  remains unresolved (`billing_delayed`).
+  remains unresolved (`billing_delayed`). P12-RM08-F1 adds protected
+  attribution (`claimed_attempt_id` per record; missing claims
+  including legacy rows fail closed) and aligns the reference
+  evaluator/spec boundary semantics with the product.
 - **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N; clock tightened by P12-RM03-F).** The launch decision uses a fresh trusted reading (live UTC default); caller-`now` reuse and CLI `--now` are synthetic-only modes.
   Admission now requires a configured finite bound
   (`freshness_policy_missing` otherwise, CLI flag

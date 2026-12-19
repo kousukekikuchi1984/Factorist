@@ -213,7 +213,7 @@ class BillingReconciliationTest(VerificationTestCase):
             if record["kind"] in skip_kinds:
                 continue
             self.store.record_reconciliation_evidence(
-                actor, f"cmd-ev-{i}-{record['kind']}", {"attempt_id": attempt_id, **record}, NOW
+                actor, f"cmd-ev-{i}-{record['kind']}", {"attempt_id": attempt_id, "claimed_attempt_id": attempt_id, **record}, NOW
             )
         return records
 

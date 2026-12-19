@@ -194,6 +194,7 @@ def reconcile(bundle):
             reasons.append("billing_amount_invalid")
         if billing.get("status") != "measured":
             reasons.append("billing_status_not_measured")
+        started = ended = None
         if launch is not None:
             window = billing.get("window")
             window = window if isinstance(window, dict) else {}
@@ -208,8 +209,17 @@ def reconcile(bundle):
             if window_ok and interval_ok and (started < start or ended > end):
                 reasons.append("window_conflict")
         reported_at = billing.get("reported_at")
-        if _valid_int(reported_at) and _valid_int(reconciled_at) and reported_at > reconciled_at:
-            reasons.append("billing_delayed")
+        # P12-RM08-F1 boundary semantics (aligned with product):
+        # unknown/non-integer reported_at is unresolved; reported
+        # at launch start is valid; one second before is unresolved;
+        # reported after reconciliation stays billing_delayed.
+        if not _valid_int(reported_at):
+            reasons.append("billing_timing_unknown")
+        else:
+            if _valid_int(started) and reported_at < started:
+                reasons.append("billing_reported_before_launch")
+            if _valid_int(reconciled_at) and reported_at > reconciled_at:
+                reasons.append("billing_delayed")
 
     status = "matched" if not reasons else "unresolved"
     reservation = bundle.get("reservation") or {}
@@ -337,6 +347,30 @@ class BillingReconciliationTest(unittest.TestCase):
         # After reporting time, the same evidence matches.
         delayed["reconciled_at"] = 1600
         self.assertEqual(reconcile(delayed)["status"], "matched")
+
+    def test_missing_launch_record_does_not_crash_timing(self):
+        bundle = complete_bundle()
+        bundle["records"] = [r for r in bundle["records"] if r["kind"] != "external_launch"]
+        result = reconcile(bundle)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("missing_record:external_launch", result["reasons"])
+
+    def test_before_launch_and_unknown_timing_unresolved(self):
+        # P12-RM08-F1 aligned boundary semantics: reported one
+        # second before launch start is unresolved; missing
+        # reported_at is unknown timing; at launch start matches.
+        bundle = complete_bundle()
+        record(bundle, "billing_line")["reported_at"] = 999
+        result = reconcile(bundle)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("billing_reported_before_launch", result["reasons"])
+        bundle = complete_bundle()
+        del record(bundle, "billing_line")["reported_at"]
+        result = reconcile(bundle)
+        self.assertIn("billing_timing_unknown", result["reasons"])
+        bundle = complete_bundle()
+        record(bundle, "billing_line")["reported_at"] = record(bundle, "external_launch")["started_at"]
+        self.assertEqual(reconcile(bundle)["status"], "matched")
 
     def test_cross_attempt_reuse_across_kinds_and_bundle(self):
         # Admission/launch/verdict/contextist on attempt 002 while
