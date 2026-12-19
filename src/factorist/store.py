@@ -2153,8 +2153,10 @@ class RequestStore:
             if not isinstance(payload, dict):
                 raise InvalidPayload("handoff decision payload must be an object")
             decision = payload.get("decision")
-            if decision not in ("approved", "rejected"):
-                raise InvalidPayload("payload.decision must be approved or rejected")
+            if decision not in ("approved", "rejected", "evaluation_complete"):
+                raise InvalidPayload(
+                    "payload.decision must be approved, rejected, or evaluation_complete"
+                )
             if not (isinstance(reason, str) and reason.strip() and len(reason) <= 2000):
                 raise AdmissionDenied(
                     "handoff decision requires an auditable reason",
@@ -2292,9 +2294,14 @@ class RequestStore:
                     actor.principal_id, actor.kind, reason, actor.grant_id, now_s,
                 ),
             )
+            kind = (
+                "handoff_approved" if decision == "approved"
+                else "handoff_rejected" if decision == "rejected"
+                else "handoff_evaluation_completed"
+            )
             fact_sequence = self._append_fact(
                 conn, request_id=snapshot["request_id"],
-                kind="handoff_approved" if decision == "approved" else "handoff_rejected",
+                kind=kind,
                 actor=actor, command_id=command_id, digest=digest, before=0, after=0,
                 reason=reason, now_s=now_s, entity_id=approval_id,
             )
@@ -2396,6 +2403,17 @@ class RequestStore:
                 raise AdmissionDenied(
                     "handoff grant expiry must be in the future",
                     reason="handoff_expiry_invalid",
+                )
+            # P12-RM11: protected maximum lifetime (synthetic 24h).
+            # Overlong grants are rejected explicitly; effective
+            # access is the earliest of max lifetime, requested
+            # expiry, evaluation completion, revocation, and loss
+            # of parent authority.
+            max_lifetime_seconds = 24 * 60 * 60
+            if expires_epoch > now_epoch + max_lifetime_seconds:
+                raise AdmissionDenied(
+                    "handoff grant expiry exceeds the protected 24h maximum lifetime",
+                    reason="handoff_expiry_exceeds_max_lifetime",
                 )
         except StoreError as exc:
             raise _deny_now(exc) from exc
@@ -2698,6 +2716,17 @@ class RequestStore:
                 " ORDER BY CAST(substr(approval_id, 18) AS INTEGER) DESC LIMIT 1",
                 (snapshot_id,),
             ).fetchone()
+            # P12-RM11: evaluation completion is a separate owner
+            # decision for the named reader and exact snapshot. It
+            # ends read access independently of artifact acceptance
+            # and implementation grant expiry.
+            if (
+                latest is not None
+                and latest["decision"] == "evaluation_complete"
+                and latest["recipient_principal_id"] == actor.principal_id
+                and latest["digest"] == snapshot["digest"]
+            ):
+                _refuse("evaluation_complete")
             if (
                 latest is None
                 or latest["approval_id"] != grant["approval_id"]
@@ -2707,14 +2736,6 @@ class RequestStore:
                 or grant["digest"] != snapshot["digest"]
             ):
                 _refuse("parent_authority_lost")
-            accepted = conn.execute(
-                "SELECT acceptance_id FROM acceptances ac"
-                " JOIN attempts a ON a.attempt_id = ac.attempt_id"
-                " WHERE a.plan_id = ? AND a.work_id = ? LIMIT 1",
-                (snapshot["plan_id"], snapshot["work_id"]),
-            ).fetchone()
-            if accepted is not None:
-                _refuse("evaluation_complete")
             content = json.loads(snapshot["content_json"])
             total = len(content["execution"])
             if limit is not None:
