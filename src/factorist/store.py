@@ -5275,7 +5275,15 @@ class RequestStore:
                         current_version=current_version,
                     ),
                 )
-            merged = dict(original)
+            # Base snapshot is the chain's latest correction when one
+            # exists, so successive corrections accumulate instead of
+            # reverting earlier fields to the original row.
+            latest_corr = conn.execute(
+                "SELECT * FROM reconciliation_corrections WHERE evidence_id = ?"
+                " ORDER BY version DESC LIMIT 1",
+                (evidence_id,),
+            ).fetchone()
+            merged = dict(latest_corr) if latest_corr is not None else dict(original)
             for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS:
                 if payload.get(field) is not None:
                     merged[field] = payload[field]
