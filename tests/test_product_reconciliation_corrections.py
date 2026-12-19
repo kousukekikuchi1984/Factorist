@@ -1,0 +1,164 @@
+"""P12-RM08-F2: audited append-only corrections to immutable evidence.
+
+Offline, synthetic only. Corrections reference the original record,
+its chain version, an independent source, and a reason; originals are
+never overwritten, missing fields are never inferred, and settled
+discrepancies hold for explicit disposition (#105).
+"""
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.store import AdmissionDenied, NotFound, RequestStore, StaleVersion  # noqa: E402
+from test_product_reconciliation import REPORTED, BillingReconciliationTest  # noqa: E402
+from test_product_verification import NOW  # noqa: E402
+
+
+class ReconciliationCorrectionTest(BillingReconciliationTest):
+    def _record_billing_no_time(self, attempt, command_id="cmd-ev-corr-billing"):
+        return self.store.record_reconciliation_evidence(
+            self.actor("os:olga"), command_id,
+            {
+                "attempt_id": attempt["attempt_id"],
+                "claimed_attempt_id": attempt["attempt_id"],
+                "kind": "billing_line",
+                "record_id": "billing:correction-001",
+                "account": "acct", "model": "m", "amount": 3, "currency": "USD",
+                "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
+                "window_start": 1767220000, "window_end": 1767230000,
+            },
+            NOW,
+        )
+
+    def _billing_evidence_id(self, attempt):
+        for row in self.store.list_reconciliation_evidence(attempt["attempt_id"]):
+            if row["kind"] == "billing_line":
+                return row["evidence_id"]
+        raise AssertionError("billing evidence missing")
+
+    def _correct(self, attempt, evidence_id, command_id, **overrides):
+        payload = {
+            "attempt_id": attempt["attempt_id"],
+            "evidence_id": evidence_id,
+            "expected_version": 1,
+            "source": "provider-export-2",
+            "reported_at": REPORTED,
+        }
+        payload.update(overrides)
+        return self.store.record_reconciliation_correction(
+            self.actor("os:olga"), command_id, payload, NOW,
+            reason="Independent provider export supplied reported_at",
+        )
+
+    def test_missing_time_corrected_and_original_preserved(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        evidence_id = recorded["evidence_id"]
+        unresolved = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertIn("billing_timing_unknown", unresolved["reasons"])
+        correction = self._correct(attempt, evidence_id, "cmd-corr-1")
+        self.assertEqual(correction["version"], 2)
+        self.assertFalse(correction["replayed"])
+        # Original row is unchanged (immutable); correction is separate.
+        originals = self.store.list_reconciliation_evidence(attempt["attempt_id"])
+        billing = [r for r in originals if r["kind"] == "billing_line"][0]
+        self.assertIsNone(billing["reported_at"])
+        self.assertEqual(
+            len(self.store.list_reconciliation_corrections(attempt["attempt_id"])), 1
+        )
+        matched = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(matched["status"], "matched", matched)
+        # Identical replay returns the same correction, no duplicate.
+        replayed = self._correct(attempt, evidence_id, "cmd-corr-1")
+        self.assertTrue(replayed["replayed"])
+        self.assertEqual(
+            len(self.store.list_reconciliation_corrections(attempt["attempt_id"])), 1
+        )
+
+    def test_stale_version_and_cycle_rejected(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        evidence_id = recorded["evidence_id"]
+        self._correct(attempt, evidence_id, "cmd-corr-2a")
+        with self.assertRaises(StaleVersion):
+            self._correct(attempt, evidence_id, "cmd-corr-2b")
+        # A correction cannot reference another correction (cycle).
+        with self.assertRaises(NotFound):
+            self._correct(attempt, "cr-1", "cmd-corr-2c")
+
+    def test_forged_claim_and_missing_source_rejected(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        evidence_id = recorded["evidence_id"]
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._correct(
+                attempt, evidence_id, "cmd-corr-3a", claimed_attempt_id="attempt-999"
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "cross_attempt_reuse")
+        with self.assertRaises(AdmissionDenied):
+            self._correct(attempt, evidence_id, "cmd-corr-3b", source=" ")
+
+    def test_rollback_leaves_no_correction(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        evidence_id = recorded["evidence_id"]
+
+        def hook(point):
+            raise RuntimeError("simulated crash")
+
+        hooked = RequestStore(self.db, fault_hook=hook)
+        self.addCleanup(hooked.close)
+        with self.assertRaises(RuntimeError):
+            hooked.record_reconciliation_correction(
+                self.actor("os:olga"), "cmd-corr-4",
+                {
+                    "attempt_id": attempt["attempt_id"],
+                    "evidence_id": evidence_id,
+                    "expected_version": 1,
+                    "source": "provider-export-2",
+                    "reported_at": REPORTED,
+                },
+                NOW, reason="Independent provider export supplied reported_at",
+            )
+        self.assertEqual(
+            self.store.list_reconciliation_corrections(attempt["attempt_id"]), []
+        )
+        unresolved = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertIn("billing_timing_unknown", unresolved["reasons"])
+
+    def test_settled_discrepancy_holds_for_disposition(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted)
+        settled = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-corr-settle", attempt["attempt_id"], NOW
+        )
+        self.assertEqual(settled["status"], "matched", settled)
+        evidence_id = self._billing_evidence_id(attempt)
+        self._correct(attempt, evidence_id, "cmd-corr-5", reported_at=REPORTED)
+        result = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(result["status"], "unresolved")
+        self.assertIn("settled_correction_pending_disposition", result["reasons"])
+
+    def test_correction_survives_restart(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        self._correct(attempt, recorded["evidence_id"], "cmd-corr-6")
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        matched = reopened.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(matched["status"], "matched", matched)
