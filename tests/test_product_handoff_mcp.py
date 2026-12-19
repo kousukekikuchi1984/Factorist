@@ -77,7 +77,7 @@ class HandoffMcpTest(VerificationTestCase):
                 "snapshot_id": self.snapshot["snapshot_id"],
                 "digest": self.snapshot["digest"],
                 "recipient_principal_id": "reader",
-                "expires_at": "2027-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T23:00:00Z",  # within 24h of NOW (P12-RM11)
             },
             NOW,
         )
@@ -363,7 +363,7 @@ class HandoffMcpTest(VerificationTestCase):
                 "--db", str(self.db),
                 "--mapping", str(self.mapping_path),
                 "--external-id", "os:reader",
-                "--now", "2026-06-01T00:00:00Z",
+                "--now", "2026-01-01T12:00:00Z",  # within 24h grant (P12-RM11)
             ],
             input=requests, capture_output=True, text=True, env=env, timeout=60,
         )

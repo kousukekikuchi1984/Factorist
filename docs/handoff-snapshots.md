@@ -69,10 +69,14 @@ Every granted read revalidates, in order: the reader's own
 grant status, recipient/digest binding, revocation, the
 configured expiry instant (exact expiry denies), and parent
 authority (the grant's approval must still be the latest
-decision). Evaluation completion — an acceptance for the
-snapshot's work — also ends access. There is no automatic
+decision). Evaluation completion is a separate owner decision
+(`evaluation_complete`) for the named reader and exact
+snapshot; it ends access independently of artifact acceptance
+and implementation grant expiry. There is no automatic
 renewal: regranting after expiry/revocation requires a newer
 owner decision than the one the dead grant was issued under.
+A synthetic 24-hour maximum lifetime is enforced at issuance
+(overlong grants are rejected); reads deny at exact expiry.
 Grant rows are append-only except the single transition to
 revoked (database triggers enforce this); the CLI boundary
 requires the recipient to be a mapped principal and a
