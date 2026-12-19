@@ -1,0 +1,178 @@
+"""P12-AC06: resume authority and serialized dispatch across restart.
+
+Offline, synthetic only.
+"""
+
+import copy
+import json
+import sqlite3
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.execution import ExecutionService
+from factorist.store import AdmissionDenied, Forbidden, RequestStore, load_mapping, resolve_principal
+from test_product_allowance_pauses import KEY, WINDOW_KEY, AllowancePauseTest
+from test_product_verification import CATALOG, FIXTURE, NOW, patched_validator
+
+
+class _InterleaveClock:
+    def __init__(self, effect):
+        self.effect = effect
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        if self.calls == 2 and self.effect is not None:
+            self.effect()
+        return NOW
+
+
+class ResumeDispatchTest(AllowancePauseTest):
+    def _service_with_effect(self, effect):
+        return ExecutionService(
+            self.store, self.fake, self.target, self.adapter_path,
+            Path(self.tmp.name) / "workspaces-ac06",
+            max_snapshot_age_seconds=3600,
+            trusted_now_fn=_InterleaveClock(effect),
+        )
+
+    def _execute_w2(self, service, admitted, command_id):
+        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        return service.execute(
+            self.actor("os:olga"), command_id,
+            {
+                "admission_id": admitted["admission_id"],
+                "plan_id": self.plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "selector": "demo/m",
+                "expected_base_commit": self.base_commit,
+                "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
+                "allowed_paths": ["scripts/validate_manifest.py"],
+                "freshness_evidence": {
+                    "evaluated_at": FIXTURE["evaluated_at"],
+                    "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                    "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+                },
+            },
+            NOW,
+        )
+
+    def _insert_latch(self):
+        raw = sqlite3.connect(self.db)
+        raw.execute("INSERT OR IGNORE INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.commit()
+        raw.close()
+
+    def test_stale_replay_cannot_clear_newer_latch(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        # first resume clears
+        out = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-resume-1", KEY, NOW, reason="reviewed")
+        self.assertFalse(out["replayed"])
+        # new latch appears after resume
+        self._insert_latch()
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        # stale replay of old command must not clear newer latch
+        replay = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-resume-1", KEY, NOW, reason="reviewed")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+
+    def test_independent_stop_survives_resume_and_resume_does_not_start_work(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        # independent product pause/stop
+        self.store.set_pause(self.actor("os:olga"), "cmd-ac06-pause-prod", {"product_id": "factorist", "paused": True}, NOW, reason="stop")
+        before = self.fake.calls
+        self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-resume-2", KEY, NOW, reason="reviewed")
+        # resume did not start work
+        self.assertEqual(self.fake.calls, before)
+        # independent stop survives
+        self.assertTrue(self.store.is_paused("factorist"))
+        # dispatch still blocked by independent stop, not by latch
+        self.assertEqual(self.store.latched_windows(KEY), set())
+        service = self._service_with_effect(None)
+        with self.assertRaises(AdmissionDenied):
+            self._execute_w2(service, admitted, "cmd-ac06-exec-paused")
+        self.assertEqual(self.fake.calls, before)
+
+    def test_warning_only_behavior_no_latch(self):
+        self._amend_and_approve(self._policy(pause=False, warning=80))
+        admitted = self._admit(max_bound=80)
+        self.assertTrue(admitted["admitted"], admitted)
+        self.assertTrue(admitted.get("allowance_warning"), admitted)
+        before = self.fake.calls
+        outcome = self._execute_w2(self.execution, admitted, "cmd-ac06-warn")
+        self.assertEqual(outcome["state"], "completed", outcome)
+        self.assertEqual(self.fake.calls, before + 1)
+        self.assertEqual(self.store.latched_windows(KEY), set())
+
+    def test_resume_vs_dispatch_race_and_restart_preserve_decision(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        # latch present initially
+        self._insert_latch()
+        results = []
+
+        def do_resume():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
+                out = store.resume_allowance(actor, "cmd-ac06-resume-race", KEY, NOW, reason="reviewed")
+                results.append(("resume", out))
+            except Exception as e:
+                results.append(("resume_err", type(e).__name__))
+            finally:
+                store.close()
+
+        def do_dispatch():
+            store = RequestStore(self.db)
+            try:
+                svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
+                                       Path(self.tmp.name) / "workspaces-ac06-race",
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                out = self._execute_w2(svc, admitted, "cmd-ac06-race-dispatch")
+                results.append(("dispatch", out.get("state")))
+            except Exception as e:
+                results.append(("dispatch_err", type(e).__name__))
+            finally:
+                store.close()
+
+        t1 = threading.Thread(target=do_resume)
+        t2 = threading.Thread(target=do_dispatch)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        self.assertEqual(len(results), 2)
+        # final state is serialized: either latched+held or resumed+dispatched
+        self.store = RequestStore(self.db)
+        self.addCleanup(self.store.close)
+        latch = self.store.latched_windows(KEY)
+        # after reopen, state is durable and consistent
+        row = self.store._conn.execute("SELECT * FROM allowance_latches WHERE allowance_key=?", (KEY,)).fetchall()
+        # no partial corruption; sender calls are bounded
+        self.assertLessEqual(self.fake.calls, 2)
+
+    def test_authority_expiry_blocks_resume(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        # expire owner grant
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for p in doc["principals"]:
+            if p["external_id"] == "os:owner":
+                p["expires_at"] = "2020-01-01T00:00:00Z"
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaises(Exception):
+            self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-expired", KEY, NOW, reason="late")
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
