@@ -60,6 +60,12 @@ class RM13CloseoutLifecycleTest(HandoffApprovalTest):
 
         # Expire implementation rights before separate owner handoff approval.
         self._expire_implementation_rights()
+        # Confirm implementation principal is actually expired (separation is real).
+        from factorist.store import GrantExpired, authorize, resolve_principal, load_mapping
+        mapping = load_mapping(self.mapping_path)
+        expired_actor = resolve_principal(mapping, "os:olga")
+        with self.assertRaises(GrantExpired):
+            authorize(expired_actor, "record_work_pass", "factorist", NOW)
         # Owner approval is separate and still possible (owner not expired).
         approval = self.handoff.decide_snapshot(
             self.actor("os:owner"),
