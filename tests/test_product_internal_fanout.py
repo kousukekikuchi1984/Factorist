@@ -243,6 +243,37 @@ class InternalFanoutTest(VerificationTestCase):
         rows = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
         self.assertEqual(rows, 0)
 
+    def test_sender_marker_persisted_before_adapter_call(self):
+        # B1: the pre-send marker is durably written before the
+        # adapter is invoked. A crash after send/classify gap is
+        # still uncertain, but the marker proves send was attempted.
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
+        seen = {}
+        class MarkerProbe:
+            def __init__(self, store, fake, binary):
+                self.store = store
+                self.fake = fake
+                self.binary = binary
+            def run_once(self, argv, env, timeout=600):
+                row = self.store._conn.execute(
+                    "SELECT internal_calls, state FROM attempts WHERE plan_id=? AND work_id=?",
+                    (plan_id, "W2"),
+                ).fetchone()
+                seen["during_send_internal_calls"] = row["internal_calls"]
+                seen["during_send_state"] = row["state"]
+                return self.fake.run_once(argv, env, timeout=timeout)
+        probe = MarkerProbe(self.store, self.fake, self.fake.binary)
+        self.execution.adapter = probe
+        self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}
+        outcome = self.execution.execute(
+            self.actor("os:olga"), "cmd-exec-rm06-marker",
+            self._execute_payload(admitted, plan_id),
+            NOW,
+        )
+        self.assertEqual(seen["during_send_internal_calls"], 1)
+        self.assertEqual(seen["during_send_state"], "prepared")
+        self.assertEqual(outcome["internal_calls"], 1)
+
     def test_replay_and_restart_preserve_counts(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=2)
         self.fake.modifies = {"scripts/validate_manifest.py": patched_validator()}

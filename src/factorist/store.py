@@ -5602,6 +5602,55 @@ class RequestStore:
             "replayed": False,
         }
 
+    def record_sender_invocation(self, actor, attempt_id, count, now):
+        """Durably record a sender invocation count before crossing.
+
+        Called immediately before each adapter invocation through
+        CountingSender (via ExecutionService), so a crash between
+        authorization and send leaves a durable marker instead of
+        an ambiguous NULL. Idempotent-max: never decreases.
+        """
+        if not (
+            isinstance(count, int)
+            and not isinstance(count, bool)
+            and 0 <= count <= 2**63 - 1
+        ):
+            raise InvalidPayload("sender count must be a non-negative integer")
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = conn.execute(
+                "SELECT internal_calls, product_id FROM attempts WHERE attempt_id = ?",
+                (attempt_id,),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, f"attempt:{attempt_id}", now,
+                    NotFound(f"attempt {attempt_id} not found"),
+                )
+            try:
+                authorize(actor, "execute", row["product_id"], now)
+            except StoreError as exc:
+                conn.execute("ROLLBACK")
+                raise self._deny(actor, f"attempt:{attempt_id}", now, exc) from exc
+            current = row["internal_calls"]
+            value = count if current is None else max(int(current), count)
+            conn.execute(
+                "UPDATE attempts SET internal_calls = ? WHERE attempt_id = ?",
+                (value, attempt_id),
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
+        return value
+
     def classify_attempt(self, actor, attempt_id, classification, now, reason=None):
         """Record the classified outcome; intent state follows the attempt."""
         try:
@@ -5641,6 +5690,11 @@ class RequestStore:
                     actor, f"attempt:{attempt_id}", now,
                     InvalidPayload("classification.internal_calls must be a non-negative integer"),
                 )
+            if internal_calls is None:
+                internal_calls = row["internal_calls"]
+            elif row["internal_calls"] is not None:
+                # Never lower a durable pre-send marker.
+                internal_calls = max(int(internal_calls), int(row["internal_calls"]))
             if internal_calls is None:
                 internal_calls = row["internal_calls"]
             elif row["internal_calls"] is not None:

@@ -605,7 +605,11 @@ class ExecutionService:
             admission["admission_id"]
         )
         fanout_bound = reservation_row["request_bound"] if reservation_row else None
-        sender = CountingSender(self.adapter, fanout_bound)
+
+        def _record_invocation(count, _attempt_id=attempt_id):
+            self.store.record_sender_invocation(actor, _attempt_id, count, now)
+
+        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation)
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None
