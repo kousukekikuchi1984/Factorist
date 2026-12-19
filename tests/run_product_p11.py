@@ -348,7 +348,8 @@ def main(argv):
         mock_path = tmp / "codex-acp"
         make_patch_peer(mock_path, launch_log, mutant=False)
         execution = ExecutionService(
-            store, DelegistAdapter(binaries["delegist"]), target, mock_path, workspaces
+            store, DelegistAdapter(binaries["delegist"]), target, mock_path, workspaces,
+            synthetic_clock=True,
         )
         outcome = execution.execute(
             actor("os:olga"),
@@ -572,7 +573,8 @@ def main(argv):
                 entry_row["revoked"] = False
         mapping_path.write_text(json.dumps(principals), encoding="utf-8")
         execution_now = ExecutionService(
-            store, DelegistAdapter(binaries["delegist"]), target, mock_path, workspaces
+            store, DelegistAdapter(binaries["delegist"]), target, mock_path, workspaces,
+            synthetic_clock=True,
         )
         execution_now.reconcile(
             actor("os:olga"), "cmd-reconcile-w2",
@@ -597,7 +599,8 @@ def main(argv):
         stall_mock = tmp / "stall-codex-acp"
         write_mock_peer(stall_mock, stall_log, artifact_mode="stall")
         stall_service = ExecutionService(
-            store, DelegistAdapter(binaries["delegist"]), target, stall_mock, workspaces
+            store, DelegistAdapter(binaries["delegist"]), target, stall_mock, workspaces,
+            synthetic_clock=True,
         )
         held = stall_service.execute(
             actor("os:olga"),
@@ -646,7 +649,8 @@ def main(argv):
         # Restart: the hold is visible and no blind retry is possible.
         store, adapter, context = open_stack(store_db, contextist_db, workspaces)
         execution2 = ExecutionService(
-            store, DelegistAdapter(binaries["delegist"]), target, stall_mock, workspaces
+            store, DelegistAdapter(binaries["delegist"]), target, stall_mock, workspaces,
+            synthetic_clock=True,
         )
         held_after_restart = execution2.get_attempt(
             actor("os:olga"), held_attempt_id, NOW

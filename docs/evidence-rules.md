@@ -211,7 +211,7 @@ tests):
   known and must not precede launch start (`billing_timing_unknown`,
   `billing_reported_before_launch`); future/evaluated-at ordering
   remains unresolved (`billing_delayed`).
-- **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N).**
+- **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N; clock tightened by P12-RM03-F).** The launch decision uses a fresh trusted reading (live UTC default); caller-`now` reuse and CLI `--now` are synthetic-only modes.
   Admission now requires a configured finite bound
   (`freshness_policy_missing` otherwise, CLI flag
   `--max-snapshot-age-seconds`), judged strictly `>` as before.

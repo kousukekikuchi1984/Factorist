@@ -151,10 +151,18 @@ boundary retained).
 
 Since P12-RM03 the dispatch freshness check runs twice: an
 early gate before workspace creation, and again at the sender
-boundary after workspace preparation, using the trusted clock
-(service `trusted_now_fn` injection; the CLI passes a live UTC
-clock by default, overridable with `--now`; the library default
-is the `execute` call's `now` argument). The persisted
+boundary after workspace preparation, using a fresh trusted
+reading at each gate. P12-RM03-F separates modes: the service
+default is the live UTC clock (never the frozen `execute` caller
+timestamp); an injected `trusted_now_fn` is read fresh per gate;
+deterministic caller-`now` reuse requires explicit
+`synthetic_clock=True` (synthetic operations only), and the CLI
+`--now` override likewise requires `--synthetic`. Invalid or
+absent clock readings deny `admission_time_invalid`. External
+assumption (unstated by any live synchronization): Allocist
+evaluation timestamps and the Factorist trusted clock share
+epoch-second semantics; no skew allowance is granted
+(`future_evaluation` denies). The persisted
 admission bound remains authoritative. A launch-boundary
 denial classifies the prepared attempt held with durable
 no-launch proof (zero launches, no receipt/dispatcher

@@ -234,7 +234,11 @@ def main(argv=None):
     execute_parser.add_argument("--max-snapshot-age-seconds", type=int, default=None)
     execute_parser.add_argument(
         "--now", default=None,
-        help="operator-configured trusted clock override (ISO-8601); default is the live UTC clock for the launch-boundary freshness recheck",
+        help="synthetic-only trusted clock override (ISO-8601); requires --synthetic; default is the live UTC clock for the launch-boundary freshness recheck",
+    )
+    execute_parser.add_argument(
+        "--synthetic", action="store_true",
+        help="explicitly synthetic operation: permits --now and freezes the launch decision clock at the command timestamp",
     )
     for flag in ("--delegist-bin", "--target-root", "--adapter-executable", "--workspaces-root"):
         execute_parser.add_argument(flag, default=argparse.SUPPRESS)
@@ -516,7 +520,14 @@ def main(argv=None):
                      "detail": "delegist bin, target root, adapter executable and workspaces root are required"},
                     2,
                 )
+            if getattr(args, "now", None) and not getattr(args, "synthetic", False):
+                return _emit(
+                    {"ok": False, "code": "invalid_payload",
+                     "detail": "--now requires --synthetic (synthetic-only clock override)"},
+                    2,
+                )
             trusted_now_fn = _now  # live trusted clock
+            synthetic_clock = bool(getattr(args, "synthetic", False)) and not getattr(args, "now", None)
             if getattr(args, "now", None):
                 try:
                     from .store import parse_time
@@ -536,7 +547,8 @@ def main(argv=None):
                 args.adapter_executable,
                 args.workspaces_root,
                 max_snapshot_age_seconds=args.max_snapshot_age_seconds,
-                trusted_now_fn=trusted_now_fn,
+                trusted_now_fn=trusted_now_fn if not synthetic_clock else None,
+                synthetic_clock=synthetic_clock,
             )
             outcome = service.execute(
                 actor, args.command_id, _load_payload_file(args.payload_file), now,

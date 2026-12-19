@@ -113,7 +113,7 @@ class ReconcileTestCase(unittest.TestCase):
         self.service = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
             max_snapshot_age_seconds=3600,
-        )
+         synthetic_clock=True)
         self.prepare()
 
     def _git(self, *args):
@@ -406,7 +406,7 @@ class HeldReconcileTest(ReconcileTestCase):
             reopened, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces",
             max_snapshot_age_seconds=3600,
-        )
+         synthetic_clock=True)
         with self.assertRaises(AdmissionDenied) as ctx:
             self.admission.admit(
                 self.actor(),

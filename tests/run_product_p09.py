@@ -200,7 +200,7 @@ def main(argv):
             target,
             mock_path,
             tmp / "workspaces",
-        )
+         synthetic_clock=True)
         outcome = service.execute(
             actor(),
             "cmd-exec-1",

@@ -213,12 +213,46 @@ class FreshnessLaunchBoundaryTest(ExecutionTestCase):
                 "--adapter-executable", str(self.adapter_path),
                 "--workspaces-root", str(root / "workspaces-cli-rm03"),
                 "--max-snapshot-age-seconds", "3600",
+                "--synthetic",
                 "--now", "2026-01-01T00:50:00Z",
             ],
             capture_output=True, text=True, env=env,
         )
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("availability_expired_by_admission", result.stdout)
+        self.assertEqual(self.launches(), 0)
+
+    def test_cli_now_without_synthetic_rejected(self):
+        # P12-RM03-F: deterministic --now is confined to explicit
+        # synthetic operation; without --synthetic the CLI refuses
+        # before any launch decision.
+        root = Path(self.tmp.name)
+        fake_delegist = root / "fake-delegist-rm03f"
+        fake_delegist.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_delegist.chmod(0o755)
+        payload_file = root / "execute-rm03f.json"
+        payload_file.write_text(json.dumps(self.execute_payload()), encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "factorist",
+                "--db", str(self.db), "--mapping", str(self.mapping_path),
+                "--external-id", "os:olga",
+                "execute-attempt",
+                "--command-id", "cmd-exec-cli-rm03f",
+                "--payload-file", str(payload_file),
+                "--delegist-bin", str(fake_delegist),
+                "--target-root", str(self.target),
+                "--adapter-executable", str(self.adapter_path),
+                "--workspaces-root", str(root / "workspaces-cli-rm03f"),
+                "--max-snapshot-age-seconds", "3600",
+                "--now", "2026-01-01T00:50:00Z",
+            ],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("--now requires --synthetic", result.stdout)
         self.assertEqual(self.launches(), 0)
 
     def test_allowance_reservation_released_by_never_started(self):

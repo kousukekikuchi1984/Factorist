@@ -276,7 +276,7 @@ class RouteBindingDispatchTest(VerificationTestCase):
             reopened, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces-restart-rm02f",
             max_snapshot_age_seconds=3600,
-        )
+         synthetic_clock=True)
         before = self.fake.calls
         outcome = restarted_execution.execute(
             self.actor("os:olga"), "cmd-exec-rm02f-replay",

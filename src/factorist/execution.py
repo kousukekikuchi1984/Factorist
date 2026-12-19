@@ -187,22 +187,27 @@ class ExecutionService:
         workspaces_root,
         max_snapshot_age_seconds=None,
         trusted_now_fn=None,
+        synthetic_clock=False,
     ):
         # P12-N: optional freshness policy for the pre-dispatch
         # revalidation. When configured (or when the payload
         # carries freshness evidence), stale/missing evidence
         # denies before any workspace is created or launch occurs.
         self.max_snapshot_age_seconds = max_snapshot_age_seconds
-        # P12-RM03: trusted clock for dispatch freshness checks.
-        # Defaults to the caller-supplied `now` argument; the CLI
-        # passes a live UTC clock (or --now override) so evidence
-        # expiring during workspace preparation is caught at the
-        # launch boundary. The clock is read once per gate (early
-        # and launch-boundary), so an advancing clock can differ
-        # between the two reads.
+        # P12-RM03/RM03-F: trusted clock for dispatch freshness checks.
+        # Modes (exactly one decision source per read):
+        # - trusted_now_fn callable: fresh reading per gate (CLI live
+        #   UTC by default; injected synthetic clocks in tests).
+        # - synthetic_clock=True: deterministic caller `now` reuse,
+        #   confined to explicitly synthetic operations.
+        # - default: live UTC clock, read fresh at the last launch
+        #   decision (never the frozen caller timestamp).
+        # The clock is read once per gate (early and launch-boundary),
+        # so an advancing clock can differ between the two reads.
         if trusted_now_fn is not None and not callable(trusted_now_fn):
             raise ValueError("trusted_now_fn must be callable")
         self._trusted_now_fn = trusted_now_fn
+        self._synthetic_clock = bool(synthetic_clock)
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
         # Roots are resolved absolute: HOME/PATH handed to the adapter
@@ -214,10 +219,18 @@ class ExecutionService:
         self.workspaces_root = Path(workspaces_root).resolve()
 
     def _launch_now(self, now):
-        """Trusted clock value for the launch-boundary recheck."""
+        """Trusted clock value for the launch-boundary recheck.
+
+        Invalid/absent readings flow into evaluate_freshness, which
+        denies with admission_time_invalid (fail closed, no launch).
+        """
         if self._trusted_now_fn is not None:
             return self._trusted_now_fn()
-        return now
+        if self._synthetic_clock:
+            return now
+        from datetime import datetime, timezone
+
+        return datetime.now(timezone.utc)
 
     def _recheck_freshness_at_launch(self, payload, now, admission):
         """Re-evaluate freshness at the sender boundary (RM03).

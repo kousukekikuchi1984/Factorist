@@ -190,7 +190,7 @@ class VerificationTestCase(unittest.TestCase):
         self.execution = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
             max_snapshot_age_seconds=3600,
-        )
+         synthetic_clock=True)
         self.verifier = VerificationService(self.store, self.target, root / "workspaces")
         self.sync_adapter = FakeSyncAdapter()
         self.context = ContextService(self.store, self.sync_adapter, root)
