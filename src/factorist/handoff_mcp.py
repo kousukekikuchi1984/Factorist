@@ -87,6 +87,103 @@ class StaticIdentityProvider:
         return self._principal
 
 
+def _scoped_facts(snapshot_id, digest, content):
+    """Minimum approved facts for the original continuity questions.
+
+    Facts are derived only from the granted snapshot content and
+    each carries a citation bound to the snapshot digest. Missing
+    or contradicted evidence yields an explicit insufficient fact
+    and never supports an affirmative claim.
+    """
+    facts = []
+    sources = content.get("sources") if isinstance(content, dict) else None
+    if not isinstance(sources, list):
+        sources = []
+    for source in sources:
+        if not isinstance(source, dict):
+            continue
+        revision = source.get("revision")
+        source_id = source.get("source_id")
+        source_digest = source.get("digest")
+        # The full stored identity is the complete revision/digest
+        # pair; display abbreviations (first 12 chars) are never
+        # storage identity.
+        full_identity = source_digest if isinstance(source_digest, str) else None
+        display_prefix_12 = full_identity[:12] if isinstance(full_identity, str) else None
+        has_full = isinstance(full_identity, str) and len(full_identity) == 64
+        facts.append(
+            {
+                "fact_id": f"revision_identity:{source_id}",
+                "question_scope": "revision_identity",
+                "claim": "full_revision_identity_recorded" if has_full else "revision_identity_insufficient",
+                "source_id": source_id,
+                "source_revision": revision,
+                "full_identity_digest": full_identity,
+                "display_prefix_12": display_prefix_12,
+                "display_only": True,
+                "storage_rule": "full_identity_required_display_prefix_not_identity",
+                "citation": {
+                    "snapshot_id": snapshot_id,
+                    "snapshot_digest": digest,
+                    "source_id": source_id,
+                    "source_revision": revision,
+                    "source_digest": source_digest,
+                },
+            }
+        )
+    if not any(f.get("question_scope") == "revision_identity" for f in facts):
+        facts.append(
+            {
+                "fact_id": "revision_identity:missing",
+                "question_scope": "revision_identity",
+                "claim": "revision_identity_insufficient",
+                "citation": {"snapshot_id": snapshot_id, "snapshot_digest": digest},
+            }
+        )
+
+    acceptances = content.get("acceptance") if isinstance(content, dict) else None
+    if not isinstance(acceptances, list):
+        acceptances = []
+    # Shipment is never claimed from acceptance alone.
+    if acceptances:
+        latest = acceptances[-1] if isinstance(acceptances[-1], dict) else {}
+        facts.append(
+            {
+                "fact_id": f"shipment_status:{latest.get('acceptance_id')}",
+                "question_scope": "shipment_status",
+                "claim": "accepted_artifact_recorded_not_release",
+                "acceptance_recorded": True,
+                "acceptance_id": latest.get("acceptance_id"),
+                "accepted_attempt_id": latest.get("attempt_id"),
+                "release_recorded": False,
+                "release_status": "not_recorded",
+                "shipped_claim_supported": False,
+                "citation": {
+                    "snapshot_id": snapshot_id,
+                    "snapshot_digest": digest,
+                    "acceptance_id": latest.get("acceptance_id"),
+                    "verification_id": latest.get("verification_id"),
+                    "attempt_id": latest.get("attempt_id"),
+                    "tree_digest": latest.get("tree_digest"),
+                },
+            }
+        )
+    else:
+        facts.append(
+            {
+                "fact_id": "shipment_status:missing",
+                "question_scope": "shipment_status",
+                "claim": "shipment_evidence_insufficient",
+                "acceptance_recorded": False,
+                "release_recorded": False,
+                "release_status": "not_recorded",
+                "shipped_claim_supported": False,
+                "citation": {"snapshot_id": snapshot_id, "snapshot_digest": digest},
+            }
+        )
+    return facts
+
+
 class HandoffMcpAdapter:
     """Narrow JSON-RPC adapter over granted snapshot reads."""
 
@@ -254,6 +351,7 @@ class HandoffMcpAdapter:
             response["error"].setdefault("data", {})["layer"] = layer
             return response
         work = read["content"]["work"]
+        scoped_facts = _scoped_facts(read["snapshot_id"], read["digest"], read["content"])
         return self._success(
             request_id,
             {
@@ -276,6 +374,7 @@ class HandoffMcpAdapter:
                                         "product_id": work["product_id"],
                                     }
                                 ],
+                                "scoped_facts": scoped_facts,
                             },
                             sort_keys=True,
                         ),
