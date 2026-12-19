@@ -807,7 +807,7 @@ class ExecutionService:
         # so pauses, resumes, and overrun settlements that landed
         # during preparation are honored at the last decision.
         final_gate = self.store.allowance_dispatch_gate(
-            actor, admission["admission_id"], now=now,
+            actor, admission["admission_id"], now=self._launch_now(now),
         )
         if final_gate["outcome"] == "deny":
             after = tree_snapshot(worker)

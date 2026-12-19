@@ -157,8 +157,12 @@ class FinalDispatchTest(AllowancePauseTest):
         self._amend_and_approve(self._policy(pause=False, warning=80))
         admitted = self._admit(max_bound=80)
         self.assertTrue(admitted["admitted"], admitted)
+        self.assertTrue(admitted.get("allowance_warning"), admitted)
+        before = self.fake.calls
         outcome = self._execute_w2(self.execution, admitted, "cmd-exec-rm05f-warn")
         self.assertEqual(outcome["state"], "completed", outcome)
+        self.assertEqual(self.fake.calls, before + 1)
+        self.assertEqual(self.store.latched_windows(KEY), set())
 
     def test_resume_blocked_by_retained_unknown_and_pool_scope(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
