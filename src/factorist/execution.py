@@ -422,21 +422,27 @@ class ExecutionService:
                         f"command {command_id} was already used for another operation"
                     ),
                 )
-            # No-launch classifications (freshness/stop/pause held
-            # before the sender boundary) report launches: 0 on
-            # replay exactly as on first outcome; every attempt
-            # past the boundary launched once.
-            if attempt.get("internal_calls") is not None:
-                attempt["launches"] = 1 if attempt["internal_calls"] > 0 else 0
-                return {**attempt, "replayed": True}
-            attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
-                "freshness_denied_at_launch" in attempt
-                or any(
-                    reason.endswith("_before_launch")
-                    for reason in attempt.get("hold_reasons") or []
-                )
-                or attempt.get("receipt_status") is None
-            ) else 1
+            # P12-AC02: preserve launch/invocation/send evidence independently.
+            # Never derive zero or launch count from another counter.
+            launch_state = attempt.get("launch_state")
+            invocation_state = attempt.get("invocation_state")
+            internal_sends = attempt.get("internal_sends")
+            if launch_state == "confirmed" or invocation_state in ("confirmed", "intent"):
+                attempt["launches"] = 1
+            elif launch_state == "none":
+                attempt["launches"] = 0
+            elif launch_state == "intent":
+                attempt["launches"] = 1
+            else:
+                # Unknown legacy evidence: preserve uncertainty.
+                # Do NOT coerce to 0 or 1.
+                attempt["launches"] = None
+            # Keep internal_sends unknown when unknown.
+            if internal_sends is None and attempt.get("internal_calls") is None:
+                attempt["internal_sends"] = None
+            elif internal_sends is None and attempt.get("internal_calls") is not None:
+                # conservative fallback for partially-migrated rows
+                attempt["internal_sends"] = attempt.get("internal_calls")
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
@@ -763,11 +769,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [route_hold],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         if allowance_denial_reason is not None:
             after = tree_snapshot(worker)
             classified = self.store.classify_attempt(
@@ -788,11 +800,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [allowance_denial_reason],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         # P12-RM07: reject unsupported routes before launch when the
         # trusted route policy requires observations the pinned adapter
         # cannot provide. Classified as held before sender invocation;
@@ -819,11 +837,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": ["identity_proof_unsupported", *[f"unsupported_{name}" for name in unsupported]],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
         # P12-RM03: recheck freshness a second time at the sender
         # boundary, after workspace preparation, with the trusted
         # clock. A denial here classifies the prepared attempt as
@@ -854,6 +878,9 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [launch_denial.fields.get("reason", "freshness_denied")],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
@@ -862,6 +889,9 @@ class ExecutionService:
                 **classified,
                 "launches": 0,
                 "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 "unauthorized_paths": [],
                 "freshness_denied_at_launch": True,
             }
@@ -906,11 +936,17 @@ class ExecutionService:
                         "patch_paths": [],
                         "hold_reasons": ["fanout_unenforceable"],
                         "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                     },
                     now,
                     reason=reason,
                 )
-                return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+                return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
         def _record_invocation(count, _attempt_id=attempt_id):
             self.store.record_sender_invocation(actor, _attempt_id, count, now)
@@ -943,6 +979,9 @@ class ExecutionService:
                             else "paused_before_launch"
                         ],
                         "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                     },
                     now,
                     reason=reason,
@@ -972,7 +1011,10 @@ class ExecutionService:
                     )
                 except Exception:
                     pass
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
         # P12-RM05-F: durable final dispatch decision. Re-run the
         # allowance gate serially (its own short BEGIN IMMEDIATE
@@ -1003,11 +1045,17 @@ class ExecutionService:
                     "patch_paths": [],
                     "hold_reasons": [final_gate["reason"] or "allowance_dispatch_denied"],
                     "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none",
                 },
                 now,
                 reason=reason,
             )
-            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+            return {**classified, "launches": 0, "internal_calls": 0,
+                        "internal_sends": 0,
+                        "launch_state": "none",
+                        "invocation_state": "none", "unauthorized_paths": []}
 
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
@@ -1024,7 +1072,19 @@ class ExecutionService:
         dispatcher_exit = None
         fanout_exceeded = False
         try:
+            # P12-AC02: mark launch intent before crossing adapter boundary.
+            try:
+                self.store.mark_attempt_boundary(actor, attempt_id, "launch", "intent", now)
+                self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "intent", now)
+            except Exception:
+                pass
             completed = sender.run_once(argv, env, timeout=timeout)
+            # P12-AC02: adapter invocation returned (boundary crossed).
+            try:
+                self.store.mark_attempt_boundary(actor, attempt_id, "launch", "confirmed", now)
+                self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "confirmed", now)
+            except Exception:
+                pass
             stdout = completed.stdout or ""
             dispatcher_exit = completed.returncode
         except FanoutExceeded:
