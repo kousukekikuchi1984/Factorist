@@ -154,6 +154,25 @@ disposition by the settlement-recovery work (P12-RM09); a
 correction itself never launches, accepts, reopens authority, or
 posts a second charge.
 
+## Observed-consumption settlement (P12-RM09)
+
+Failed or held work can still carry trustworthy measured billing
+evidence. With explicit authorized disposition
+(`reconcile_billing_evidence(..., settle_observed=True)` or CLI
+`--settle-observed`), a join whose only remaining reasons are
+outcome/verdict reasons (`receipt_not_completed`,
+`verdict_not_passed`, `verdict_unbacked`,
+`missing_record:artifact_verdict`,
+`missing_record:receipt_report`) settles the effective measured
+amount exactly once as `observed_settled` — financial accounting
+only: work stays blocked (`block_work`), acceptance remains a
+separate step, and no retry is authorized. Every identity, scope,
+timing, attribution, digest, and window reason still blocks.
+Settlement is recoverable across write boundaries: the settle
+transaction commits before the result row, interruption before
+commit rolls back for an exactly-once retry, and replay after
+settlement returns the settled outcome without double-charging.
+
 ## What offline exercise cannot establish
 
 Real provider launch/billing record shapes, id stability,

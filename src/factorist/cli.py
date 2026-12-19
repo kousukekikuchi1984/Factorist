@@ -284,6 +284,10 @@ def main(argv=None):
     )
     reconcile_billing.add_argument("--command-id", required=True)
     reconcile_billing.add_argument("--attempt-id", required=True)
+    reconcile_billing.add_argument(
+        "--settle-observed", action="store_true",
+        help="P12-RM09: authorize settling measured observed consumption for failed/held work (never acceptance)",
+    )
     issue_grant = sub.add_parser(
         "issue-handoff-grant", help="issue a scoped handoff read grant"
     )
@@ -588,7 +592,8 @@ def main(argv=None):
                 outcome = service.inspect_attempt_draft(actor, args.attempt_id, now)
             elif args.command == "reconcile-billing":
                 outcome = service.reconcile_billing_evidence(
-                    actor, args.command_id, args.attempt_id, now
+                    actor, args.command_id, args.attempt_id, now,
+                    settle_observed=bool(getattr(args, "settle_observed", False)),
                 )
                 if outcome.get("status") != "matched":
                     outcome = {**outcome, "ok": False}

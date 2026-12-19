@@ -1327,7 +1327,7 @@ class ExecutionService:
         ).hexdigest()[:8]
         return self.workspaces_root / key
 
-    def reconcile_billing_evidence(self, actor, command_id, attempt_id, now):
+    def reconcile_billing_evidence(self, actor, command_id, attempt_id, now, settle_observed=False):
         """Join all seven records and settle exposure exactly once (P12-R).
 
         Ordering is non-circular: independent verification and
@@ -1350,6 +1350,100 @@ class ExecutionService:
         reservation = self.store.get_allowance_reservation_by_admission(
             attempt["admission_id"]
         )
+
+        def _settle_effective_billing():
+            _eff, _c = self.store._effective_evidence(attempt_id)
+            _billing = next((e for e in _eff if e["kind"] == "billing_line"), None)
+            amount = _billing["amount"] if _billing else reservation["max_bound"]
+            window_key = reservation["window_key"]
+            windows = json.loads(reservation["windows_json"] or "[]")
+            for entry in windows:
+                if entry.get("kind") != "rolling":
+                    continue
+                from .freshness import to_epoch as _to_epoch
+
+                epoch = _to_epoch(now)
+                start0, end0 = entry.get("start"), entry.get("end")
+                if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0 and epoch >= end0:
+                    duration = end0 - start0
+                    offset = int((epoch - start0) // duration)
+                    window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                break
+            settled_row = self.store.settle_allowance_reservation(
+                actor,
+                reservation["allowance_key"],
+                reservation["operation_id"],
+                amount,
+                now,
+                window_key=window_key,
+            )
+            return settled_row, amount
+
+        _latest = self.store.latest_reconciliation_result(attempt_id)
+        _observed_allowed = {
+            "receipt_not_completed",
+            "verdict_not_passed",
+            "verdict_unbacked",
+            "missing_record:artifact_verdict",
+            "missing_record:receipt_report",
+        }
+        # P12-RM09 recovery/replay (never stale): when the reservation
+        # is already settled, re-derive the result from the CURRENT
+        # evaluation instead of returning a cached outcome. A crash
+        # between settle commit and result persistence recovers by
+        # persisting the missing matched/observed row exactly once;
+        # a post-settlement correction surfaces as unresolved below
+        # rather than being swallowed by a stale replay.
+        if reservation is not None and reservation["state"] == "settled":
+            _reasons_now = set(evaluation["reasons"])
+            if "settled_correction_pending_disposition" not in _reasons_now:
+                if evaluation["status"] == "matched":
+                    if _latest is not None and _latest["status"] == "matched":
+                        return {
+                            **_latest,
+                            "status": "matched",
+                            "block_work": False,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "replayed": True,
+                        }
+                    persisted_rec = self.store.record_reconciliation_result(
+                        actor, attempt_id, "matched", [], now
+                    )
+                    return {
+                        **evaluation, **persisted_rec,
+                        "status": "matched",
+                        "block_work": False,
+                        "settled_reservation": reservation["reservation_id"],
+                        "already_settled": True,
+                        "observed_consumption": reservation.get("confirmed_amount"),
+                    }
+                _recovery_allowed = _observed_allowed | {"settled_reservation_unresolved"}
+                if _reasons_now and _reasons_now <= _recovery_allowed:
+                    if _latest is not None and _latest["status"] == "observed_settled":
+                        return {
+                            **_latest,
+                            "status": "observed_settled",
+                            "block_work": True,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "observed_consumption": reservation.get("confirmed_amount"),
+                            "replayed": True,
+                        }
+                    if settle_observed and attempt["state"] in ("failed", "held"):
+                        persisted_rec = self.store.record_reconciliation_result(
+                            actor, attempt_id, "observed_settled",
+                            sorted(_reasons_now - {"settled_reservation_unresolved"}),
+                            now,
+                        )
+                        return {
+                            **persisted_rec,
+                            "status": "observed_settled",
+                            "block_work": True,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "observed_consumption": reservation.get("confirmed_amount"),
+                        }
         if evaluation["status"] == "matched":
             latest = self.store.latest_reconciliation_result(attempt_id)
             if latest is not None and latest["status"] == "matched" and (
@@ -1365,49 +1459,10 @@ class ExecutionService:
                     "already_settled": reservation is not None,
                     "replayed": True,
                 }
-            # P12-RM08-F2: settle the EFFECTIVE billing amount (latest
-            # correction per chain), matching what evaluation matched.
-            _effective_billing, _corrs = self.store._effective_evidence(attempt_id)
-            billing = next(
-                (e for e in _effective_billing if e["kind"] == "billing_line"),
-                None,
-            )
+            # Settle FIRST (effective amount), persist result after.
             settled = None
             if reservation is not None:
-                amount = billing["amount"] if billing else reservation["max_bound"]
-                # Settlement credits the reservation's policy window
-                # (rolling windows recomputed at settlement time);
-                # the billing window is a containment check, not
-                # the ledger window.
-                window_key = reservation["window_key"]
-                windows = json.loads(reservation["windows_json"] or "[]")
-                # Scalar settled_window_key: the current period of
-                # the first rolling entry (if any); confirmed
-                # credit itself is per-window in _allowance_sums.
-                for entry in windows:
-                    if entry.get("kind") != "rolling":
-                        continue
-                    from .freshness import to_epoch as _to_epoch
-
-                    epoch = _to_epoch(now)
-                    start0, end0 = entry.get("start"), entry.get("end")
-                    if epoch is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0 and epoch >= end0:
-                        duration = end0 - start0
-                        offset = int((epoch - start0) // duration)
-                        window_key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
-                    break
-                # Settle FIRST: a matched result is persisted only
-                # after settlement succeeds, so a failed settle
-                # (actor mismatch, retained, ...) never leaves a
-                # false matched row behind.
-                settled = self.store.settle_allowance_reservation(
-                    actor,
-                    reservation["allowance_key"],
-                    reservation["operation_id"],
-                    amount,
-                    now,
-                    window_key=window_key,
-                )
+                settled, _amount = _settle_effective_billing()
             persisted = self.store.record_reconciliation_result(
                 actor, attempt_id, "matched", [], now
             )
@@ -1418,6 +1473,37 @@ class ExecutionService:
             if settled is not None:
                 result["overrun"] = bool(settled.get("overrun"))
             return result
+        # P12-RM09: authorized observed-consumption disposition for
+        # failed/held work. Only outcome/verdict reasons may remain;
+        # every join/identity/scope/timing/attribution reason above
+        # still blocks. Settlement is financial accounting only —
+        # acceptance and retry remain separate and blocked.
+        if (
+            settle_observed
+            and attempt["state"] in ("failed", "held")
+            and reservation is not None
+            and reservation["state"] == "outstanding"
+            and evaluation["reasons"]
+            and set(evaluation["reasons"]) <= _observed_allowed
+        ):
+            _eff_obs, _c_obs = self.store._effective_evidence(attempt_id)
+            _billing_obs = next(
+                (e for e in _eff_obs if e["kind"] == "billing_line"), None
+            )
+            if _billing_obs is not None and _billing_obs.get("amount") is not None:
+                settled_obs, amount_obs = _settle_effective_billing()
+                persisted_obs = self.store.record_reconciliation_result(
+                    actor, attempt_id, "observed_settled",
+                    evaluation["reasons"], now,
+                )
+                return {
+                    **persisted_obs,
+                    "status": "observed_settled",
+                    "block_work": True,
+                    "settled_reservation": settled_obs["reservation_id"],
+                    "observed_consumption": amount_obs,
+                    "overrun": bool(settled_obs.get("overrun")),
+                }
         persisted = self.store.record_reconciliation_result(
             actor, attempt_id, "unresolved", evaluation["reasons"], now
         )
