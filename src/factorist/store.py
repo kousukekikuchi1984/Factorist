@@ -5799,15 +5799,10 @@ class RequestStore:
                     actor, f"attempt:{attempt_id}", now,
                     InvalidPayload("classification.internal_calls must be a non-negative integer"),
                 )
+            # Monotonic merge: never lower a durable pre-send marker.
             if internal_calls is None:
                 internal_calls = row["internal_calls"]
             elif row["internal_calls"] is not None:
-                # Never lower a durable pre-send marker.
-                internal_calls = max(int(internal_calls), int(row["internal_calls"]))
-            if internal_calls is None:
-                internal_calls = row["internal_calls"]
-            elif row["internal_calls"] is not None:
-                # Never lower a durable pre-send marker.
                 internal_calls = max(int(internal_calls), int(row["internal_calls"]))
             conn.execute(
                 "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
@@ -6123,6 +6118,15 @@ class RequestStore:
             launches = inspection.get("launches")
             if isinstance(launches, bool) or not isinstance(launches, int) or launches < 0:
                 raise InvalidPayload("inspection.launches must be a non-negative integer")
+            # P12-RM06-F2: one no-start rule everywhere. A positive
+            # durable sender marker contradicts a zero-launch claim
+            # (the marker proves the sender may have crossed, which
+            # is not proof of delivery — hence hold, not release).
+            if launches == 0 and (row["internal_calls"] or 0) > 0:
+                raise PrerequisiteMissing(
+                    "inspection launches contradict durable sender marker",
+                    missing="sender_evidence_contradicts_no_start",
+                )
             descendants = inspection.get("descendants")
             if not isinstance(descendants, list) or not all(
                 isinstance(d, dict)
@@ -6219,6 +6223,7 @@ class RequestStore:
         alive = [d for d in (inspection or {}).get("descendants", []) if d.get("alive")]
         never_started_ok = bool(
             inspection
+            and (row["internal_calls"] is None or row["internal_calls"] == 0)
             and inspection.get("launches") == 0
             and inspection.get("changed_paths") == []
             and inspection.get("report_present") is False
@@ -6250,7 +6255,12 @@ class RequestStore:
                 ):
                     missing.append("inspection_incomplete")
                 if disposition == "never_started" and not never_started_ok:
+                    if (row["internal_calls"] or 0) > 0:
+                        missing.append("sender_evidence_contradicts_no_start")
                     missing.append("never_started_evidence")
+        if disposition == "never_started" and (row["internal_calls"] or 0) > 0 and \
+                "sender_evidence_contradicts_no_start" not in missing:
+            missing.append("sender_evidence_contradicts_no_start")
         return {
             "exists": True,
             "state": row["state"],
@@ -6368,6 +6378,15 @@ class RequestStore:
                         PrerequisiteMissing(
                             "inspection does not cover the recorded patch paths",
                             missing="inspection_incomplete",
+                        ),
+                    )
+                if disposition == "never_started" and (row["internal_calls"] or 0) > 0:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, command_id, now,
+                        PrerequisiteMissing(
+                            "durable sender marker contradicts never-started claim",
+                            missing="sender_evidence_contradicts_no_start",
                         ),
                     )
                 if disposition == "never_started" and not (

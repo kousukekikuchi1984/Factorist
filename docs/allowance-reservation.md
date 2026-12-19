@@ -267,7 +267,15 @@ committing after the final gate are not ordered against the send
 (no transaction spans sender work); the sender marker then
 provides the durable exposure record. A final-gate
 denial classifies the prepared attempt held with the gate reason
-and zero internal calls; verified `never_started` reconciliation
+and zero internal calls. P12-RM06-F2 pins one no-start rule across
+inspection, reconciliation readiness, and reservation release: a
+positive durable sender marker (`internal_calls > 0`, which proves
+the sender may have crossed — not proof of delivery) contradicts
+any zero-launch claim (`sender_evidence_contradicts_no_start`)
+and blocks release; verified no-start requires marker 0 (or a
+legacy NULL marker plus full inspection proof: zero launches, no
+changed paths, no report, receipt/dispatcher never crossed) and
+releases slot/intent/reservation exactly once. Verified `never_started` reconciliation
 then releases slot/intent/reservation exactly once. Resume is
 bound to the allowance pool scope (every latched/reserved product
 must be in the actor's products) and is blocked while any
