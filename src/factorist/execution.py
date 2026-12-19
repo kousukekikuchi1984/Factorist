@@ -41,7 +41,16 @@ HEX = re.compile(r"\A[0-9a-f]+\Z")
 
 
 class DelegistAdapter:
-    """Runs the pinned Delegist binary exactly once per call."""
+    """Runs the pinned Delegist binary exactly once per call.
+
+    P12-RM06-F1: the pinned binary is opaque below this boundary —
+    one invocation may contain many provider requests and no
+    per-request count is observable here. Controlled (allowance-
+    reserved) routes therefore refuse before launch unless a
+    future adapter version declares enforceable evidence.
+    """
+
+    fanout_enforcement = "opaque"
 
     def __init__(self, binary):
         self.binary = str(binary)
@@ -139,16 +148,47 @@ def _path_allowed(path, allowed):
     return False
 
 
-class CountingSender:
-    """Trusted per-request sender boundary (P12-RM06).
+def adapter_fanout_capability(adapter):
+    """Classify adapter fan-out evidence (P12-RM06-F1).
 
-    Wraps the Delegist adapter: the host counts actual sender
-    invocations itself and refuses the first call beyond the
-    proven bound BEFORE it reaches the real sender. Caller
-    estimates never reach this class. Adapters without an
-    independently enforceable maximum surface as
-    `enforceable=False` and are refused at dispatch when a
-    fan-out bound exists.
+    Returns (mode, guaranteed_max):
+    - ("instrumented", None): adapter reports every internal send
+      through the observer CountingSender installs; the bound is
+      enforced per internal send before it reaches the sender.
+    - ("bounded", N): adapter guarantees at most N internal
+      requests per invocation (version-bound declaration).
+    - ("opaque", None): no enforceable evidence (default).
+    A declared mode whose adapter_version contradicts the admitted
+    catalog version is treated as opaque by the caller.
+    """
+    mode = getattr(adapter, "fanout_enforcement", None)
+    # P12-RM06-F1: a bare declaration without version-bound evidence
+    # is opaque. Instrumented additionally requires the observer
+    # hook, without which the cap would silently degrade.
+    version = getattr(adapter, "adapter_version", None)
+    versioned = isinstance(version, str) and bool(version.strip())
+    if mode == "instrumented" and versioned and callable(
+        getattr(adapter, "set_internal_observer", None)
+    ):
+        return "instrumented", None
+    if mode == "bounded" and versioned:
+        guaranteed = getattr(adapter, "max_internal_requests_per_invocation", None)
+        if isinstance(guaranteed, int) and not isinstance(guaranteed, bool) and guaranteed >= 1:
+            return "bounded", guaranteed
+    return "opaque", None
+
+
+class CountingSender:
+    """Trusted sender boundary (P12-RM06/RM06-F1).
+
+    Counts adapter invocations itself and, for instrumented
+    adapters, every internal send reported through the observer —
+    refusing the first excess before it reaches the sender.
+    Caller estimates never reach this class. An invocation count
+    alone never proves an internal-send count: opaque adapters
+    are refused on controlled routes at dispatch (see
+    ExecutionService), and bounded adapters are admitted only
+    when their guarantee fits the proven bound.
     """
 
     def __init__(self, adapter, bound, on_invoke=None):
@@ -156,11 +196,32 @@ class CountingSender:
         self.binary = getattr(adapter, "binary", None)
         self.bound = bound
         self.count = 0
+        self.internal_sends = 0
+        self._observer_used = False
+        self._observer_wired = False
         self._on_invoke = on_invoke
+        self._mode = adapter_fanout_capability(adapter)[0]
 
     @property
     def enforceable(self):
         return self.bound is not None
+
+    @property
+    def observed_internal_calls(self):
+        """Actual internal sends when instrumented, else invocations."""
+        return self.internal_sends if self._mode == "instrumented" else self.count
+
+    def note_internal_send(self):
+        """Observer callback: an instrumented adapter reports each
+        internal send here BEFORE performing it."""
+        if self.bound is not None and self.internal_sends >= self.bound:
+            raise FanoutExceeded(
+                f"internal send {self.internal_sends + 1} exceeds proven bound {self.bound}"
+            )
+        self.internal_sends += 1
+        self._observer_used = True
+        if self._on_invoke is not None:
+            self._on_invoke(self.internal_sends)
 
     def run_once(self, argv, env, timeout=600):
         if self.bound is not None and self.count >= self.bound:
@@ -168,8 +229,16 @@ class CountingSender:
                 f"internal call {self.count + 1} exceeds proven bound {self.bound}"
             )
         self.count += 1
-        if self._on_invoke is not None:
+        # Instrumented markers come only from actual internal sends
+        # (note_internal_send); the invocation marker would falsely
+        # claim a send that may never occur.
+        if self._mode != "instrumented" and self._on_invoke is not None:
             self._on_invoke(self.count)
+        if not self._observer_wired:
+            self._observer_wired = True
+            setter = getattr(self._adapter, "set_internal_observer", None)
+            if callable(setter):
+                setter(self.note_internal_send)
         return self._adapter.run_once(argv, env, timeout=timeout)
 
 
@@ -401,6 +470,22 @@ class ExecutionService:
         # NOT proof and is no longer consulted here. The proven
         # bound comes from the reservation row; enforcement is
         # the CountingSender at the adapter boundary below.
+        # P12-RM06-F1: caller estimates remain advisory for magnitude,
+        # but malformed values deny consistently (service and CLI
+        # share this path; the store gate denies the same way).
+        _claimed = payload.get("internal_calls")
+        if _claimed is not None and not (
+            isinstance(_claimed, int)
+            and not isinstance(_claimed, bool)
+            and 0 <= _claimed <= 2**63 - 1
+        ):
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "caller internal_calls estimate is malformed",
+                    reason="fanout_malformed",
+                ),
+            )
         gate = self.store.allowance_dispatch_gate(
             actor,
             admission["admission_id"],
@@ -737,6 +822,42 @@ class ExecutionService:
             admission["admission_id"]
         )
         fanout_bound = reservation_row["request_bound"] if reservation_row else None
+        # P12-RM06-F1: controlled routes (a reservation exists) require
+        # enforceable per-request evidence before launch. Opaque
+        # adapters and bounded guarantees wider than the proven bound
+        # hold here with zero sends; a version-contradicting
+        # declaration is treated as opaque.
+        cap_mode = None
+        if reservation_row is not None:
+            cap_mode, cap_max = adapter_fanout_capability(self.adapter)
+            _declared_version = getattr(self.adapter, "adapter_version", None)
+            if _declared_version is not None and _declared_version != admission.get("adapter_version"):
+                cap_mode, cap_max = "opaque", None
+            if cap_mode == "opaque" or (cap_mode == "bounded" and fanout_bound is not None and fanout_bound < cap_max):
+                after = tree_snapshot(worker)
+                classified = self.store.classify_attempt(
+                    actor,
+                    attempt_id,
+                    {
+                        "product_id": payload["product_id"],
+                        "state": "held",
+                        "receipt_status": None,
+                        "dispatcher_exit": None,
+                        "adapter_exit": None,
+                        "receipt_digest": None,
+                        "report_ref": None,
+                        "report_digest": None,
+                        "identity_evidence": "missing",
+                        "tree_digest_after": _tree_digest(after),
+                        "patch_digest": hashlib.sha256(b"[]").hexdigest(),
+                        "patch_paths": [],
+                        "hold_reasons": ["fanout_unenforceable"],
+                        "internal_calls": 0,
+                    },
+                    now,
+                    reason=reason,
+                )
+                return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
 
         def _record_invocation(count, _attempt_id=attempt_id):
             self.store.record_sender_invocation(actor, _attempt_id, count, now)
@@ -859,6 +980,16 @@ class ExecutionService:
             timed_out = True
             stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
 
+        # P12-RM06-F1: an instrumented adapter that finishes without
+        # ever reporting a send provides no per-request evidence;
+        # fail closed (unknown outcome) rather than trusting it.
+        fanout_unverified = bool(
+            reservation_row is not None
+            and cap_mode == "instrumented"
+            and not sender._observer_used
+            and not fanout_exceeded
+            and not timed_out
+        )
         receipt = None
         try:
             parsed = json.loads(stdout) if stdout.strip() else None
@@ -867,7 +998,7 @@ class ExecutionService:
         except (json.JSONDecodeError, ValueError):
             receipt = None
         status = receipt.get("status") if receipt else None
-        if fanout_exceeded:
+        if fanout_exceeded or fanout_unverified:
             execution = "unknown"
         elif (
             timed_out
@@ -996,6 +1127,8 @@ class ExecutionService:
         hold_reasons = []
         if fanout_exceeded:
             hold_reasons.append("fanout_exceeded")
+        if fanout_unverified:
+            hold_reasons.append("fanout_unverified")
         if execution == "unknown":
             hold_reasons.append("unknown_outcome")
         if identity_verdict == "identity_violation":
@@ -1033,7 +1166,7 @@ class ExecutionService:
                 "patch_digest": patch_digest,
                 "patch_paths": changed,
                 "hold_reasons": hold_reasons,
-                "internal_calls": sender.count,
+                "internal_calls": sender.observed_internal_calls,
             },
             now,
             reason=reason,
@@ -1072,7 +1205,7 @@ class ExecutionService:
         return {
             **classified,
             "launches": 1,
-            "internal_calls": sender.count,
+            "internal_calls": sender.observed_internal_calls,
             "unauthorized_paths": unauthorized,
         }
 
