@@ -194,13 +194,16 @@ tests):
   account observation fields. See
   [model identity verdicts](model-identity-verdict.md).
 - **D5 — No external launch/billing keys in the schema (closed
-  by P12-R).** Reconciliation to provider records was procedural
-  (operator-kept mapping outside Git). The target
+  by P12-R; tightened by P12-RM08).** Reconciliation to provider
+  records was procedural (operator-kept mapping outside Git). The
   one-to-one join across all seven records — join keys, orphan/
   duplicate/window/scope/delay handling, reservation preservation,
   and the consolidated D1–D7 coverage table — is specified in
   [billing reconciliation](billing-reconciliation.md); implemented
-  since P12-R.
+  since P12-R. RM08 adds causal timing: billing reported_at must be
+  known and must not precede launch start (`billing_timing_unknown`,
+  `billing_reported_before_launch`); future/evaluated-at ordering
+  remains unresolved (`billing_delayed`).
 - **D6 — Snapshot-age bound was opt-in and unset by the CLI (closed by P12-N).**
   Admission now requires a configured finite bound
   (`freshness_policy_missing` otherwise, CLI flag

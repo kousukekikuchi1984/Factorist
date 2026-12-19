@@ -5135,7 +5135,12 @@ class RequestStore:
                 if launch_ev["started_at"] < window_start or launch_ev["ended_at"] > window_end:
                     reasons.append("window_conflict")
             reported_at = billing_ev.get("reported_at")
-            if reported_at is not None and reported_at > evaluated_epoch:
+            if not isinstance(reported_at, int) or isinstance(reported_at, bool):
+                reasons.append("billing_timing_unknown")
+            elif launch_ev is not None and isinstance(launch_ev.get("started_at"), int) and not isinstance(launch_ev.get("started_at"), bool):
+                if reported_at < launch_ev["started_at"]:
+                    reasons.append("billing_reported_before_launch")
+            if isinstance(reported_at, int) and not isinstance(reported_at, bool) and reported_at > evaluated_epoch:
                 reasons.append("billing_delayed")
 
         if billing_ev is not None:
