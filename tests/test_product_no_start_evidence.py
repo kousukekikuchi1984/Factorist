@@ -311,4 +311,3 @@ class NoStartEvidenceTest(FreshnessLaunchBoundaryTest):
         self.assertIsNone(row["internal_calls"])
         from factorist.store import attempt_no_start
         self.assertFalse(attempt_no_start(row))
-
