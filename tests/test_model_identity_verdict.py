@@ -240,5 +240,92 @@ class ModelIdentityVerdictTest(unittest.TestCase):
         self.assertEqual(reasons, ["selected_after_mismatch"])
 
 
+
+class RoutePolicyIdentityTest(unittest.TestCase):
+    """P12-RM07: mandatory observations come from trusted route policy."""
+
+    def evaluate(self, report, route_policy=None, adapter_capabilities=None):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from factorist.identity import evaluate_identity
+        verdict, violations, missing = evaluate_identity(
+            ADMISSION, report, "completed",
+            route_policy=route_policy,
+            adapter_capabilities=adapter_capabilities,
+        )
+        return verdict, (violations if verdict == "identity_violation" else missing)
+
+    def test_legacy_no_policy_keeps_provider_account_advisory(self):
+        report = complete_report()
+        del report["provider_observation"]
+        del report["account_observation"]
+        verdict, reasons = self.evaluate(report, route_policy=None)
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+
+    def test_required_provider_account_missing_with_pinned_adapter_is_unsupported(self):
+        # Trusted route policy (route authority) binds provider/account,
+        # but pinned adapter cannot observe them: insufficient evidence,
+        # not confirmation and not substitution.
+        report = complete_report()
+        del report["provider_observation"]
+        del report["account_observation"]
+        route_policy = {"permitted_bindings": [{"provider": "vendor", "account": "acct"}]}
+        verdict, reasons = self.evaluate(report, route_policy=route_policy)
+        self.assertEqual(verdict, "insufficient_evidence")
+        self.assertIn("provider_observation_unsupported_by_adapter", reasons)
+        self.assertIn("account_observation_unsupported_by_adapter", reasons)
+        self.assertNotIn("provider_mismatch", reasons)
+        self.assertNotIn("account_mismatch", reasons)
+
+    def test_required_observation_missing_when_adapter_can_prove(self):
+        report = complete_report()
+        del report["account_observation"]
+        route_policy = {"permitted_bindings": [{"provider": "vendor", "account": "acct"}]}
+        verdict, reasons = self.evaluate(
+            report, route_policy=route_policy,
+            adapter_capabilities={"provider_observation": True, "account_observation": True},
+        )
+        self.assertEqual(verdict, "insufficient_evidence")
+        self.assertEqual(reasons, ["account_observation_missing"])
+
+    def test_valid_synthetic_control_when_adapter_proves_required_observations(self):
+        report = complete_report()
+        route_policy = {"permitted_bindings": [{"provider": "vendor", "account": "acct"}]}
+        verdict, reasons = self.evaluate(
+            report, route_policy=route_policy,
+            adapter_capabilities={"provider_observation": True, "account_observation": True},
+        )
+        self.assertEqual((verdict, reasons), ("identity_confirmed", []))
+
+    def test_required_observation_conflict_is_violation_not_unavailable(self):
+        report = complete_report()
+        report["account_observation"] = "other-acct"
+        route_policy = {"permitted_bindings": [{"provider": "vendor", "account": "acct"}]}
+        verdict, reasons = self.evaluate(
+            report, route_policy=route_policy,
+            adapter_capabilities={"provider_observation": True, "account_observation": True},
+        )
+        self.assertEqual((verdict, reasons), ("identity_violation", ["account_mismatch"]))
+
+    def test_unsupported_required_observations_prelaunch_helper(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from factorist.identity import unsupported_required_observations
+        route_policy = {"permitted_bindings": [{"provider": "vendor", "account": "acct"}]}
+        self.assertEqual(
+            unsupported_required_observations(route_policy),
+            ["account_observation", "provider_observation"],
+        )
+        self.assertEqual(unsupported_required_observations(None), [])
+        self.assertEqual(
+            unsupported_required_observations(
+                route_policy,
+                {"provider_observation": True, "account_observation": True},
+            ),
+            [],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
+

@@ -22,7 +22,7 @@ from pathlib import Path
 
 from .approvals import _digest as _approvals_digest
 from .freshness import evaluate_freshness
-from .identity import evaluate_identity
+from .identity import evaluate_identity, unsupported_required_observations
 from .store import (
     AdmissionDenied,
     ChangedPayload,
@@ -397,6 +397,21 @@ class ExecutionService:
                 AdmissionDenied(
                     "allowance dispatch gate denied execution",
                     reason=gate["reason"],
+                ),
+            )
+        # P12-RM07: reject unsupported routes before launch when
+        # the trusted route policy requires observations the
+        # pinned adapter cannot provide. No workspace/attempt/
+        # sender invocation is created.
+        route_policy = plan.get("route_authority")
+        unsupported = unsupported_required_observations(route_policy)
+        if unsupported:
+            raise self.store._deny(
+                actor, command_id, now,
+                AdmissionDenied(
+                    "route requires identity observations unsupported by pinned adapter: "
+                    + ", ".join(unsupported),
+                    reason="identity_proof_unsupported",
                 ),
             )
         expected_base = target.get("base_commit")
@@ -774,10 +789,12 @@ class ExecutionService:
                                 ):
                                     adapter_exit = exit_code_value
                                     break
-                        # P12-Q/D4: full identity verdict (see
-                        # factorist.identity). Confirmed violations
-                        # and insufficient proof both hold below;
-                        # neither completes nor accepts.
+                        # P12-Q/D4/RM07: full identity verdict (see
+                        # factorist.identity). Mandatory observations
+                        # come from the trusted route policy (plan
+                        # route authority), not admission claims.
+                        # Confirmed violations and insufficient proof
+                        # both hold below; neither completes nor accepts.
                         identity_verdict, identity_violations, identity_missing = (
                             evaluate_identity(
                                 {
@@ -787,6 +804,7 @@ class ExecutionService:
                                 },
                                 report,
                                 receipt_status=status,
+                                route_policy=plan.get("route_authority"),
                             )
                         )
 
