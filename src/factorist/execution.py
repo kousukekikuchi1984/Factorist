@@ -32,6 +32,8 @@ from .store import (
     StoreError,
     authorize,
     payload_digest,
+    route_authority_digest,
+    validate_route_authority,
 )
 
 RECEIPT_EXIT = {"completed": 0, "failed": 1, "unknown": 2}
@@ -563,6 +565,58 @@ class ExecutionService:
             current = self.store.attempt_by_sequence(prepared["sequence"])
             return {**current, "launches": 0, "replayed": True}
         attempt_id = prepared["attempt_id"]
+        # P12-RM02-F: dispatch revalidates the protected route binding
+        # (digest, approved account, constrained fields) against the
+        # admission. Missing/mismatched authority holds before sender
+        # with zero internal calls; the held attempt remains
+        # reconcilable (never-started) exactly like other no-launch holds.
+        route_hold = None
+        _authority = plan.get("route_authority")
+        if _authority is None:
+            route_hold = "route_authority_missing"
+        else:
+            try:
+                validate_route_authority(_authority)
+            except Exception:
+                route_hold = "route_authority_mismatch"
+            else:
+                if route_authority_digest(_authority) != plan.get("route_authority_digest"):
+                    route_hold = "route_authority_mismatch"
+                elif admission["account"] != _authority.get("approved_account"):
+                    route_hold = "route_authority_mismatch"
+                elif not any(
+                    isinstance(b, dict) and b and all(
+                        admission.get(field) == value
+                        for field, value in b.items()
+                    )
+                    for b in (_authority.get("permitted_bindings") or [])
+                ):
+                    route_hold = "route_binding_not_permitted"
+        if route_hold is not None:
+            after = tree_snapshot(worker)
+            classified = self.store.classify_attempt(
+                actor,
+                attempt_id,
+                {
+                    "product_id": payload["product_id"],
+                    "state": "held",
+                    "receipt_status": None,
+                    "dispatcher_exit": None,
+                    "adapter_exit": None,
+                    "receipt_digest": None,
+                    "report_ref": None,
+                    "report_digest": None,
+                    "identity_evidence": "missing",
+                    "tree_digest_after": _tree_digest(after),
+                    "patch_digest": hashlib.sha256(b"[]").hexdigest(),
+                    "patch_paths": [],
+                    "hold_reasons": [route_hold],
+                    "internal_calls": 0,
+                },
+                now,
+                reason=reason,
+            )
+            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
         if allowance_denial_reason is not None:
             after = tree_snapshot(worker)
             classified = self.store.classify_attempt(

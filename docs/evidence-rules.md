@@ -162,8 +162,14 @@ tests):
   may instead be resolved from route authority stored on the
   approved plan revision (`plans.route_authority_json`, schema
   v20), which is authoritative over payload restatements
-  (`unapproved_account`); legacy plans keep the host-supplied
-  reference under the admit grant.
+  (`unapproved_account`). P12-RM02-F closes the legacy path:
+  admission denies `route_authority_missing` and dispatch holds
+  with zero sends when no protected binding exists, even if all
+  caller documents agree; an omitted account hint resolves from
+  the trusted binding. Dispatch revalidates grant, binding
+  digest, approved account, and constrained binding fields
+  (resource/agent/account/provider/selector/profile/adapter
+  version as constrained) against the admission.
 - **D2 — Binding vs resource document (closed by P12-M).**
   Provider, account, model, profile, and selector are now
   cross-checked against the resource document with

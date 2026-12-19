@@ -51,8 +51,12 @@ class IdentityPolicyPrelaunchTest(RouteAuthorityTest):
         )
         self.assertEqual(outcome["state"], "held")
         self.assertIn("identity_proof_unsupported", outcome["hold_reasons"])
-        self.assertIn("unsupported_account_observation", outcome["hold_reasons"])
+        # P12-RM02-F narrowing: the full test binding constrains
+        # provider but not the account field (approved_account is
+        # dispatch-checked separately), so only provider proof is
+        # required-but-unsupported here.
         self.assertIn("unsupported_provider_observation", outcome["hold_reasons"])
+        self.assertNotIn("unsupported_account_observation", outcome["hold_reasons"])
         self.assertEqual(outcome["launches"], 0)
         self.assertEqual(outcome["internal_calls"], 0)
         self.assertEqual(self.fake.calls, before_calls)

@@ -318,20 +318,19 @@ class AdmissionService:
                     ),
                 )
             approved_bindings = stored_authority.get("permitted_bindings") or []
-        # P12-M (D1): the approved account reference is mandatory
-        # and comes from the trusted host payload under the admit
-        # grant. Absent/blank/non-string denies before routing;
-        # binding-account equality is rechecked after selection.
+        # P12-RM02-F: a protected approved route binding is required
+        # for admission. Missing authority holds/denies even when all
+        # caller documents agree; the payload account hint may only
+        # restate the trusted approved account above. (Previously a
+        # payload required_account could authorize legacy plans.)
         if stored_authority is None:
-            required_account = payload.get("required_account")
-            if not (isinstance(required_account, str) and required_account.strip()):
-                raise _deny(
-                    self.store, actor, command_id, now,
-                    AdmissionDenied(
-                        "approved account reference is required for admission",
-                        reason="approved_account_missing",
-                    ),
-                )
+            raise _deny(
+                self.store, actor, command_id, now,
+                AdmissionDenied(
+                    "approved route authority is required for admission",
+                    reason="route_authority_missing",
+                ),
+            )
         if not valid_policy(self.max_snapshot_age_seconds):
             # P12-N/D6: no silent unlimited-age default. The bound
             # is operator Factorist policy (constructor/CLI), never

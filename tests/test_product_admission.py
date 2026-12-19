@@ -139,6 +139,7 @@ class AdmissionTestCase(unittest.TestCase):
                 },
                 "budget": {"cap": "25", "currency": "USD"},
                 "allowance_exempt": True,
+                "route_authority": {"approved_account": "acct", "permitted_bindings": [{"resource": "A", "selector": "demo/m"}]},
                 "work_items": [
                     {"work_id": "W1", "title": "Freeze oracle", "depends_on": []},
                     {"work_id": "W2", "title": "Implement", "depends_on": ["W1"]},
@@ -287,9 +288,12 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_account_mismatch_denied(self):
-        outcome = self.admit(required_account="other-acct")
-        self.assertEqual(outcome["reason"], "account_mismatch")
-        self.assertFalse(outcome["admitted"])
+        # P12-RM02-F: payload account may only restate the trusted
+        # approved account; a changed hint denies before routing.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.admit(required_account="other-acct")
+        self.assertEqual(ctx.exception.fields["reason"], "unapproved_account")
+        self.assertEqual(self.fake.calls, 0)
 
     def test_unavailable_resource_denied_no_fallback(self):
         outcome = self.admit(available_resources=["ZZZ"])
@@ -439,13 +443,11 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertEqual(outcome["reason"], "stale_snapshot")
 
     def test_absent_required_account_denied_before_routing(self):
-        # P12-M/D1: the approved account reference is mandatory;
-        # omitting it denies before any Allocist call or reservation.
-        with self.assertRaises(AdmissionDenied) as ctx:
-            self.admit(required_account=None)
-        self.assertEqual(ctx.exception.fields["reason"], "approved_account_missing")
-        self.assertEqual(self.fake.calls, 0)
-        self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
+        # P12-RM02-F: with trusted route authority, an omitted
+        # request hint may use the trusted binding (approved
+        # account resolves from the stored authority).
+        outcome = self.admit(required_account=None)
+        self.assertTrue(outcome["admitted"], outcome)
 
     def test_binding_mismatches_denied_account_first(self):
         # P12-M/D1-D2: with the approved account present, a binding
@@ -463,7 +465,9 @@ class BindingDenialTest(AdmissionTestCase):
         )
         outcome = self.admit()
         self.assertFalse(outcome["admitted"])
-        self.assertEqual(outcome["reason"], "account_mismatch")
+        # P12-RM02-F: binding account is checked against the trusted
+        # approved account (unapproved_account), not merely payload.
+        self.assertEqual(outcome["reason"], "unapproved_account")
         self.assertIsNone(self.store.find_admission_by_work(self.plan["plan_id"], "W2"))
 
     def test_provider_model_profile_resource_account_mismatches_denied(self):

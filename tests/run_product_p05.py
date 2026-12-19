@@ -156,6 +156,7 @@ def main(argv):
                 },
                 "budget": {"cap": "25", "currency": "USD"},
                 "allowance_exempt": True,
+                "route_authority": {"approved_account": "acct", "permitted_bindings": [{"resource": "A", "selector": "demo/m"}]},
                 "work_items": [
                     {"work_id": "W1", "title": "Freeze oracle", "depends_on": []},
                     {"work_id": "W2", "title": "Implement", "depends_on": ["W1"]},
