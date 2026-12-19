@@ -1,5 +1,12 @@
 # P12-W synthetic rehearsal and D1–D7 coverage map
 
+> RM13 update: this rehearsal remains the synthetic lifecycle evidence.
+> The full 40-criterion (#73-#84) mapping and D1-D7 reassessment are in
+> [`docs/p12-rm13-coverage-matrix.md`](p12-rm13-coverage-matrix.md).
+> RM09-RM12 corrections (observed settlement, exact handoff source
+> binding, evaluation-vs-acceptance expiry separation, scoped continuity
+> evidence) are reflected in product code and CI-discovered tests.
+
 This document records the offline rehearsal added by P12-W
 (`tests/test_product_rehearsal_p12w.py`) and maps divergences
 D1–D7 to product tests and remaining external dependencies.
