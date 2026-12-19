@@ -153,6 +153,27 @@ class LegacyAllowanceTest(VerificationTestCase):
         }
         with self.assertRaises(InvalidPayload):
             self.store.create_plan(self.actor("os:carol"), "cmd-direct-rm01f", payload, NOW)
+        # Partial/conflicting terms also fail closed at the store boundary.
+        import json as _json
+
+        partials = [
+            {"allowance_policy_json": _json.dumps({"mode": "windowed"})},
+            {"allowance_policy_digest": "a" * 64},
+            {
+                "allowance_policy_json": _json.dumps({"mode": "windowed"}),
+                "allowance_policy_digest": "a" * 64,
+                "allowance_exempt": 1,
+            },
+            {"allowance_exempt": 2},
+            {"allowance_exempt": "yes"},
+        ]
+        for i, extra in enumerate(partials):
+            with self.subTest(partial=i):
+                with self.assertRaises(InvalidPayload):
+                    self.store.create_plan(
+                        self.actor("os:carol"), f"cmd-direct-rm01f-partial-{i}",
+                        {**payload, **extra}, NOW,
+                    )
 
     def test_amend_omit_on_legacy_base_denied(self):
         plan_id = self._amend_and_approve(allowance_exempt=True)
@@ -237,32 +258,59 @@ class LegacyAllowanceTest(VerificationTestCase):
         self.assertEqual(gate["outcome"], "deny")
         self.assertEqual(gate["reason"], "allowance_authorization_missing")
         before_calls = self.fake.calls
-        with self.assertRaises(AdmissionDenied) as ctx:
-            self.execution.execute(
-                self.actor("os:olga"), "cmd-exec-rm01f-legacy",
-                {
-                    "admission_id": admitted["admission_id"],
-                    "plan_id": plan_id,
-                    "work_id": "W2",
-                    "product_id": "factorist",
-                    "selector": "demo/m",
-                    "expected_base_commit": self.base_commit,
-                    "target": {
-                        "repo": "factorist",
-                        "base_commit": self.base_commit,
-                        "allowed_paths": ["scripts/validate_manifest.py"],
-                    },
+        outcome = self.execution.execute(
+            self.actor("os:olga"), "cmd-exec-rm01f-legacy",
+            {
+                "admission_id": admitted["admission_id"],
+                "plan_id": plan_id,
+                "work_id": "W2",
+                "product_id": "factorist",
+                "selector": "demo/m",
+                "expected_base_commit": self.base_commit,
+                "target": {
+                    "repo": "factorist",
+                    "base_commit": self.base_commit,
                     "allowed_paths": ["scripts/validate_manifest.py"],
-                    "freshness_evidence": {
-                        "evaluated_at": FIXTURE["evaluated_at"],
-                        "availability": FIXTURE["state"]["resources"]["A"]["availability"],
-                        "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
-                    },
                 },
-                NOW,
-            )
-        self.assertEqual(ctx.exception.fields["reason"], "allowance_authorization_missing")
+                "allowed_paths": ["scripts/validate_manifest.py"],
+                "freshness_evidence": {
+                    "evaluated_at": FIXTURE["evaluated_at"],
+                    "availability": FIXTURE["state"]["resources"]["A"]["availability"],
+                    "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
+                },
+            },
+            NOW,
+        )
+        # P12-RM01-F B1: held no-launch attempt (reconcilable), no send.
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("allowance_authorization_missing", outcome["hold_reasons"])
+        self.assertEqual(outcome["launches"], 0)
+        self.assertEqual(outcome["internal_calls"], 0)
         self.assertEqual(self.fake.calls, before_calls)
+        # Verified never-started reconciliation frees the slot exactly once.
+        draft = self.execution.inspect_attempt_draft(
+            self.actor("os:olga"), outcome["attempt_id"], NOW
+        )
+        self.execution.request_stop(
+            self.actor("os:olga"), "cmd-stop-rm01f", outcome["attempt_id"], NOW
+        )
+        self.execution.confirm_containment(
+            self.actor("os:olga"), "cmd-contain-rm01f", outcome["attempt_id"], True, NOW
+        )
+        self.execution.record_inspection(
+            self.actor("os:olga"), "cmd-inspect-rm01f", outcome["attempt_id"],
+            {**draft["inspection"], "launches": 0, "external_effects_checked": True},
+            NOW,
+        )
+        reconciled = self.execution.reconcile(
+            self.actor("os:olga"), "cmd-reconcile-rm01f",
+            outcome["attempt_id"], "never_started", NOW,
+        )
+        self.assertEqual(reconciled["disposition"], "never_started")
+        slot = self.store._conn.execute(
+            "SELECT admission_id FROM slot_state WHERE id=1"
+        ).fetchone()
+        self.assertIsNone(slot["admission_id"])
 
     def test_valid_reapproval_restores_admission(self):
         plan_id = self._amend_and_approve(allowance_exempt=True)

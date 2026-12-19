@@ -4140,6 +4140,17 @@ class RequestStore:
                     actor, command_id, now,
                     AdmissionDenied("plan was rejected", reason="plan_rejected"),
                 )
+            # P12-RM01-F (persistence boundary): direct store callers
+            # cannot record admissions for legacy plans either.
+            if plan["allowance_policy_json"] is None and not plan["allowance_exempt"]:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "plan carries no approved allowance policy or explicit exemption",
+                        reason="allowance_authorization_missing",
+                    ),
+                )
             existing_attempt = conn.execute(
                 "SELECT disposition FROM attempts WHERE plan_id = ? AND work_id = ?"
                 " ORDER BY CAST(substr(attempt_id, 9) AS INTEGER) DESC LIMIT 1",

@@ -134,7 +134,7 @@ self-asserted provenance, `unbounded_fallback` rejected at
 plan creation). A plan may instead record an explicit
 approved exemption (`allowance_exempt`); supplying a policy
 for such a plan denies (`allowance_exempt_conflict`). Legacy
-plans with neither keep the P12-L payload-bound path below.
+plans with neither are historical only (P12-RM01-F below).
 
 ## Product implementation (P12-L)
 
@@ -175,8 +175,8 @@ creation. Note: command payload digests for plan creation now
 include the allowance keys on allowance-carrying revisions, so
 a pre-upgrade command id for such a revision retried after
 upgrade fails closed with `ChangedPayload` instead of
-replaying; legacy no-allowance payloads are unchanged and
-still replay. Remaining capacity is computed by the evaluator
+replaying; legacy no-allowance creations/amendments now deny
+instead of replaying a granted revision (fail-closed). Remaining capacity is computed by the evaluator
 but not yet enforced here — capacity accounting against
 reservations arrives with P12-O/P. No provider semantics are
 claimed; enforcement levels remain asserted labels until the
