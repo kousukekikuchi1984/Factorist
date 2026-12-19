@@ -5288,7 +5288,7 @@ class RequestStore:
                 if payload.get(field) is not None:
                     merged[field] = payload[field]
             next_cr = conn.execute(
-                "SELECT COALESCE(MAX(CAST(substr(correction_id, 3) AS INTEGER)), 0) + 1"
+                "SELECT COALESCE(MAX(CAST(substr(correction_id, 4) AS INTEGER)), 0) + 1"
                 " FROM reconciliation_corrections"
             ).fetchone()[0]
             correction_id = f"cr-{next_cr}"
@@ -5334,7 +5334,7 @@ class RequestStore:
 
     def list_reconciliation_corrections(self, attempt_id):
         rows = self._conn.execute(
-            "SELECT * FROM reconciliation_corrections WHERE attempt_id = ? ORDER BY correction_id",
+            "SELECT * FROM reconciliation_corrections WHERE attempt_id = ? ORDER BY version, correction_id",
             (attempt_id,),
         ).fetchall()
         return [dict(r) for r in rows]

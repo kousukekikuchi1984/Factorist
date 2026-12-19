@@ -215,6 +215,21 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
         )
         self.assertEqual(second["version"], 3)
         self.assertEqual(second["amount"], 1)
+        # Third correction must not collide on correction_id sequence.
+        third = self.store.record_reconciliation_correction(
+            self.actor("os:olga"), "cmd-corr-chain-3",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "evidence_id": evidence_id,
+                "expected_version": 3,
+                "source": "provider-export-4",
+                "currency": "USD",
+            },
+            NOW, reason="Provider export re-attested currency",
+        )
+        self.assertEqual(third["version"], 4)
+        self.assertEqual(third["amount"], 1)
+        self.assertNotEqual(third["correction_id"], second["correction_id"])
         settled = self.execution.reconcile_billing_evidence(
             self.actor("os:olga"), "cmd-recon-corr-chain", attempt["attempt_id"],
             "2026-01-01T01:00:00Z",
