@@ -138,6 +138,22 @@ acceptance remains the last separate step.
 | Unmatched items | Held attempts block the slot | Unresolved joins preserve reservations and block work |
 | Replay | Duplicate submissions rejected by admission/execution | Reconciliation replay is idempotent, settles nothing twice |
 
+## Audited corrections (P12-RM08-F2; interface for P12-RM09)
+
+Immutable evidence rows are never overwritten. A correction is an
+append-only record referencing the original `evidence_id`, its
+chain `expected_version` (original is version 1), the attempt, an
+independent `source`, and an auditable reason; only supplied field
+overrides change (missing time/attribution are never inferred —
+the correction must supply them). Evaluation uses the effective
+set: originals minus superseded rows plus the latest correction
+per chain (exactly one effective record per chain). Corrections
+against an already-settled reservation surface as
+`settled_correction_pending_disposition` (unresolved) for explicit
+disposition by the settlement-recovery work (P12-RM09); a
+correction itself never launches, accepts, reopens authority, or
+posts a second charge.
+
 ## What offline exercise cannot establish
 
 Real provider launch/billing record shapes, id stability,
