@@ -32,11 +32,13 @@ PINNED_ADAPTER_CAPABILITIES = {
 def required_observations(route_policy=None):
     """Return the observation names required by trusted route policy.
 
-    Selector/model-selection proof is always required. Provider and
-    account observations are required only when the trusted route
-    policy binds them (a route authority is present). This derives
-    the requirement from policy, not from admission claims or from
-    what a report happens to contain.
+    Selector/model-selection proof is always required. Provider
+    observation is required only when a permitted binding
+    constrains `provider`; account observation only when a
+    binding constrains `account` (never possible through validated
+    route authority, whose binding fields exclude account —
+    account is enforced via approved_account instead). No
+    override key is honored.
     """
     required = {
         "requested", "selected_before", "selected_after",
@@ -49,16 +51,10 @@ def required_observations(route_policy=None):
         required.discard("provider_observation")
         required.discard("account_observation")
         return required
-    required_fields = route_policy.get("required_observations")
-    if isinstance(required_fields, (list, set, tuple)):
-        # Explicit policy wins (only known names).
-        known = {
-            "requested", "selected_before", "selected_after",
-            "provider_observation", "account_observation",
-        }
-        return {name for name in required_fields if name in known} | {
-            "requested", "selected_before", "selected_after"
-        }
+    # P12-RM07-F: no caller override surface. Requirements derive
+    # solely from permitted_bindings below; a required_observations
+    # key in an unvalidated policy dict is ignored here and
+    # rejected by validate_route_authority on protected paths.
     bindings = route_policy.get("permitted_bindings")
     if isinstance(bindings, list) and bindings:
         # P12-RM02-F: provider/account observations are mandatory only
