@@ -442,7 +442,7 @@ class BindingDenialTest(AdmissionTestCase):
         self.assertFalse(outcome["admitted"])
         self.assertEqual(outcome["reason"], "stale_snapshot")
 
-    def test_absent_required_account_denied_before_routing(self):
+    def test_absent_hint_uses_trusted_binding(self):
         # P12-RM02-F: with trusted route authority, an omitted
         # request hint may use the trusted binding (approved
         # account resolves from the stored authority).

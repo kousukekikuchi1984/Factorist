@@ -723,8 +723,6 @@ class AdmissionService:
             deny_reason = "selector_mismatch"
         elif stored_authority is not None and binding.get("account") != required_account:
             deny_reason = "unapproved_account"
-        elif stored_authority is None and binding.get("account") != required_account:
-            deny_reason = "account_mismatch"
         else:
             resources = allocist_input.get("resources") or {}
             resource_doc = resources.get(binding.get("resource"))

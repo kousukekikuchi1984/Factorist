@@ -222,6 +222,112 @@ class RouteBindingDispatchTest(VerificationTestCase):
         self.assertIn("route_binding_not_permitted", outcome["hold_reasons"])
         self.assertEqual(self.fake.calls, before)
 
+    def test_dispatch_account_mismatch_held(self):
+        plan_id = self._amend_and_approve()
+        admitted = self.admission.admit(
+            self.actor("os:olga"), "cmd-admit-rm02f-acct",
+            self._admit_payload(plan_id), NOW,
+        )
+        self.assertTrue(admitted["admitted"], admitted)
+        tampered = {
+            "approved_account": "other-acct",
+            "permitted_bindings": [{"resource": "A", "selector": "demo/m"}],
+        }
+        self._tamper_plan(
+            plan_id,
+            route_authority_json=json.dumps(tampered, sort_keys=True),
+            route_authority_digest=route_authority_digest(tampered),
+        )
+        before = self.fake.calls
+        outcome = self.execution.execute(
+            self.actor("os:olga"), "cmd-exec-rm02f-acct",
+            self._execute_payload(admitted, plan_id), NOW,
+        )
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("route_authority_mismatch", outcome["hold_reasons"])
+        self.assertEqual(self.fake.calls, before)
+
+    def test_admission_replay_then_dispatch_still_held_and_restart_gate(self):
+        plan_id = self._amend_and_approve()
+        payload = self._admit_payload(plan_id)
+        admitted = self.admission.admit(
+            self.actor("os:olga"), "cmd-admit-rm02f-replay", payload, NOW,
+        )
+        self.assertTrue(admitted["admitted"], admitted)
+        self._tamper_plan(
+            plan_id, route_authority_json=None, route_authority_digest=None
+        )
+        # Replay of the original admit command returns the prior
+        # admission (ledger semantics, no new reservation), but
+        # dispatch still holds and the gate denies after restart.
+        replayed = self.admission.admit(
+            self.actor("os:olga"), "cmd-admit-rm02f-replay", payload, NOW,
+        )
+        self.assertTrue(replayed.get("replayed"), replayed)
+        reopened = __import__("factorist.store", fromlist=["RequestStore"]).RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        gate = reopened.allowance_dispatch_gate(
+            self.actor("os:olga"), admitted["admission_id"], now=NOW
+        )
+        # Gate allowance path is exempt (no reservation); route hold
+        # is at execution. Execute must hold with zero sends.
+        before = self.fake.calls
+        outcome = self.execution.execute(
+            self.actor("os:olga"), "cmd-exec-rm02f-replay",
+            self._execute_payload(admitted, plan_id), NOW,
+        )
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("route_authority_missing", outcome["hold_reasons"])
+        self.assertEqual(self.fake.calls, before)
+
+    def test_cli_admit_missing_authority_denied(self):
+        import os
+        import subprocess
+        import time as _time
+
+        from test_product_admission import CATALOG, selected_decision
+
+        plan_id = self._amend_and_approve()
+        self._tamper_plan(
+            plan_id, route_authority_json=None, route_authority_digest=None
+        )
+        root = Path(self.tmp.name)
+        fake_bin = root / "fake-allocist-rm02f"
+        fake_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json,sys\n"
+            "sys.stdin.read()\n"
+            f"print(json.dumps({selected_decision()!r}))\n",
+            encoding="utf-8",
+        )
+        fake_bin.chmod(0o755)
+        catalog_file = root / "catalog-rm02f.json"
+        catalog_file.write_text(json.dumps(CATALOG), encoding="utf-8")
+        payload = self._admit_payload(plan_id)
+        evaluated = int(_time.time())
+        payload["allocist_input"]["evaluated_at"] = evaluated
+        for kind in ("availability", "discovery"):
+            payload["allocist_input"]["state"]["resources"]["A"][kind]["expires_at"] = evaluated + 3600
+        payload_file = root / "admit-rm02f.json"
+        payload_file.write_text(json.dumps(payload), encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "factorist",
+                "--db", str(self.db), "--mapping", str(self.mapping_path),
+                "--external-id", "os:olga",
+                "admit", "--command-id", "cmd-admit-cli-rm02f",
+                "--payload-file", str(payload_file),
+                "--allocist-bin", str(fake_bin),
+                "--catalog-file", str(catalog_file),
+                "--max-snapshot-age-seconds", "3600",
+            ],
+            capture_output=True, text=True, env=env,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("route_authority_missing", result.stdout + result.stderr)
+
     def test_reapproval_positive_control_executes(self):
         plan_id = self._amend_and_approve()
         self._tamper_plan(

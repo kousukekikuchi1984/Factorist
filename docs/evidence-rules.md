@@ -71,8 +71,8 @@ rows are blockers, not passes.
 | Selector differs from catalog | Exclude | Denied `selector_mismatch` | `test_binding_denials` |
 | Selector not advertised | Exclude | Denied `selector_not_advertised` | `test_binding_denials` |
 | Binding field missing (e.g. `provider`) | Exclude | Persisted `invalid`/`malformed_decision` | `test_missing_binding_provider_invalid` |
-| Binding account ≠ approved account, `required_account` supplied | Exclude | Denied `account_mismatch` | `test_account_mismatch_denied` |
-| Binding account ≠ approved, `required_account` **omitted** | Exclude | Denied `approved_account_missing` before routing (D1, since P12-M); with stored route authority the account resolves from the plan and mismatches deny `unapproved_account` (P12-RM02) | `test_absent_required_account_denied_before_routing`, `tests/test_product_route_authority.py` |
+| Binding account ≠ approved account, `required_account` supplied | Exclude | Denied `unapproved_account` (hint restatement, P12-RM02-F) | `test_account_mismatch_denied` |
+| Binding account ≠ approved, `required_account` **omitted** | Exclude | With stored route authority the hint resolves from the plan; without authority denied `route_authority_missing` before routing (P12-RM02-F) | `test_absent_hint_uses_trusted_binding`, `tests/test_product_route_authority.py`, `tests/test_product_route_binding_dispatch.py` |
 | Binding provider/account/model/profile ≠ resource document | Exclude | Denied `account_mismatch`/`provider_mismatch`/`model_mismatch`/`profile_mismatch` (D2, since P12-M) | `test_binding_mismatches_denied_account_first`, `test_provider_model_profile_resource_account_mismatches_denied` |
 | Resource document selector ≠ binding selector | Exclude | Denied `resource_selector_mismatch` (D2, since P12-M) | `test_resource_selector_mismatch_denied` |
 | Discovery adapter version/profile ≠ catalog/binding | Exclude | Denied `profile_mismatch`/`adapter_version_mismatch` (D3, since P12-M) | `test_discovery_adapter_and_profile_mismatch_denied`, `test_provider_model_profile_resource_account_mismatches_denied` (adapter subcases) |
@@ -156,9 +156,9 @@ tests):
 ## Divergences for live readiness (D1–D3 closed by P12-M)
 
 - **D1 — Approved account was optional in the payload (closed by
-  P12-M).** Admission now requires `required_account` before
-  routing (`approved_account_missing`) and denies binding-account
-  mismatches (`account_mismatch`). Since P12-RM02 the account
+  P12-M, tightened by P12-RM02-F).** Admission originally required
+  `required_account` before routing (`approved_account_missing`).
+  Since P12-RM02 the account
   may instead be resolved from route authority stored on the
   approved plan revision (`plans.route_authority_json`, schema
   v20), which is authoritative over payload restatements

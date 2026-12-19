@@ -19,7 +19,7 @@ FIXTURE = ROOT / "tests/fixtures/route-identity-cases.json"
 BINDING_FIELDS = ("resource", "agent", "model", "selector", "provider", "account", "profile")
 CATALOG_FIELDS = ("launcher_agent", "adapter_executable", "adapter_version", "selector")
 PRECEDENCE = [
-    "approved_account_missing",
+    "route_authority_missing",
     "binding_field_missing",
     "unsupported_binding",
     "unapproved_account",
@@ -92,22 +92,23 @@ def evaluate(authority):
     if not isinstance(catalog, dict):
         catalog = None
 
-    # P12-RM02: stored route authority (when present) is the
+    # P12-RM02-F: stored route authority is required and is the
     # approved-account source; payload required_account may only
-    # restate it.
+    # restate it. No authority -> route_authority_missing, even
+    # when caller documents agree (payload fallback removed).
     route_authority = authority.get("route_authority")
     authority_account = None
     if isinstance(route_authority, dict) and route_authority:
         authority_account = route_authority.get("approved_account")
         if not _present(authority_account):
             reasons.append("route_authority_mismatch")
-    approved = authority.get("required_account")
+    else:
+        reasons.append("route_authority_missing")
+    approved = authority_account
     if _present(authority_account):
-        if _present(approved) and approved != authority_account:
+        hint = authority.get("required_account")
+        if _present(hint) and hint != authority_account:
             reasons.append("unapproved_account")
-        approved = authority_account
-    if not _present(approved):
-        reasons.append("approved_account_missing")
 
     missing_binding = [f for f in BINDING_FIELDS if not _present(binding.get(f))]
     if missing_binding:
@@ -255,6 +256,7 @@ class RouteIdentityTest(unittest.TestCase):
         self.assertEqual(
             reasons,
             [
+                "unapproved_account",
                 "account_mismatch",
                 "provider_mismatch",
                 "model_mismatch",
@@ -352,10 +354,9 @@ class RouteIdentityTest(unittest.TestCase):
         )
         outcome, reasons = evaluate(authority)
         self.assertEqual(outcome, "deny")
-        self.assertEqual(reasons[0], "approved_account_missing")
-        # The approved-account comparison is suppressed while the
-        # approved account is missing, but the resource account
-        # comparison still reports account_mismatch.
+        # P12-RM02-F: omitted hint resolves from stored authority;
+        # binding account differs from it -> unapproved_account primary.
+        self.assertEqual(reasons[0], "unapproved_account")
         self.assertIn("account_mismatch", reasons)
         self.assertIn("provider_mismatch", reasons)
         self.assertIn("model_mismatch", reasons)

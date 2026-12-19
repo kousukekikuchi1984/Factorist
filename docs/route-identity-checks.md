@@ -41,7 +41,7 @@ not invented.
 
 | Field | Authority | Must agree with | Present in pinned contract / inputs? |
 | --- | --- | --- | --- |
-| Approved account | Plan approval when stored route authority exists (P12-RM02, schema v20); otherwise operator approval (`required_account` in the admission payload — a Factorist-side field, **not** an Allocist contract field; mandatory since P12-M, D1) | `binding.account` and `resource.account` | Factorist plan/payload only |
+| Approved account | Stored route authority on the approved plan revision (P12-RM02/RM02-F, schema v20); payload `required_account` is only a restatement hint (**not** an Allocist contract field), never the authority | `binding.account` and `resource.account` | Factorist plan only |
 | Provider | Allocist binding, cross-checked to the resource document's `provider` | `resource.provider` | Both in pinned shapes |
 | Agent | Binding `agent` = resource document `agent` (today), and catalog entry exists for it | `resource.agent`, catalog key | Both |
 | Resource | Binding `resource` must identify an existing resource document and state entry | Input `resources`/`state.resources` | Both |
@@ -66,8 +66,9 @@ applicable reasons in this order and the primary reason is the
 first. Missing/blank fields suppress equality checks that would
 double-report them.
 
-1. `approved_account_missing` — approved account absent, blank,
-   or non-string. (D1: mandatory since P12-M; absent denies before routing.)
+1. `route_authority_missing` — no stored route authority on the
+   approved plan revision. (P12-RM02-F: denies before routing even
+   when caller documents agree; payload hints never substitute.)
 2. `binding_field_missing` — any required binding field
    (`resource`, `agent`, `model`, `selector`, `provider`,
    `account`, `profile`) absent, blank, or non-string.
@@ -145,13 +146,14 @@ advertised together to isolate the catalog check.)
 
 ## Product implementation (P12-M) vs prior behavior
 
-Implemented in `AdmissionService.admit`: the approved account
-is mandatory before routing (`approved_account_missing`), and
+Implemented in `AdmissionService.admit`: the approved route
+authority is mandatory before routing (`route_authority_missing`
+since P12-RM02-F; previously `approved_account_missing`), and
 the Selected branch now denies `account_mismatch` (approved and
 resource account), `provider_mismatch`, `model_mismatch`,
 `resource_selector_mismatch`, `profile_mismatch`, and
 `adapter_version_mismatch`, with zero reservations on denial.
-Product check order is: approved-account presence (pre-routing),
+Product check order is: route-authority presence (pre-routing),
 catalog completeness, catalog selector, approved account,
 resource identity, resource account, provider, model, resource
 selector, profile, adapter version, then the pre-existing
@@ -183,9 +185,11 @@ because the authority is unchanged. Selected bindings outside
 every permitted entry deny `binding_not_permitted`. Stored
 authority that fails self-certification denies
 `route_authority_mismatch`. Legacy plans without stored
-authority keep the P12-M payload-required behavior above;
-amends omitting the authority inherit it under an unchanged
-budget digest and must restate it under a changed budget.
+authority deny at admission (`route_authority_missing`) and hold
+at dispatch; amends omitting the authority inherit it under an
+unchanged budget digest and must restate it under a changed
+budget. Dispatch revalidates digest, approved account, and
+constrained binding fields against the admission.
 
 ## Still unverified
 

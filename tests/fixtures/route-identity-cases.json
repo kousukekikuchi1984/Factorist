@@ -41,7 +41,16 @@
       "adapter_version": "2.13.0"
     },
     "resource_key": "A",
-    "catalog_key": "agent1"
+    "catalog_key": "agent1",
+    "route_authority": {
+      "approved_account": "acct",
+      "permitted_bindings": [
+        {
+          "resource": "A",
+          "selector": "demo/m"
+        }
+      ]
+    }
   },
   "cases": [
     {
@@ -55,24 +64,26 @@
     {
       "id": "approved_account_absent",
       "overrides": {
-        "required_account": null
+        "required_account": null,
+        "route_authority": null
       },
       "expected": {
         "outcome": "deny",
         "reasons": [
-          "approved_account_missing"
+          "route_authority_missing"
         ]
       }
     },
     {
       "id": "approved_account_blank",
       "overrides": {
-        "required_account": " "
+        "required_account": " ",
+        "route_authority": null
       },
       "expected": {
         "outcome": "deny",
         "reasons": [
-          "approved_account_missing"
+          "route_authority_missing"
         ]
       }
     },
@@ -86,6 +97,7 @@
       "expected": {
         "outcome": "deny",
         "reasons": [
+          "unapproved_account",
           "account_mismatch"
         ]
       }
@@ -190,7 +202,8 @@
       "expected": {
         "outcome": "deny",
         "reasons": [
-          "selector_mismatch"
+          "selector_mismatch",
+          "binding_not_permitted"
         ]
       }
     },
@@ -323,6 +336,7 @@
       "expected": {
         "outcome": "deny",
         "reasons": [
+          "unapproved_account",
           "account_mismatch",
           "provider_mismatch",
           "model_mismatch",
@@ -340,7 +354,8 @@
       "expected": {
         "outcome": "deny",
         "reasons": [
-          "resource_identity_mismatch"
+          "resource_identity_mismatch",
+          "binding_not_permitted"
         ]
       }
     },
