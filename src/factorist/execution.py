@@ -800,6 +800,41 @@ class ExecutionService:
                     pass
             return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
 
+        # P12-RM05-F: durable final dispatch decision. Re-run the
+        # allowance gate serially (its own short BEGIN IMMEDIATE
+        # transaction; no transaction is held across workspace or
+        # sender work) immediately before crossing to the adapter,
+        # so pauses, resumes, and overrun settlements that landed
+        # during preparation are honored at the last decision.
+        final_gate = self.store.allowance_dispatch_gate(
+            actor, admission["admission_id"], now=now,
+        )
+        if final_gate["outcome"] == "deny":
+            after = tree_snapshot(worker)
+            classified = self.store.classify_attempt(
+                actor,
+                attempt_id,
+                {
+                    "product_id": payload["product_id"],
+                    "state": "held",
+                    "receipt_status": None,
+                    "dispatcher_exit": None,
+                    "adapter_exit": None,
+                    "receipt_digest": None,
+                    "report_ref": None,
+                    "report_digest": None,
+                    "identity_evidence": "missing",
+                    "tree_digest_after": _tree_digest(after),
+                    "patch_digest": hashlib.sha256(b"[]").hexdigest(),
+                    "patch_paths": [],
+                    "hold_reasons": [final_gate["reason"] or "allowance_dispatch_denied"],
+                    "internal_calls": 0,
+                },
+                now,
+                reason=reason,
+            )
+            return {**classified, "launches": 0, "internal_calls": 0, "unauthorized_paths": []}
+
         argv = [
             str(getattr(self.adapter, "binary", "delegist")),
             "run",

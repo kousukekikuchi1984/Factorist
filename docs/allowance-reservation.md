@@ -243,6 +243,24 @@ the attempt (`internal_calls`) separately from Delegist
 launches. Counting Delegist launches alone is never treated
 as request accounting.
 
+## Final dispatch decision (P12-RM05-F)
+
+The allowance gate runs twice: an early gate before workspace
+preparation and a durable final gate immediately before the
+sender invocation, after preparation. Each gate is its own short
+`BEGIN IMMEDIATE` transaction (no transaction is held across
+workspace or sender work), so the final decision serializes
+against competing admissions, pauses/latches, resumes, and
+overrun settlements that land during preparation. A final-gate
+denial classifies the prepared attempt held with the gate reason
+and zero internal calls; verified `never_started` reconciliation
+then releases slot/intent/reservation exactly once. Resume is
+bound to the allowance pool scope (every latched/reserved product
+must be in the actor's products) and is blocked while any
+reservation for the pool is `retained_unknown`; resume never
+resubmits an attempt, clears product pauses, or overrides hard
+limits (admission/final gate revalidate).
+
 ## Multi-window capacity (P12-RM04)
 
 A policy window may be a list of entries (fixed calendar and/or
