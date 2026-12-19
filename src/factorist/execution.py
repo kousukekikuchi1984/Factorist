@@ -1379,30 +1379,71 @@ class ExecutionService:
             )
             return settled_row, amount
 
-        # P12-RM09: replay of an observed-consumption settlement after
-        # a crash between settle and result persistence (or a plain
-        # retry) returns the settled outcome without double-settling.
-        _latest_obs = self.store.latest_reconciliation_result(attempt_id)
-        if (
-            _latest_obs is not None
-            and _latest_obs["status"] == "observed_settled"
-            and (reservation is None or reservation["state"] == "settled")
-        ):
-            return {
-                **_latest_obs,
-                "status": "observed_settled",
-                "block_work": True,
-                "settled_reservation": (
-                    reservation["reservation_id"] if reservation else None
-                ),
-                "already_settled": reservation is not None,
-                "replayed": True,
-            }
-        # Crash-after-settle recovery: reservation already settled by
-        # an interrupted call whose result row was never persisted.
-        # Evaluation is matched/observed-eligible and the settle
-        # transition itself is exactly-once, so re-running below hits
-        # the settled-state guards instead of double-charging.
+        _latest = self.store.latest_reconciliation_result(attempt_id)
+        _observed_allowed = {
+            "receipt_not_completed",
+            "verdict_not_passed",
+            "verdict_unbacked",
+            "missing_record:artifact_verdict",
+            "missing_record:receipt_report",
+        }
+        # P12-RM09 recovery/replay (never stale): when the reservation
+        # is already settled, re-derive the result from the CURRENT
+        # evaluation instead of returning a cached outcome. A crash
+        # between settle commit and result persistence recovers by
+        # persisting the missing matched/observed row exactly once;
+        # a post-settlement correction surfaces as unresolved below
+        # rather than being swallowed by a stale replay.
+        if reservation is not None and reservation["state"] == "settled":
+            _reasons_now = set(evaluation["reasons"])
+            if "settled_correction_pending_disposition" not in _reasons_now:
+                if evaluation["status"] == "matched":
+                    if _latest is not None and _latest["status"] == "matched":
+                        return {
+                            **_latest,
+                            "status": "matched",
+                            "block_work": False,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "replayed": True,
+                        }
+                    persisted_rec = self.store.record_reconciliation_result(
+                        actor, attempt_id, "matched", [], now
+                    )
+                    return {
+                        **evaluation, **persisted_rec,
+                        "status": "matched",
+                        "block_work": False,
+                        "settled_reservation": reservation["reservation_id"],
+                        "already_settled": True,
+                        "observed_consumption": reservation.get("confirmed_amount"),
+                    }
+                _recovery_allowed = _observed_allowed | {"settled_reservation_unresolved"}
+                if _reasons_now and _reasons_now <= _recovery_allowed:
+                    if _latest is not None and _latest["status"] == "observed_settled":
+                        return {
+                            **_latest,
+                            "status": "observed_settled",
+                            "block_work": True,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "observed_consumption": reservation.get("confirmed_amount"),
+                            "replayed": True,
+                        }
+                    if settle_observed and attempt["state"] in ("failed", "held"):
+                        persisted_rec = self.store.record_reconciliation_result(
+                            actor, attempt_id, "observed_settled",
+                            sorted(_reasons_now - {"settled_reservation_unresolved"}),
+                            now,
+                        )
+                        return {
+                            **persisted_rec,
+                            "status": "observed_settled",
+                            "block_work": True,
+                            "settled_reservation": reservation["reservation_id"],
+                            "already_settled": True,
+                            "observed_consumption": reservation.get("confirmed_amount"),
+                        }
         if evaluation["status"] == "matched":
             latest = self.store.latest_reconciliation_result(attempt_id)
             if latest is not None and latest["status"] == "matched" and (
@@ -1437,15 +1478,9 @@ class ExecutionService:
         # every join/identity/scope/timing/attribution reason above
         # still blocks. Settlement is financial accounting only —
         # acceptance and retry remain separate and blocked.
-        _observed_allowed = {
-            "receipt_not_completed",
-            "verdict_not_passed",
-            "verdict_unbacked",
-            "missing_record:artifact_verdict",
-            "missing_record:receipt_report",
-        }
         if (
             settle_observed
+            and attempt["state"] in ("failed", "held")
             and reservation is not None
             and reservation["state"] == "outstanding"
             and evaluation["reasons"]

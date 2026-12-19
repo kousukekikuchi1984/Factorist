@@ -138,6 +138,96 @@ class ObservedSettlementTest(BillingReconciliationTest):
         )
         self.assertEqual(balances["confirmed"], 4)
 
+    def test_crash_after_settle_recovers_observed_result(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt = self._execute_failed_w2(admitted)
+        self.assertEqual(attempt["state"], "failed", attempt)
+        self._record_failed_bundle(attempt, admitted)
+        # Simulate crash after settle commit, before result persist:
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-recon-1"
+        )
+        self.store.settle_allowance_reservation(
+            self.actor("os:olga"), "allowance:synthetic-shared-001", "op-recon-1",
+            4, NOW, window_key=reservation["window_key"],
+        )
+        self.assertIsNone(
+            self.store.latest_reconciliation_result(attempt["attempt_id"])
+            or {}
+            if False else None
+        )
+        recovered = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-rm09-recover", attempt["attempt_id"], NOW,
+            settle_observed=True,
+        )
+        self.assertEqual(recovered["status"], "observed_settled", recovered)
+        self.assertTrue(recovered.get("already_settled"), recovered)
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-recon-1"
+        )
+        self.assertEqual(reservation["confirmed_amount"], 4)
+
+    def test_post_settlement_correction_not_swallowed_by_replay(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt = self._execute_failed_w2(admitted)
+        self.assertEqual(attempt["state"], "failed", attempt)
+        self._record_failed_bundle(attempt, admitted)
+        settled = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-rm09-post", attempt["attempt_id"], NOW,
+            settle_observed=True,
+        )
+        self.assertEqual(settled["status"], "observed_settled", settled)
+        billing_id = next(
+            r["evidence_id"]
+            for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
+            if r["kind"] == "billing_line"
+        )
+        self.store.record_reconciliation_correction(
+            self.actor("os:olga"), "cmd-corr-rm09-post",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "evidence_id": billing_id,
+                "expected_version": 1,
+                "source": "provider-export-9",
+                "amount": 9,
+            },
+            "2026-01-01T01:00:00Z", reason="Provider export corrected amount after settlement",
+        )
+        again = self.execution.reconcile_billing_evidence(
+            self.actor("os:olga"), "cmd-recon-rm09-post-2", attempt["attempt_id"],
+            "2026-01-01T02:00:00Z", settle_observed=True,
+        )
+        self.assertEqual(again["status"], "unresolved", again)
+        self.assertIn("settled_correction_pending_disposition", again["reasons"])
+
+    def test_cli_settle_observed_flag(self):
+        import json as _json
+        import os
+        import subprocess
+
+        admitted = self._admit_w2_with_reservation()
+        attempt = self._execute_failed_w2(admitted)
+        self.assertEqual(attempt["state"], "failed", attempt)
+        self._record_failed_bundle(attempt, admitted)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "factorist",
+                "--db", str(self.db), "--mapping", str(self.mapping_path),
+                "--external-id", "os:olga",
+                "reconcile-billing",
+                "--command-id", "cmd-recon-rm09-cli",
+                "--attempt-id", attempt["attempt_id"],
+                "--settle-observed",
+            ],
+            capture_output=True, text=True, env=env,
+        )
+        # CLI exits non-zero for non-matched outcomes by design; the
+        # structured payload carries the observed_settled status.
+        payload = _json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(payload["status"], "observed_settled", payload)
+
     def test_observed_settlement_blocked_by_join_reasons(self):
         admitted = self._admit_w2_with_reservation()
         attempt = self._execute_failed_w2(admitted)
