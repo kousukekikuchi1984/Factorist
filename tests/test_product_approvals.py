@@ -65,6 +65,7 @@ def semantic(mode="supervised", criteria=None, work_items=None):
         ],
         "target": {"repo": "factorist", "base_commit": BASE_COMMIT},
         "budget": {"cap": "25", "currency": "USD"},
+        "allowance_exempt": True,
         "work_items": work_items
         or [
             {"work_id": "W1", "title": "Freeze examples and oracle", "depends_on": []},

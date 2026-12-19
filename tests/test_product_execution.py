@@ -263,6 +263,7 @@ class ExecutionTestCase(unittest.TestCase):
                 "criteria": ["summary stable"],
                 "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
                 "budget": {"cap": "25", "currency": "USD"},
+                "allowance_exempt": True,
                 "work_items": [
                     {"work_id": "W1", "title": "Implement", "depends_on": []}
                 ],
@@ -576,6 +577,24 @@ class ExecutionTestCase(unittest.TestCase):
                 "criteria": ["summary stable"],
                 "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
                 "budget": {"cap": "25", "currency": "USD"},
+                "allowance_policy": {
+                    "mode": "windowed",
+                    "allowance_key": "allowance:synthetic-shared-001",
+                    "sharing": "shared",
+                    "scope_id": "scope:factorist",
+                    "unit": "request",
+                    "denominator": 100,
+                    "window": {
+                        "kind": "fixed",
+                        "start": "2025-01-01T00:00:00Z",
+                        "end": "2030-01-01T00:00:00Z",
+                    },
+                    "enforcement": "provider_enforced",
+                    "budget_revision_digest": self.store.get_plan(
+                        self.actor(), self.plan_id, NOW
+                    )["budget_digest"],
+                    "max_requests_per_operation": 3,
+                },
                 "work_items": [
                     {"work_id": "W1", "title": "Implement", "depends_on": []},
                     {"work_id": "W2", "title": "Follow-up", "depends_on": ["W1"]},

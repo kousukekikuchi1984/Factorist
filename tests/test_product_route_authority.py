@@ -311,9 +311,11 @@ class RouteAuthorityTest(VerificationTestCase):
         self.assertEqual(inherited["route_authority"]["approved_account"], "acct")
         from factorist.approvals import compute_plan_digests
 
-        declared = compute_plan_digests(
-            {"plan_id": first_plan, **self._semantic(self._authority())}
-        )
+        declared_semantic = self._semantic(self._authority())
+        # P12-RM01-F: base plan is now explicitly exempt; inherited
+        # revision carries that authorization into its digest.
+        declared_semantic["allowance_exempt"] = True
+        declared = compute_plan_digests({"plan_id": first_plan, **declared_semantic})
         self.assertEqual(inherited["plan_digest"], declared["plan_digest"])
 
     def test_direct_store_malformed_authority_rejected(self):

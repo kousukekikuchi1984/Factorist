@@ -71,6 +71,7 @@ class OperationsTest(VerificationTestCase):
                 "criteria": ["summary stable"],
                 "target": {"repo": "factorist", "base_commit": self.base_commit},
                 "budget": {"cap": "25", "currency": "USD"},
+                "allowance_exempt": True,
                 "work_items": [
                     {"work_id": "W1", "title": "Implement", "depends_on": []}
                 ],
