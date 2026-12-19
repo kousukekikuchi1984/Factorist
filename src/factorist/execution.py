@@ -290,7 +290,7 @@ class ExecutionService:
             # replay exactly as on first outcome; every attempt
             # past the boundary launched once.
             if attempt.get("internal_calls") is not None:
-                attempt["launches"] = 1
+                attempt["launches"] = 1 if attempt["internal_calls"] > 0 else 0
                 return {**attempt, "replayed": True}
             attempt["launches"] = 0 if (attempt.get("hold_reasons") or []) and (
                 "freshness_denied_at_launch" in attempt
