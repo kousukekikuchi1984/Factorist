@@ -1051,26 +1051,29 @@ class RequestStore:
                     pass
         if changed:
             # Conservative backfill (P12-AC02): legacy rows only.
-            # internal_calls > 0  => sender marker proves invocation/send happened.
+            # internal_calls > 0  => sender marker proves invocation was attempted
+            # (pre-send marker); intent is the truthful conservative state.
             # internal_calls == 0 => explicit no-send marker recorded by old code.
             # internal_calls NULL => unknown (preserve uncertainty; no derived zero).
+            # internal_sends is NULL when unknown (never derived from invocation counter).
             try:
                 self._conn.execute(
                     """
                     UPDATE attempts
                     SET launch_state = CASE
-                            WHEN internal_calls > 0 THEN 'confirmed'
+                            WHEN internal_calls > 0 THEN 'intent'
                             WHEN internal_calls = 0 THEN 'none'
                             ELSE 'unknown'
                         END,
                         invocation_state = CASE
-                            WHEN internal_calls > 0 THEN 'confirmed'
+                            WHEN internal_calls > 0 THEN 'intent'
                             WHEN internal_calls = 0 THEN 'none'
                             ELSE 'unknown'
                         END,
                         internal_sends = CASE
                             WHEN internal_calls IS NULL THEN NULL
-                            ELSE internal_calls
+                            WHEN internal_calls = 0 THEN 0
+                            ELSE NULL
                         END
                     WHERE launch_state IS NULL AND invocation_state IS NULL AND internal_sends IS NULL
                     """
@@ -6163,7 +6166,7 @@ class RequestStore:
                     pass
             raise
 
-    def record_sender_invocation(self, actor, attempt_id, count, now):
+    def record_sender_invocation(self, actor, attempt_id, count, now, *, internal_sends=None, internal_sends_known=False):
         """Durably record a sender invocation count before crossing.
 
         Called immediately before each adapter invocation through
@@ -6173,6 +6176,8 @@ class RequestStore:
         """
         if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             raise InvalidPayload("count must be a non-negative integer")
+        if internal_sends is not None and (not isinstance(internal_sends, int) or isinstance(internal_sends, bool) or internal_sends < 0):
+            raise InvalidPayload("internal_sends must be a non-negative integer")
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -6185,9 +6190,14 @@ class RequestStore:
             authorize(actor, "execute", row["product_id"], now)
             current = row["internal_calls"]
             new_count = count if (current is None or count > int(current)) else int(current)
+            sends = row["internal_sends"]
+            if internal_sends_known:
+                val = count if internal_sends is None else internal_sends
+                if sends is None or val > int(sends):
+                    sends = val
+            # else: preserve unknown sends (do not derive from invocation counter)
             # P12-AC02: mark launch/invocation as confirmed evidence
-            # before crossing irreversible send boundary. internal_sends
-            # is the observed count (known) for mediated/internal-send markers.
+            # before crossing irreversible send boundary.
             conn.execute(
                 """
                 UPDATE attempts
@@ -6205,7 +6215,7 @@ class RequestStore:
                     END
                 WHERE attempt_id = ?
                 """,
-                (new_count, new_count, attempt_id),
+                (new_count, sends, attempt_id),
             )
             conn.execute("COMMIT")
         except BaseException:
@@ -6271,17 +6281,16 @@ class RequestStore:
             launch_state = classification.get("launch_state")
             invocation_state = classification.get("invocation_state")
             # Infer no-start states only from explicit no-launch classification
-            # when there is no confirmed/intent evidence.
+            # when there is no confirmed/intent evidence and state is not unknown.
             if launch_state is None and invocation_state is None and internal_calls == 0 and classification.get("state") in ("held", "completed"):
-                # If caller marked an explicit no-launch/no-send hold, keep as none.
-                # But do not downgrade confirmed.
                 inferred_none = bool(classification.get("no_launch")) or (
                     classification.get("receipt_status") is None and classification.get("dispatcher_exit") is None
                 )
                 if inferred_none:
-                    if rank.get(cur_launch, 0) == 0:
+                    # Never turn unknown into none; unknown means missing evidence.
+                    if cur_launch in (None, "none") and cur_launch != "unknown":
                         launch_state = "none"
-                    if rank.get(cur_inv, 0) == 0:
+                    if cur_inv in (None, "none") and cur_inv != "unknown":
                         invocation_state = "none"
             if launch_state is None:
                 launch_state = cur_launch
@@ -6291,6 +6300,11 @@ class RequestStore:
                 invocation_state = cur_inv
             elif rank.get(cur_inv, 0) > rank.get(invocation_state, 0):
                 invocation_state = cur_inv
+            # Preserve explicit unknown over inferred none.
+            if cur_launch == "unknown" and launch_state == "none":
+                launch_state = "unknown"
+            if cur_inv == "unknown" and invocation_state == "none":
+                invocation_state = "unknown"
             conn.execute(
                 "UPDATE attempts SET state = ?, receipt_status = ?, dispatcher_exit = ?,"
                 " adapter_exit = ?, receipt_digest = ?, report_ref = ?, report_digest = ?,"

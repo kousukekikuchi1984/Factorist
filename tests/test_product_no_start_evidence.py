@@ -95,13 +95,13 @@ class NoStartEvidenceTest(FreshnessLaunchBoundaryTest):
         # unknown sends unknown, and never repeats the invocation.
         service, outcome = self._held_attempt("cmd-exec-ac02-replay")
         attempt_id = outcome["attempt_id"]
-        # Simulate historical record: invocation/launch known, send
-        # notifications missing (unknown count).
+        # Simulate historical record: one invocation marker exists,
+        # but send notifications are missing (unknown count).
         self.store._conn.execute(
             """
             UPDATE attempts
-            SET launch_state='confirmed', invocation_state='confirmed',
-                internal_sends=NULL, internal_calls=NULL
+            SET launch_state='intent', invocation_state='intent',
+                internal_sends=NULL, internal_calls=1
             WHERE attempt_id = ?
             """,
             (attempt_id,),
@@ -125,8 +125,8 @@ class NoStartEvidenceTest(FreshnessLaunchBoundaryTest):
             "SELECT launch_state, invocation_state, internal_sends, internal_calls FROM attempts WHERE attempt_id=?",
             (attempt_id,),
         ).fetchone()
-        self.assertEqual(row["launch_state"], "confirmed")
-        self.assertEqual(row["invocation_state"], "confirmed")
+        self.assertEqual(row["launch_state"], "intent")
+        self.assertEqual(row["invocation_state"], "intent")
         self.assertIsNone(row["internal_sends"])
         # Replayed result through service still preserves evidence.
         reopened_service = self._service_with_clock(SequenceClock([NOW, "2026-01-01T00:50:00Z"]))
@@ -235,13 +235,13 @@ class NoStartEvidenceTest(FreshnessLaunchBoundaryTest):
         # unknown sends unknown, and never repeats the invocation.
         service, outcome = self._held_attempt("cmd-exec-ac02-replay")
         attempt_id = outcome["attempt_id"]
-        # Simulate historical record: invocation/launch known, send
-        # notifications missing (unknown count).
+        # Simulate historical record: one invocation marker exists,
+        # but send notifications are missing (unknown count).
         self.store._conn.execute(
             """
             UPDATE attempts
-            SET launch_state='confirmed', invocation_state='confirmed',
-                internal_sends=NULL, internal_calls=NULL
+            SET launch_state='intent', invocation_state='intent',
+                internal_sends=NULL, internal_calls=1
             WHERE attempt_id = ?
             """,
             (attempt_id,),
@@ -265,8 +265,8 @@ class NoStartEvidenceTest(FreshnessLaunchBoundaryTest):
             "SELECT launch_state, invocation_state, internal_sends, internal_calls FROM attempts WHERE attempt_id=?",
             (attempt_id,),
         ).fetchone()
-        self.assertEqual(row["launch_state"], "confirmed")
-        self.assertEqual(row["invocation_state"], "confirmed")
+        self.assertEqual(row["launch_state"], "intent")
+        self.assertEqual(row["invocation_state"], "intent")
         self.assertIsNone(row["internal_sends"])
         # Replayed result through service still preserves evidence.
         reopened_service = self._service_with_clock(SequenceClock([NOW, "2026-01-01T00:50:00Z"]))

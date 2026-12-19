@@ -265,7 +265,7 @@ class CountingSender:
         self.internal_sends += 1
         self._sender_used = True
         if self._on_invoke is not None:
-            self._on_invoke(self.internal_sends)
+            self._on_invoke(self.internal_sends, internal_sends_known=True)
         return self._sink(payload)
 
     # Compatibility for direct unit tests only.
@@ -285,7 +285,8 @@ class CountingSender:
         # the invocation marker would falsely claim a send that
         # may never occur.
         if self._mode != "mediated" and self._on_invoke is not None:
-            self._on_invoke(self.count)
+            # Invocation observed; internal send count remains unknown.
+            self._on_invoke(self.count, internal_sends_known=False)
         if not self._sender_wired:
             self._sender_wired = True
             setter = getattr(self._adapter, "set_internal_sender", None)
@@ -437,12 +438,11 @@ class ExecutionService:
                 # Unknown legacy evidence: preserve uncertainty.
                 # Do NOT coerce to 0 or 1.
                 attempt["launches"] = None
-            # Keep internal_sends unknown when unknown.
-            if internal_sends is None and attempt.get("internal_calls") is None:
+            # Keep internal_sends unknown when unknown (no derivation from counters).
+            if internal_sends is None:
                 attempt["internal_sends"] = None
-            elif internal_sends is None and attempt.get("internal_calls") is not None:
-                # conservative fallback for partially-migrated rows
-                attempt["internal_sends"] = attempt.get("internal_calls")
+            else:
+                attempt["internal_sends"] = internal_sends
             return {**attempt, "replayed": True}
         admission = self.store.get_admission(actor, payload["admission_id"], now)
         if (
@@ -948,8 +948,10 @@ class ExecutionService:
                         "launch_state": "none",
                         "invocation_state": "none", "unauthorized_paths": []}
 
-        def _record_invocation(count, _attempt_id=attempt_id):
-            self.store.record_sender_invocation(actor, _attempt_id, count, now)
+        def _record_invocation(count, _attempt_id=attempt_id, *, internal_sends_known=False):
+            self.store.record_sender_invocation(
+                actor, _attempt_id, count, now, internal_sends_known=internal_sends_known
+            )
 
         sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=internal_sink)
         # Stop-flag recheck immediately before crossing the boundary.
