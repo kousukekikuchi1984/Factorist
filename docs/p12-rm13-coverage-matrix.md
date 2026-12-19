@@ -64,17 +64,19 @@ CI discovers `tests/test_*.py` via `python3 -m unittest discover -s tests` and r
 | 39 | #84 | 3 | Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests. | `docs/p12-w-rehearsal.md; docs/p12-rm13-coverage-matrix.md` | `CI-discovered `tests/test_*.py` / `tests/run_*.py`` | Updated in this issue; D1-D7 remain external-blocked. |
 | 40 | #84 | 4 | Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open. | `docs/p12-rm13-coverage-matrix.md; docs/p12-w-rehearsal.md` | `n/a (documentation/governance)` | NO-GO retained; #39 remains OPEN/BLOCKED/NO-GO. |
 
-## D1-D7 reassessment
+## D1-D7 reassessment (canonical D1-D7 from docs/evidence-rules.md)
 
-| # | Residual dependency | Offline evidence now present | Still external / unperformed | Verdict |
+| # | Residual dependency (canonical) | Offline evidence now present | Still external / unperformed | Verdict |
 | --- | --- | --- | --- | --- |
-| D1 | Approved trial account + explicit budget still required | Route/admission binds approved account ref; missing authority denies before route/launch; zero-launch traces in rehearsal. | Real approved account, real budget owner decision, and live account binding. | BLOCKED |
-| D2 | Account/model/selector/adapter compatibility is authority-shaped, not universal | Selector namespace + binding checks reject mismatches; Delegist selector/compatibility tests run offline. | Real provider/model/adapter compatibility under an approved live account. | BLOCKED |
-| D3 | Capacity/availability/freshness truth remains external | Synthetic observations, exact-equality freshness, pre-launch recheck, expired-after-admission denial/no-launch traces. | Live capacity/discovery signals and operator-confirmed freshness source. | BLOCKED |
-| D4 | Observed identity fields are adapter-dependent | Missing/substituted/contradictory identity blocks acceptance/retry; evidence preserved for reconciliation. | Real adapter-observed identity fields on a live route. | BLOCKED |
-| D5 | Usage/billing closure depends on delayed authoritative records | Offline reconciliation joins, delayed records, measured zero, mismatch hold, exactly-once settlement, replay/restart. | Real provider usage/billing records and timing. | BLOCKED |
-| D6 | Isolated live runtime remains owner-provided | Offline runtime/dispatch tests and P12W rehearsal prove control flow with synthetic adapters only. | Owner-provided isolated live runtime and credentials. | BLOCKED |
-| D7 | Limited-trial owner rehearsal is unperformed | Synthetic P12W rehearsal covers lifecycle/negative traces/restart; RM13 updates coverage map. | Owner-performed limited-trial rehearsal with real approved scope. | BLOCKED |
+| D1 | Approved account was optional in payload; trusted route authority required | Approved plan route authority binding required; missing authority denies before route/launch; zero-launch traces in rehearsal. | Real approved account, real budget owner decision, and live account binding. | BLOCKED |
+| D2 | Binding vs resource document compatibility | Provider/account/model/profile/selector cross-checked against resource/authority with field-specific denial reasons. | Real provider/model/adapter compatibility under an approved live account. | BLOCKED |
+| D3 | Adapter version/profile consistency | Discovery adapter/profile compared with catalog/binding; mismatches denied. | Real live discovery/catalog consistency under provider runtime. | BLOCKED |
+| D4 | Report presence != identity (observed identity evidence) | Missing/substituted/contradictory identity blocks acceptance/retry; evidence preserved for reconciliation; RM07/RM08 tightenings covered. | Real adapter-observed identity fields on a live route. | BLOCKED |
+| D5 | No external launch/billing keys in schema; reconciliation depends on delayed authoritative records | Offline reconciliation joins, causal timing/attribution, delayed records, measured zero, mismatch hold, exactly-once settlement, replay/restart. | Real provider usage/billing records and timing. | BLOCKED |
+| D6 | Snapshot-age bound / caller clock risk (closed offline by P12-N/P12-RM03-F; live unperformed) | Admission requires finite bound; launch uses fresh trusted reading; synthetic-only --now; exact `>` boundary. | Owner-provided isolated live runtime/rehearsal with real clock/ops. | BLOCKED for live trial |
+| D7 | Freshness/availability evidence optional (closed offline by P12-N; live unperformed) | Missing/non-numeric/expired/future observations denied; availability must be ready; checked at admission and before dispatch. | Live capacity/discovery signals and operator-confirmed freshness source. | BLOCKED for live trial |
+
+Additional owner-rehearsal dependency (not a D1-D7 id): limited-trial owner rehearsal is unperformed; synthetic P12W rehearsal covers lifecycle/negative traces/restart only.
 
 ## Residual limitations (honest)
 
