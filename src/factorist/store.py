@@ -4479,16 +4479,17 @@ class RequestStore:
                             credited = True
                             break
             if credited:
-                # P12-RM04-F exactly-once: settlements at/before the
-                # external observation cutoff are already included in
-                # the provider aggregate (external_consumption), so
+                # P12-RM04-F exactly-once: settlements strictly before
+                # the external observation cutoff are already included
+                # in the provider aggregate (external_consumption), so
                 # they must not be counted again locally. Settlements
-                # after the cutoff are not in the aggregate yet.
+                # at/after the cutoff count locally (conservative at
+                # the boundary instant).
                 if confirmed_after_epoch is not None:
                     from .freshness import to_epoch as _cutoff_epoch
 
                     settled_epoch = _cutoff_epoch(row["updated_at"])
-                    if settled_epoch is not None and settled_epoch <= confirmed_after_epoch:
+                    if settled_epoch is not None and settled_epoch < confirmed_after_epoch:
                         continue
                 confirmed += int(row["confirmed_amount"] or 0)
         # Outstanding bounds count only against windows they were

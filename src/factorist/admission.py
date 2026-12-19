@@ -556,7 +556,14 @@ class AdmissionService:
             # to every applicable window containing the observation
             # (evaluator-enforced); local confirmed settlements are
             # counted only after this cutoff (exactly once).
-            external_observed_at = to_epoch(evidence.get("observed_at"))
+            # Independent keys: the aggregate is only this attempt's
+            # own value (<= max_bound), which cannot prove it contains
+            # earlier local settlements, so no cutoff filtering there.
+            external_observed_at = (
+                to_epoch(evidence.get("observed_at"))
+                if policy["sharing"] == "shared"
+                else None
+            )
             for window in windows:
                 balances = self.store.allowance_balances(
                     policy["allowance_key"], window["key"],

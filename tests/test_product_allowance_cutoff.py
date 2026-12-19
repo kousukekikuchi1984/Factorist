@@ -112,6 +112,32 @@ class AllowanceCutoffTest(CapacityWindowsTest):
             )
         self.assertEqual(ctx.exception.fields["reason"], "insufficient_capacity")
 
+    def test_independent_sharing_ignores_cutoff(self):
+        # Independent keys: aggregate is only this attempt's value and
+        # cannot prove inclusion of earlier settlements, so confirmed
+        # stays unfiltered (conservative) even before observed_at.
+        policy = self._policy(FIXED)
+        policy["sharing"] = "independent"
+        self._amend_and_approve(policy)
+        first = self._admit(
+            command_id="cmd-cut-ind-1", operation_id="op-cut-ind-1",
+            evidence=self._evidence(value=0, other=0),
+        )
+        self.assertTrue(first["admitted"], first)
+        outcome = self._execute_w2(first, "cmd-exec-cut-ind-1")
+        self.assertEqual(outcome["state"], "completed", outcome)
+        self._settle("op-cut-ind-1", 95, "2025-12-30T00:00:00Z")
+        self._release_slot(outcome["attempt_id"], "cutind")
+        policy2 = self._policy(FIXED)
+        policy2["sharing"] = "independent"
+        self._amend_and_approve(policy2)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._admit(
+                command_id="cmd-cut-ind-2", operation_id="op-cut-ind-2",
+                max_bound=10, evidence=self._evidence(value=0, other=0),
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "insufficient_capacity")
+
     def test_populated_migration_restores_cutoff_column(self):
         self._amend_and_approve(self._policy(FIXED))
         admitted = self._admit(
