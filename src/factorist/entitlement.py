@@ -321,6 +321,105 @@ def _window_contains(policy, epoch, observed=None):
     return all(_entry_contains(entry, epoch, observed) for entry in entries)
 
 
+def _window_observation(evidence, window_key, applicable_keys):
+    """Select the observation for window_key.
+
+    Supports:
+    - legacy single observation (only safe for one applicable window)
+    - evidence['per_window'] dict keyed by window key
+    - evidence['per_window'] list of {window_key:..., ...}
+    - shared aggregate with covers_windows proving coverage for all windows
+    """
+    if not isinstance(evidence, dict):
+        return None, ["evidence_malformed"]
+    per_window = evidence.get("per_window")
+    if per_window is None:
+        covers = evidence.get("covers_windows")
+        if isinstance(covers, list):
+            if window_key not in covers or not set(applicable_keys).issubset(set(covers)):
+                return None, ["partial_coverage"]
+            return evidence, []
+        if evidence.get("covers_all_windows") is True:
+            # Shared aggregate: caller asserts coverage for all affected windows;
+            # the per-window evaluator still verifies cutoff falls inside this window.
+            return evidence, []
+        if len(applicable_keys) == 1 and applicable_keys[0] == window_key:
+            return evidence, []
+        return None, ["ambiguous_sharing"]
+    required = ("value", "observed_at", "expires_at", "coverage", "unit", "identity")
+    if isinstance(per_window, dict):
+        obs = per_window.get(window_key)
+        if not isinstance(obs, dict):
+            return None, ["unknown_consumption"]
+        missing = [k for k in required if k not in obs]
+        if missing:
+            return None, ["ambiguous_sharing"]
+        # Inherit only non-attribution metadata.
+        base = {k: v for k, v in evidence.items() if k not in ("per_window", "covers_windows", "covers_all_windows", "value", "other_consumption", "observed_at", "expires_at", "coverage", "unit", "identity")}
+        return {**base, **obs, "window_key": window_key}, []
+    if isinstance(per_window, list):
+        matches = [item for item in per_window if isinstance(item, dict) and item.get("window_key") == window_key]
+        if len(matches) > 1:
+            return None, ["ambiguous_sharing"]
+        if len(matches) == 0:
+            return None, ["unknown_consumption"]
+        obs = matches[0]
+        missing = [k for k in required if k not in obs]
+        if missing:
+            return None, ["ambiguous_sharing"]
+        base = {k: v for k, v in evidence.items() if k not in ("per_window", "covers_windows", "covers_all_windows", "value", "other_consumption", "observed_at", "expires_at", "coverage", "unit", "identity")}
+        return {**base, **obs, "window_key": window_key}, []
+    return None, ["evidence_malformed"]
+
+
+def evaluate_window_entitlement(policy, evidence, decided_at, window, applicable_keys):
+    """Evaluate entitlement for one active window."""
+    reasons = []
+    obs, obs_reasons = _window_observation(evidence, window["key"], applicable_keys)
+    if obs is None:
+        return {"outcome": "invalid", "reasons": obs_reasons, "remaining_capacity": None, "mode": policy.get("mode"), "window_key": window["key"]}
+    per_window_mode = isinstance(evidence, dict) and (
+        evidence.get("per_window") is not None
+        or isinstance(evidence.get("covers_windows"), list)
+        or evidence.get("covers_all_windows") is True
+    )
+    identity = obs.get("identity")
+    if per_window_mode or len(applicable_keys) != 1:
+        if not isinstance(identity, str) or not identity.strip():
+            reasons.append("ambiguous_sharing")
+    if obs.get("observed_at") is None:
+        reasons.append("stale_evidence")
+    if (per_window_mode or len(applicable_keys) != 1) and "coverage" not in obs:
+        reasons.append("partial_coverage")
+    if (per_window_mode or len(applicable_keys) != 1) and "unit" not in obs:
+        reasons.append("incompatible_unit")
+    if policy.get("sharing") == "shared" and "other_consumption" not in obs:
+        reasons.append("ambiguous_sharing")
+
+    # Evaluate against this specific window so per-window cutoffs can differ.
+    eval_policy = dict(policy)
+    if policy.get("mode") == "windowed" and len(applicable_keys) > 1:
+        # Narrow to the selected window for the window-containment check.
+        # Use a synthetic single-window policy carrying the same terms.
+        if window.get("kind") == "fixed":
+            eval_policy = {**policy, "window": {"kind": "fixed", "start": window["start"], "end": window["end"]}}
+            eval_policy.pop("windows", None)
+        elif window.get("kind") == "rolling":
+            # Represent the active period as a fixed window for containment.
+            eval_policy = {**policy, "window": {"kind": "fixed", "start": window["start"], "end": window["end"]}}
+            eval_policy.pop("windows", None)
+        elif window.get("kind") == "fixed_request_count":
+            eval_policy = {**policy, "mode": "fixed_request_count"}
+            eval_policy.pop("windows", None)
+            eval_policy.pop("window", None)
+    result = evaluate_entitlement(eval_policy, obs, decided_at)
+    merged = list(dict.fromkeys(reasons + result["reasons"]))
+    if result["outcome"] in ("measurable_complete", "verified_zero") and reasons:
+        primary = next((r for r in PRECEDENCE if r in merged), "ambiguous_sharing")
+        return {"outcome": "invalid", "reasons": merged, "remaining_capacity": None, "mode": policy.get("mode"), "window_key": window["key"], "observation": obs, "primary": primary}
+    return {**result, "reasons": merged or result["reasons"], "window_key": window["key"], "observation": obs}
+
+
 def evaluate_entitlement(policy, evidence, decided_at):
     """Classify one evidence observation against a normalized policy.
 

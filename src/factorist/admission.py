@@ -20,6 +20,7 @@ from .entitlement import (
     AllowancePolicyError,
     canonical_policy_digest,
     evaluate_entitlement,
+    evaluate_window_entitlement,
     normalize_allowance_policy,
 )
 from .freshness import evaluate_freshness, to_epoch, valid_policy
@@ -439,16 +440,6 @@ class AdmissionService:
                         reason="allowance_evidence_missing",
                     ),
                 )
-            result = evaluate_entitlement(policy, evidence, now)
-            if result["outcome"] not in ("measurable_complete", "verified_zero"):
-                raise _deny(
-                    self.store, actor, command_id, now,
-                    AdmissionDenied(
-                        "allowance evidence does not establish measurable capacity: "
-                        + ", ".join(result["reasons"]),
-                        reason=result["reasons"][0],
-                    ),
-                )
             # P12-O: a proven maximum bound is required to reserve.
             # Capacity is pre-checked here and rechecked inside the
             # admission transaction (atomic with the slot claim).
@@ -529,42 +520,52 @@ class AdmissionService:
                         reason="outside_window",
                     ),
                 )
-            # P12-RM04: trusted external consumption from the
-            # evidence observation (value + other_consumption for
-            # shared keys) counts against every applicable window
-            # alongside confirmed local usage and outstanding
-            # bounds. The evaluator already proved coverage is
-            # whole-attempt and the window contains both the
-            # observation and decision instants.
-            # The observation value is this operation's own
-            # measured consumption snapshot; it cannot exceed the
-            # proven bound the reservation will carry.
-            if int(evidence.get("value") or 0) > max_bound:
-                raise _deny(
-                    self.store, actor, command_id, now,
-                    AdmissionDenied(
-                        "evidence value exceeds the proven maximum bound",
-                        reason="unknown_maximum_cost",
-                    ),
-                )
-            external_consumption = int(evidence.get("value") or 0)
-            if policy["sharing"] == "shared":
-                external_consumption += int(evidence.get("other_consumption") or 0)
-            # P12-RM04-F provenance/cutoff: the provider aggregate is
-            # total scope consumption as of observed_at (including
-            # local settlements up to that instant). It is attributed
-            # to every applicable window containing the observation
-            # (evaluator-enforced); local confirmed settlements are
-            # counted only after this cutoff (exactly once).
-            # Independent keys: the aggregate is only this attempt's
-            # own value (<= max_bound), which cannot prove it contains
-            # earlier local settlements, so no cutoff filtering there.
-            external_observed_at = (
-                to_epoch(evidence.get("observed_at"))
-                if policy["sharing"] == "shared"
-                else None
-            )
+            # P12-AC04: independent trusted coverage, identity, units,
+            # usage and cutoff per active window. Multi-window policies
+            # require per-window attribution (or an explicit shared
+            # aggregate proving coverage for each affected window).
+            window_observations = {}
+            applicable_keys = [w["key"] for w in windows]
             for window in windows:
+                result = evaluate_window_entitlement(policy, evidence, now, window, applicable_keys)
+                if result["outcome"] not in ("measurable_complete", "verified_zero"):
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "allowance evidence does not establish measurable capacity: "
+                            + ", ".join(result["reasons"]),
+                            reason=result["reasons"][0],
+                        ),
+                    )
+                obs = result.get("observation") or evidence
+                if int(obs.get("value") or 0) > max_bound:
+                    raise _deny(
+                        self.store, actor, command_id, now,
+                        AdmissionDenied(
+                            "evidence value exceeds the proven maximum bound",
+                            reason="unknown_maximum_cost",
+                        ),
+                    )
+                external_consumption = int(obs.get("value") or 0)
+                if policy["sharing"] == "shared":
+                    external_consumption += int(obs.get("other_consumption") or 0)
+                external_observed_at = (
+                    to_epoch(obs.get("observed_at"))
+                    if policy["sharing"] == "shared"
+                    else None
+                )
+                window_observations[window["key"]] = {
+                    "window_key": window["key"],
+                    "identity": obs.get("identity"),
+                    "coverage": obs.get("coverage"),
+                    "unit": obs.get("unit"),
+                    "value": int(obs.get("value") or 0),
+                    "other_consumption": int(obs.get("other_consumption") or 0) if policy["sharing"] == "shared" else None,
+                    "observed_at": obs.get("observed_at"),
+                    "expires_at": obs.get("expires_at"),
+                    "external_consumption": external_consumption,
+                    "external_observed_at": external_observed_at,
+                }
                 balances = self.store.allowance_balances(
                     policy["allowance_key"], window["key"],
                     confirmed_after_epoch=external_observed_at,
@@ -599,11 +600,6 @@ class AdmissionService:
                             reason="insufficient_capacity",
                         ),
                     )
-                # P12-P thresholds over projected consumption:
-                # hard limit denies above; pause-on-threshold
-                # denies at/above the warning threshold until
-                # exposure drops (resume never overrides these);
-                # warning-only policies admit with a warning flag.
                 projected = (
                     external_consumption
                     + balances["confirmed"]
@@ -618,9 +614,6 @@ class AdmissionService:
                             reason="hard_limit_exceeded",
                         ),
                     )
-                # P12-RM05: latched windows deny smaller follow-ups
-                # too; reaching the threshold latches durably
-                # before this denial (own transaction).
                 if window["key"] in self.store.latched_windows(policy["allowance_key"]):
                     raise _deny(
                         self.store, actor, command_id, now,
@@ -650,6 +643,8 @@ class AdmissionService:
                     and projected >= policy["warning_threshold"]
                 ):
                     allowance_warning = True
+            # Backward-compatible top-level fields use first window.
+            first_obs = window_observations[windows[0]["key"]]
             allowance_reservation = {
                 "operation_id": operation_id,
                 "allowance_key": policy["allowance_key"],
@@ -663,8 +658,9 @@ class AdmissionService:
                 "hard_limit": policy.get("hard_limit"),
                 "pause_on_threshold": bool(policy.get("pause_on_threshold")),
                 "allowance_warning": allowance_warning,
-                "external_consumption": external_consumption,
-                "external_observed_at": external_observed_at,
+                "external_consumption": first_obs["external_consumption"],
+                "external_observed_at": first_obs["external_observed_at"],
+                "window_observations": window_observations,
             }
         exit_code, decision, raw = self.allocist.route(allocist_input)
         if exit_code == 2 or decision is None:

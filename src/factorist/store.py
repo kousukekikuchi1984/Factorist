@@ -580,6 +580,7 @@ CREATE TABLE IF NOT EXISTS allowance_reservations (
     allowance_warning INTEGER NOT NULL DEFAULT 0,
     external_consumption INTEGER NOT NULL DEFAULT 0,
     external_observed_at INTEGER,
+    window_observations_json TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(allowance_key, operation_id)
@@ -1122,6 +1123,7 @@ class RequestStore:
             ("allowance_warning", "INTEGER NOT NULL DEFAULT 0"),
             ("external_consumption", "INTEGER NOT NULL DEFAULT 0"),
             ("external_observed_at", "INTEGER"),
+            ("window_observations_json", "TEXT"),
         ):
             if column not in columns:
                 try:
@@ -1351,6 +1353,7 @@ class RequestStore:
                 "reservation_id", "admission_id", "operation_id",
                 "allowance_key", "actor_id", "grant_id", "budget_digest",
                 "unit", "denominator", "windows_json", "window_key", "external_consumption", "external_observed_at",
+                "window_observations_json",
                 "max_bound", "state", "confirmed_amount",
                 "settled_window_key", "overrun", "request_bound",
                 "warning_threshold", "hard_limit", "pause_on_threshold",
@@ -4391,9 +4394,12 @@ class RequestStore:
                             reason="duplicate_operation",
                         ),
                     )
+                first_window = reservation_spec["windows"][0]
+                win_obs = (reservation_spec.get("window_observations") or {}).get(first_window["key"], {})
+                first_cutoff = win_obs.get("external_observed_at", reservation_spec.get("external_observed_at"))
                 retained_sums = self._allowance_sums(
-                    conn, reservation_spec["allowance_key"], reservation_spec["windows"][0]["key"],
-                    confirmed_after_epoch=reservation_spec.get("external_observed_at"),
+                    conn, reservation_spec["allowance_key"], first_window["key"],
+                    confirmed_after_epoch=first_cutoff,
                 )
                 if retained_sums["retained_unknown"]:
                     conn.execute("ROLLBACK")
@@ -4405,9 +4411,12 @@ class RequestStore:
                         ),
                     )
                 for window in reservation_spec["windows"]:
+                    win_obs = (reservation_spec.get("window_observations") or {}).get(window["key"], {})
+                    ext = win_obs.get("external_consumption", reservation_spec.get("external_consumption"))
+                    cutoff = win_obs.get("external_observed_at", reservation_spec.get("external_observed_at"))
                     sums = self._allowance_sums(
                         conn, reservation_spec["allowance_key"], window["key"],
-                        confirmed_after_epoch=reservation_spec.get("external_observed_at"),
+                        confirmed_after_epoch=cutoff,
                     )
                     if sums["units"] and set(sums["units"]) != {reservation_spec["unit"]}:
                         conn.execute("ROLLBACK")
@@ -4420,7 +4429,7 @@ class RequestStore:
                         )
                     denominator = reservation_spec.get("denominator")
                     projected = (
-                        int(reservation_spec.get("external_consumption") or 0)
+                        int(ext or 0)
                         + sums["confirmed"]
                         + sums["outstanding"]
                         + reservation_spec["max_bound"]
@@ -4553,8 +4562,8 @@ class RequestStore:
                     " operation_id, allowance_key, actor_id, grant_id, budget_digest,"
                     " unit, denominator, windows_json, window_key, max_bound, state,"
                     " request_bound, warning_threshold, hard_limit, pause_on_threshold,"
-                    " allowance_warning, external_consumption, external_observed_at, created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " allowance_warning, external_consumption, external_observed_at, window_observations_json, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         f"rsv-{sequence}", admission_id,
                         reservation_spec["operation_id"],
@@ -4573,6 +4582,7 @@ class RequestStore:
                         1 if reservation_spec.get("allowance_warning") else 0,
                         int(reservation_spec.get("external_consumption") or 0),
                         reservation_spec.get("external_observed_at"),
+                        json.dumps(reservation_spec.get("window_observations") or {}, sort_keys=True, separators=(",", ":")),
                         now_s, now_s,
                     ),
                 )
@@ -4749,6 +4759,27 @@ class RequestStore:
             "outstanding": int(outstanding),
             "retained_unknown": int(retained),
             "units": units,
+        }
+
+    def _window_observation(self, row, window_key):
+        raw = row["window_observations_json"] if "window_observations_json" in row.keys() else None
+        if raw:
+            try:
+                data = json.loads(raw)
+            except Exception:
+                data = None
+            if isinstance(data, dict):
+                obs = data.get(window_key)
+                if isinstance(obs, dict):
+                    return obs
+                # Stored per-window observations exist but this window key has no
+                # attribution (e.g. rolling rollover to a new period). Do not
+                # fall back to a legacy aggregate.
+                return None
+        # Legacy fallback: single observation for all windows.
+        return {
+            "external_consumption": int(row["external_consumption"] or 0),
+            "external_observed_at": row["external_observed_at"],
         }
 
     def allowance_balances(self, allowance_key, window_key, confirmed_after_epoch=None):
@@ -5040,15 +5071,68 @@ class RequestStore:
                     key = "fixed"
                 else:
                     key = entry.get("key") or row["window_key"]
+                obs = self._window_observation(row, key)
+                # P12-AC04: recheck coverage/expiry/cutoff attribution per window.
+                has_obs = bool(row["window_observations_json"]) if "window_observations_json" in row.keys() else False
+                multi_window = len(windows) > 1
+                if has_obs and obs is None:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
+                if has_obs and obs is not None:
+                    identity = obs.get("identity")
+                    if multi_window and (not isinstance(identity, str) or not identity.strip()):
+                        conn.execute("COMMIT")
+                        return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
+                    if multi_window and obs.get("coverage") != "whole_attempt":
+                        conn.execute("COMMIT")
+                        return {"outcome": "deny", "reason": "partial_coverage", "projected": None}
+                    observed_at = obs.get("observed_at")
+                    expires_at = obs.get("expires_at")
+                    from .freshness import to_epoch as _epoch
+                    obs_epoch = _epoch(observed_at)
+                    exp_epoch = _epoch(expires_at) if expires_at is not None else None
+                    if multi_window:
+                        if obs_epoch is None:
+                            conn.execute("COMMIT")
+                            return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                        if exp_epoch is None or (epoch_now is not None and exp_epoch <= epoch_now):
+                            conn.execute("COMMIT")
+                            return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                        # Observation must fall within the active window.
+                        if kind == "fixed" and not (entry.get("start") <= obs_epoch < entry.get("end")):
+                            conn.execute("COMMIT")
+                            return {"outcome": "deny", "reason": "outside_window", "projected": None}
+                        if kind == "rolling":
+                            try:
+                                ks, ke = [int(x) for x in key.split(":", 1)]
+                            except Exception:
+                                ks, ke = None, None
+                            if ks is None or not (ks <= obs_epoch < ke):
+                                conn.execute("COMMIT")
+                                return {"outcome": "deny", "reason": "outside_window", "projected": None}
+                    else:
+                        # Single-window new-style observation: recheck expiry when present.
+                        if expires_at is not None:
+                            if exp_epoch is None or (epoch_now is not None and exp_epoch <= epoch_now):
+                                conn.execute("COMMIT")
+                                return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                        # If expires_at is missing on a new-style row, treat as stale.
+                        elif has_obs:
+                            conn.execute("COMMIT")
+                            return {"outcome": "deny", "reason": "stale_evidence", "projected": None}
+                if obs is None:
+                    # No stored observation for this window key and no legacy fallback.
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
                 sums = self._allowance_sums(
                     conn, row["allowance_key"], key,
-                    confirmed_after_epoch=row["external_observed_at"],
+                    confirmed_after_epoch=obs.get("external_observed_at"),
                 )
                 if sums.get("retained_unknown"):
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "unknown_effects_outstanding", "projected": None}
                 window_projected = (
-                    int(row["external_consumption"] or 0)
+                    int(obs.get("external_consumption") or 0)
                     + sums["confirmed"]
                     + sums["outstanding"]
                 )
