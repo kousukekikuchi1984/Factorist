@@ -57,6 +57,9 @@ admission/dispatch use the matching window's cutoff/consumption.
 Dispatch denies when a stored observation is missing for the active
 window key (for example a rolling rollover to a new period) or when
 coverage/expiry attribution is stale/ambiguous.
+Legacy multi-window reservations with a NULL/ambiguous aggregate keep no new
+dispatch rights; resolution path is explicit operator reconciliation/release or
+a fresh reservation with per-window evidence (no automatic invented allocation).
 
 ## Latched pauses and resume (P12-RM05)
 

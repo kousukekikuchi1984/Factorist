@@ -5078,6 +5078,11 @@ class RequestStore:
                 if has_obs and obs is None:
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
+                # P12-AC05: legacy multi-window rows with an ambiguous old aggregate
+                # (no per-window observations) get no new dispatch rights.
+                if multi_window and not has_obs:
+                    conn.execute("COMMIT")
+                    return {"outcome": "deny", "reason": "ambiguous_sharing", "projected": None}
                 if has_obs and obs is not None:
                     identity = obs.get("identity")
                     if multi_window and (not isinstance(identity, str) or not identity.strip()):
