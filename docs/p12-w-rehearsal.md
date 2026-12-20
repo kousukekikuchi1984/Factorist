@@ -6,6 +6,19 @@
 > RM09-RM12 corrections (observed settlement, exact handoff source
 > binding, evaluation-vs-acceptance expiry separation, scoped continuity
 > evidence) are reflected in product code and CI-discovered tests.
+>
+> AC11 update: `tests/test_product_full_lifecycle_ac11.py` rehearses
+> the same logical admission/attempt through reservation, bounded
+> sends, observed identity, independent verification, Contextist
+> observation, seven-record reconciliation, settlement, and
+> artifact acceptance with identifier/digest continuity asserted at
+> every transition; implementation authority is then expired
+> (actual execution denial with zero new sends), the frozen
+> snapshot is separately owner-approved, read access is denied
+> before approval and after approval alone, granted explicitly
+> without renewing implementation rights, and denied again after
+> evaluation completion and after expiry — including after reopen.
+> Prior rehearsals above remain intact.
 
 This document records the offline rehearsal added by P12-W
 (`tests/test_product_rehearsal_p12w.py`) and maps divergences
