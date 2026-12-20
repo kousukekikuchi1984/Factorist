@@ -34,6 +34,7 @@ PROBE_MODULES = {
     "LegacyLatchProbeTest": "test_trust_boundary_vectors",
     "BillingAmountProbeTest": "test_trust_boundary_vectors",
     "CorrectionAmountProbeTest": "test_trust_boundary_vectors",
+    "CurrentLifecycleProbeTest": "test_trust_boundary_vectors",
     "FullLifecycleAC11Test": "test_product_full_lifecycle_ac11",
     "NegativeTracesAC12Test": "test_product_negative_traces_ac12",
 }
@@ -176,6 +177,10 @@ class CoversAllFlagProbeTest(unittest.TestCase):
             }
             with self.assertRaises(AdmissionDenied):
                 t._admit(max_bound=10, evidence=ev)
+            # No partial reservation may have been created.
+            summary = t.store.reservation_summary(KEY)
+            self.assertEqual(summary["total_reserved_amount"], 0)
+            self.assertEqual(summary["by_window"], [])
         finally:
             t.tearDown()
 
@@ -183,18 +188,16 @@ class CoversAllFlagProbeTest(unittest.TestCase):
 class LegacyLatchProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_unbound_legacy_latch_preserved(self):
-        # TB06 (#173): a latch with unknown pool/period and no
-        # outstanding reservation must be preserved, not cleared.
-        # Control (already holds): a verifiable latch without an
-        # outstanding reservation is cleared by owner resume.
+        # TB06 (#173): a legacy latch row (present in today's schema,
+        # no bound origin metadata such as policy revision/window
+        # generation/scope because TB06 has not added them yet) must be
+        # preserved by resume, not cleared. Today resume clears it.
+        # The control case (a properly bound verifiable latch without an
+        # outstanding reservation clears) is only representable after
+        # TB06 adds origin metadata; until then the control is the
+        # existing passing product test
+        # test_resume_allowed_without_outstanding_reservation_but_no_work_started.
         from test_product_resume_dispatch import ResumeDispatchTest
-        control = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
-        control.setUp()
-        try:
-            control.test_resume_allowed_without_outstanding_reservation_but_no_work_started()
-        finally:
-            control.tearDown()
-
         t = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
         t.setUp()
         try:
@@ -205,8 +208,11 @@ class LegacyLatchProbeTest(unittest.TestCase):
             )
             raw.commit()
             raw.close()
+            before = t.store.latched_windows(KEY)
+            self.assertEqual(before, {WINDOW_KEY})  # precondition: legacy row exists
             t.store.resume_allowance(
                 t.actor("os:owner"), "cmd-tb01-legacy-resume", KEY, NOW, reason="reviewed")
+            # TB06 expected behavior: unbound/legacy latch preserved.
             self.assertEqual(t.store.latched_windows(KEY), {WINDOW_KEY})
         finally:
             t.tearDown()
@@ -227,8 +233,30 @@ class BillingAmountProbeTest(unittest.TestCase):
             result = t.execution.reconcile_billing_evidence(
                 t.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
             self.assertEqual(result["status"], "unresolved", result)
+            # Amount came only from caller evidence, not an independent
+            # resolved billing row: must remain unsettled.
+            settlement = t.store.get_reservation_settlement(attempt["attempt_id"])
+            self.assertIsNone(settlement)
         finally:
             t.tearDown()
+
+
+class CurrentLifecycleProbeTest(unittest.TestCase):
+    def test_lifecycle_and_negatives(self):
+        # TB11 current control: full lifecycle + seven negative traces.
+        from test_product_full_lifecycle_ac11 import FullLifecycleAC11Test
+        from test_product_negative_traces_ac12 import NegativeTracesAC12Test
+        _run_probe(FullLifecycleAC11Test, "test_one_attempt_full_lifecycle_continuity")
+        for name in [
+            "test_trace_missing_authority_reopen",
+            "test_trace_stale_evidence_reopen",
+            "test_trace_quota_exhaustion_reopen",
+            "test_trace_model_substitution_reopen_replay",
+            "test_trace_unmatched_charges_reopen",
+            "test_trace_changed_snapshot_reopen",
+            "test_trace_revoked_access_reopen",
+        ]:
+            _run_probe(NegativeTracesAC12Test, name)
 
 
 class CorrectionAmountProbeTest(unittest.TestCase):
@@ -247,6 +275,10 @@ class CorrectionAmountProbeTest(unittest.TestCase):
             t._correct(attempt, recorded["evidence_id"], "cmd-tb01-corr7", amount=7)
             evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
             self.assertEqual(evaluation["status"], "unresolved", evaluation)
+            # The unverified correction (amount 7) must not be accepted;
+            # no settlement occurs.
+            settlement = t.store.get_reservation_settlement(attempt["attempt_id"])
+            self.assertIsNone(settlement)
         finally:
             t.tearDown()
 

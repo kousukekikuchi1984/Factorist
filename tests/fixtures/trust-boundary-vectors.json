@@ -55,10 +55,10 @@
       "owning_issue": "#173",
       "stage": "resume",
       "title": "Unbound legacy latch is preserved by resume",
-      "given": "Legacy latch with valid owner scope but unknown pool and missing period; no outstanding reservations.",
+      "given": "Legacy latch row exists (today schema row, no bound origin metadata: policy revision/window generation/scope not recorded) with valid owner scope but no outstanding reservations.",
       "when": "Owner calls resume.",
       "expected_outcome": "latch_preserved",
-      "expected_detail": "Latch remains with a stable reason until explicit audited reauthorization; no work starts. A verifiable latch without reservation still clears (control).",
+      "expected_detail": "Latch remains with a stable reason until explicit audited reauthorization; no work starts. (Control after TB06 adds origin metadata: a properly bound verifiable latch without reservation clears; control is only representable after TB06.)",
       "status": "outstanding",
       "probe": "LegacyLatchProbeTest.test_unbound_legacy_latch_preserved"
     },
@@ -118,9 +118,9 @@
       "given": "One correlated attempt through the full lifecycle plus seven reopen-after-trace negatives.",
       "when": "TB11 audit runs lifecycle, negatives, matrices, and fresh-reader questions.",
       "expected_outcome": "lifecycle_matched_and_negatives_denied",
-      "expected_detail": "Positive lifecycle matches and settles; each negative trace denies/holds with zero forbidden sends; matrices validate mechanically.",
+      "expected_detail": "Positive lifecycle matches and settles; each negative trace denies/holds with zero forbidden sends. (Current probes run the full lifecycle and the seven negative traces; coverage-matrix audit is enforced by its own test module.)",
       "status": "current",
-      "probe": "FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity"
+      "probe": "CurrentLifecycleProbeTest.test_lifecycle_and_negatives"
     },
     {
       "id": "TB-V11-valid-mediated-control",
