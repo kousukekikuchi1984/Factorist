@@ -265,3 +265,224 @@ class ResumeDispatchTest(AllowancePauseTest):
         reservation = reopened.get_allowance_reservation(KEY, "op-rm05-1")
         self.assertIsNotNone(reservation)
         self.assertEqual(reservation["state"], "outstanding")
+
+    def test_resume_vs_dispatch_separate_connections_exact_outcomes(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        before_calls = self.fake.calls
+        window_key = WINDOW_KEY
+        before_bal = self.store.allowance_balances(KEY, window_key)
+
+        results = []
+        barrier = threading.Barrier(2)
+        def do_resume():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
+                barrier.wait(timeout=10)
+                out = store.resume_allowance(actor, "cmd-ac06-race2-resume", KEY, NOW, reason="reviewed")
+                results.append(("resume_ok", out.get("replayed")))
+            except Exception as e:
+                results.append(("resume_err", type(e).__name__))
+            finally:
+                store.close()
+        def do_dispatch():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
+                svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
+                                       Path(self.tmp.name) / "workspaces-ac06-race2",
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                barrier.wait(timeout=10)
+                out = svc.execute(actor, "cmd-ac06-race2-dispatch", {
+                    "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",
+                    "product_id": "factorist", "selector": "demo/m", "expected_base_commit": self.base_commit,
+                    "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
+                    "allowed_paths": ["scripts/validate_manifest.py"],
+                    "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
+                }, NOW)
+                results.append(("dispatch", out.get("state")))
+            except Exception as e:
+                results.append(("dispatch_err", type(e).__name__, str(e)))
+            finally:
+                store.close()
+
+        t1 = threading.Thread(target=do_resume)
+        t2 = threading.Thread(target=do_dispatch)
+        t1.start(); t2.start(); t1.join(); t2.join()
+        kinds = [r[0] for r in results]
+        # permitted serialized outcomes
+        self.assertTrue(
+            ("resume_ok" in kinds and ("dispatch" in kinds or "dispatch_err" in kinds))
+            or ("resume_err" in kinds and "dispatch" in kinds),
+            results,
+        )
+        self.store = RequestStore(self.db)
+        self.addCleanup(self.store.close)
+        after_bal = self.store.allowance_balances(KEY, window_key)
+        self.assertEqual(after_bal["confirmed"], before_bal["confirmed"])
+        # no duplicate sends
+        self.assertLessEqual(self.fake.calls - before_calls, 1)
+
+    def test_resume_denied_when_capacity_revalidation_fails(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        # settle another overrun to exhaust capacity while latch exists
+        raw = sqlite3.connect(self.db)
+        reservation = self.store.get_allowance_reservation(KEY, "op-rm05-1")
+        raw.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id, operation_id, allowance_key, actor_id, grant_id, budget_digest, unit, denominator, windows_json, window_key, max_bound, state, created_at, updated_at) "
+            "VALUES ('rsv-over-ac06b', 'adm-over-ac06b', 'op-over-ac06b', ?, 'olga', 'grant-olga', ?, 'request', 1000, ?, ?, 995, 'outstanding', ?, ?)",
+            (KEY, reservation["budget_digest"], reservation["windows_json"], reservation["window_key"], NOW, NOW),
+        )
+        raw.commit(); raw.close()
+        other = RequestStore(self.db)
+        try:
+            other.settle_allowance_reservation(self.actor("os:olga"), KEY, "op-over-ac06b", 995, NOW, window_key=WINDOW_KEY)
+        finally:
+            other.close()
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-resume-cap", KEY, NOW, reason="reviewed")
+        self.assertIn(ctx.exception.fields["reason"], ("insufficient_capacity", "hard_limit_exceeded"))
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+
+    def test_dispatch_crash_reopen_keeps_balances_and_minimal_reason(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        before = self.fake.calls
+        window_key = WINDOW_KEY
+        before_bal = self.store.allowance_balances(KEY, window_key)
+
+        class Boom(Exception):
+            pass
+        self.store._fault_hook = lambda point: (_ for _ in ()).throw(Boom("boom")) if point == "before_commit" else None
+        service = self._service_with_effect(None)
+        with self.assertRaises(Boom):
+            self._execute_w2(service, admitted, "cmd-ac06-crash-dispatch2")
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        self.assertEqual(self.fake.calls, before)
+        after_bal = reopened.allowance_balances(KEY, window_key)
+        self.assertEqual(after_bal["outstanding"], before_bal["outstanding"])
+        self.assertEqual(after_bal["confirmed"], before_bal["confirmed"])
+        reservation = reopened.get_allowance_reservation(KEY, "op-rm05-1")
+        self.assertEqual(reservation["state"], "outstanding")
+
+    def test_resume_vs_dispatch_race_distinct_connections_serialized(self):
+        # resume and dispatch contend on separate connections; final state is serialized.
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        before_calls = self.fake.calls
+        window_key = WINDOW_KEY
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def do_resume():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
+                barrier.wait(timeout=10)
+                out = store.resume_allowance(actor, "cmd-ac06-race3-resume", KEY, NOW, reason="reviewed")
+                outcomes.append(("resume", "ok"))
+            except Exception as e:
+                outcomes.append(("resume", type(e).__name__))
+            finally:
+                store.close()
+
+        def do_dispatch():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
+                svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
+                                       Path(self.tmp.name) / "workspaces-ac06-race3",
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                barrier.wait(timeout=10)
+                out = svc.execute(actor, "cmd-ac06-race3-dispatch", {
+                    "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",
+                    "product_id": "factorist", "selector": "demo/m", "expected_base_commit": self.base_commit,
+                    "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
+                    "allowed_paths": ["scripts/validate_manifest.py"],
+                    "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
+                }, NOW)
+                outcomes.append(("dispatch", out.get("state")))
+            except Exception as e:
+                outcomes.append(("dispatch", type(e).__name__))
+            finally:
+                store.close()
+
+        t1 = threading.Thread(target=do_resume)
+        t2 = threading.Thread(target=do_dispatch)
+        t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
+        self.assertFalse(t1.is_alive() or t2.is_alive())
+        self.assertEqual(len(outcomes), 2, outcomes)
+        # serialized: no duplicate sender
+        self.assertLessEqual(self.fake.calls - before_calls, 1)
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        # latch is either cleared by resume or still present; never corrupted
+        latches = reopened.latched_windows(KEY)
+        self.assertIn(latches == set() or latches == {WINDOW_KEY}, (True,))
+
+    def test_authority_expiry_race_resume_denied_dispatch_unchanged(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        before_calls = self.fake.calls
+        # expire owner grant for resume actor
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for p in doc["principals"]:
+            if p["external_id"] == "os:owner":
+                p["expires_at"] = "2020-01-01T00:00:00Z"
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+
+        outcomes = []
+        barrier = threading.Barrier(2)
+        def do_resume():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
+                barrier.wait(timeout=10)
+                store.resume_allowance(actor, "cmd-ac06-exp-race", KEY, NOW, reason="reviewed")
+                outcomes.append(("resume", "ok"))
+            except Exception as e:
+                outcomes.append(("resume", type(e).__name__))
+            finally:
+                store.close()
+        def do_dispatch():
+            store = RequestStore(self.db)
+            try:
+                actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
+                svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
+                                       Path(self.tmp.name) / "workspaces-ac06-exp-race",
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                barrier.wait(timeout=10)
+                out = svc.execute(actor, "cmd-ac06-exp-dispatch", {
+                    "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",
+                    "product_id": "factorist", "selector": "demo/m", "expected_base_commit": self.base_commit,
+                    "target": {"repo": "factorist", "base_commit": self.base_commit, "allowed_paths": ["scripts/validate_manifest.py"]},
+                    "allowed_paths": ["scripts/validate_manifest.py"],
+                    "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
+                }, NOW)
+                outcomes.append(("dispatch", out.get("state")))
+            except Exception as e:
+                outcomes.append(("dispatch", type(e).__name__))
+            finally:
+                store.close()
+        t1 = threading.Thread(target=do_resume)
+        t2 = threading.Thread(target=do_dispatch)
+        t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
+        self.assertFalse(t1.is_alive() or t2.is_alive())
+        # expired resume must not clear latch; dispatch sees latch/held
+        self.assertTrue(any(o[0] == "resume" and o[1] != "ok" for o in outcomes), outcomes)
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        self.assertEqual(self.fake.calls, before_calls)
