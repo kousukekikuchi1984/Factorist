@@ -10,7 +10,7 @@
       "given": "No host evidence resolver is registered (default unavailable).",
       "when": "A billing fact is submitted for resolution.",
       "expected_outcome": "unresolved",
-      "expected_detail": "Durable resolver-unavailable reason; join never matched, nothing settles.",
+      "expected_detail": "Resolver returns unresolved with reason resolver_unavailable; join never matched, nothing settles.",
       "status": "outstanding",
       "probe": "ResolverProbeTest.test_resolver_interface_available"
     },
@@ -117,7 +117,7 @@
       "title": "Full lifecycle and seven negative traces still hold",
       "given": "One correlated attempt through the full lifecycle plus seven reopen-after-trace negatives.",
       "when": "TB11 audit runs lifecycle, negatives, matrices, and fresh-reader questions.",
-      "expected_outcome": "matched_and_denied_as_specified",
+      "expected_outcome": "lifecycle_matched_and_negatives_denied",
       "expected_detail": "Positive lifecycle matches and settles; each negative trace denies/holds with zero forbidden sends; matrices validate mechanically.",
       "status": "current",
       "probe": "FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity"

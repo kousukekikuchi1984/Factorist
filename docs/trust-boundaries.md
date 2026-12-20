@@ -34,14 +34,17 @@ independently counted delivery endpoint.
 
 ## 2. Authority and recording boundaries
 
-| Decision | Protected authority | Required independent check | On missing or conflicting proof |
-| --- | --- | --- | --- |
-| Route and request cap | Approved plan revision, host capability registry | Exact host adapter identity, version, approved route and current enforcement scope | Zero invocations |
-| Quota | Approved budget, pool and window policy | Captured window observations and local ledger at one decision point | No partial reservation |
-| Resume | Scoped owner grant and durable latch origin | Current plan, window, competing stops, exposure and epoch | Keep affected latches |
-| Observed execution | Host invocation journal and actual endpoint receipts | Attempt and operation correlation, separate event IDs | Keep unknown exposure |
-| External usage and corrections | Pre-existing independently captured source row | Exact typed facts, subject and revision, original and replacement values | Unresolved, no settlement |
-| Artifact and disclosure | Independent verifier, owner handoff approval, read grant | Exact artifact, snapshot, reader and time | No acceptance or read |
+| Decision | Protected authority | Required independent check | On missing or conflicting proof | Durable failure reasons (minimum) | Repair path |
+| --- | --- | --- | --- | --- | --- |
+| Route and request cap | Approved plan revision, host capability registry, `config.max_auto_dispatch_per_plan` (or tighter cap) | Exact host adapter identity, version, approved route and current enforcement scope; host endpoint-oracle count at the delivery boundary | Zero invocations; no reservation consumed for a refused route | `unknown_enforcement`, `adapter_identity_mismatch`, `route_not_approved`, `cap_unproven`, `cap_exhausted` | Re-approve a fresh plan revision with a host-controlled mediated adapter bound to the same version/scope/cap; never infer enforcement from a declaration |
+| Quota | Approved budget, pool and window policy | Captured window observations and local ledger at one decision point (same transaction) | No partial reservation; preserve existing reservations | `stale_evidence`, `ambiguous_sharing`, `missing_window_coverage`, `partial_coverage`, `insufficient_capacity`, `window_conflict` | Record a new independently captured observation that proves per-window coverage for the applicable windows, then re-admit; never widen by a Boolean flag alone |
+| Resume | Scoped owner grant and durable latch origin | Current plan revision, window identity/generation, competing stops, exposure, epoch, and authority scope | Keep affected latches; no retry/send | `latch_origin_unbound`, `policy_revision_drift`, `window_generation_drift`, `active_stop`, `exposure_unknown`, `grant_scope_mismatch` | Explicit audited reauthorization that binds the latch origin (policy revision + window identity/generation + scope) or verified no-start reconciliation; then a fresh owner resume decision |
+| Observed execution | Host invocation journal and actual endpoint receipts | Attempt and operation correlation, separate event IDs (decision/launch/invocation/arrival/refusal) | Keep unknown exposure; block release/auto-resend | `launch_identity_missing`, `outcome_unknown`, `activity_contradiction`, `duplicate_operation` | Verified no-start reconciliation for a proven no-arrival case only; otherwise preserve uncertainty and require explicit disposition |
+| External usage and corrections | Pre-existing independently captured source row (host resolver) | Exact typed facts, subject and revision, original and replacement values, source content digest, cutoff | Unresolved, no settlement; no double-post | `resolver_unavailable`, `source_not_found`, `source_ambiguous`, `source_digest_mismatch`, `field_mismatch`, `cutoff_missing`, `version_drift` | Register/repair the independent source row (or provide a proven registered-source correction) then re-evaluate; never settle from caller-asserted values |
+| Artifact and disclosure | Independent verifier, owner handoff approval, read grant | Exact artifact, snapshot, reader and time | No acceptance or read | `verification_missing`, `verification_failed`, `approval_missing`, `grant_scope_mismatch`, `snapshot_drift` | Fresh independent verification and/or a fresh owner approval plus scoped grant bound to the snapshot; acceptance remains a separate decision |
+
+The durable reason is recorded with the decision row/result; the repair path is
+the only allowed transition out of the hold for that decision.
 
 The trusted capture path is distinct from the actor submitting
 or correcting evidence. Use existing protected products and
@@ -65,53 +68,100 @@ rights silently, or converts a hold into a retry.
 
 ## 3. Fact contract
 
-Use the repository's existing canonical serialization and digest
-conventions. The following fields are logical requirements, not
-mandatory public API names.
+Use the repository's existing canonical serialization and digest conventions.
+The following fields are logical requirements, not mandatory public API names.
 
-- Fact identity includes schema version, source authority,
-  immutable source ID and revision, source content digest,
-  record locator and record digest. Include the product,
-  operation, attempt, work, account reference, scope, kind,
-  validity interval and policy revision as applicable.
-  Explicitly define which fields apply to each kind. Reject
-  unexpected aliases, ambiguous normalization, missing required
-  values and mismatched types.
-- A trusted resolver takes a protected scope and an opaque
-  reference. It resolves a unique source row, validates the
-  revision and source digest, and returns the typed fields with
-  provenance. A digest supplied alongside the same untrusted
-  payload cannot establish provenance. Unsupported resolution,
-  ambiguity, or source conflict yields a durable reason. A
-  temporarily unavailable resolver never turns an unresolved
-  record into a match.
-- Compare all decision-bearing fields against the resolved row.
-  For billing these include amount, unit, currency, status,
-  account, model, timing, usage scope, covered window and
-  launch or attempt linkage. Preserve exact arithmetic,
-  measured zero, and unknown as separate cases. Keep full
-  revision IDs. Neither release nor consumption can be inferred
-  from a successful receipt.
-- Internal facts resolve to the existing protected decision,
-  admission, receipt, verification, and Contextist observation
-  records. Resolve external launch and billing via independently
-  captured rows. Document aliases and scope for all seven kinds.
-  Reject orphan records and cross-attempt reuse. Collection
-  remains possible while held.
-- A correction references the original immutable digest,
-  expected chain version, previous effective record, independent
-  replacement source row, normalized change set, actor, reason
-  and time. Derive corrected fields from the replacement row or
-  require exact equality. The same snapshot of evidence cannot
-  authorize two different replacement amounts. Revalidate the
-  effective chain before settlement. A discrepancy after
-  settlement freezes further business progress pending explicit
-  disposition.
-- Persist only necessary normalized fields, reasons, opaque
-  references, digests and decisions in protected runtime
-  storage. Keep raw evidence, operational identifiers,
-  credentials and private reports outside Git and public output.
-  Never publish source content or internal session identifiers.
+### 3.1 Resolver and provenance
+
+- The host injects a read-only evidence resolver; default is unavailable. The
+  resolver takes (protected scope, opaque reference, expected kind) and returns
+  either a typed fact or a durable unresolved reason (`resolver_unavailable`,
+  `source_not_found`, `source_ambiguous`, `source_digest_mismatch`,
+  `version_drift`, `field_mismatch`).
+- Resolution flow: locate a unique source row by (kind, source authority,
+  immutable source_id) within the protected scope; validate the immutable
+  revision/version and source content digest; return typed fields plus
+  provenance (`source_authority`, `source_id`, `source_revision`,
+  `source_content_digest`, `resolver_id`, `resolved_at`). A digest supplied
+  alongside the same untrusted caller payload cannot establish provenance.
+- Unsupported resolution, ambiguity, digest mismatch, or source conflict yields
+  a durable unresolved reason. A temporarily unavailable resolver never turns
+  an unresolved record into a match and never authorizes settlement or retry.
+- Comparison is field-by-field equality against the resolved row after
+  canonical normalization. Decision-bearing fields differ by kind (below).
+  Preserve exact arithmetic, measured zero, and unknown as separate cases.
+  Keep full revision IDs (including SHA-256). Neither release nor consumption
+  can be inferred from a successful receipt.
+
+### 3.2 Per-kind scope, required equality fields, and cutoff
+
+All kinds require: `kind`, `schema_version`, `claimed_attempt_id` (or the
+kind's binding subject id), `source_authority`, `source_id`, `source_revision`,
+`source_content_digest`, `observed_at`/`recorded_at` (canonical UTC), and
+`scope` (opaque). `decided_at` is the command's pinned decision time.
+Cutoff rule: an observation is usable only when its required time field is
+present, canonical, <= `decided_at`, and within the kind's declared validity
+window; missing/malformed/future cutoff => unresolved (`cutoff_missing` or
+`stale_evidence`/kind-specific timing reason), never "unknown = ok". Version
+drift means the pinned `source_revision`/digest no longer identifies the same
+immutable row at evaluation/settlement time => hold (`version_drift`).
+
+| Kind (existing evidence kind / internal fact) | Protected scope key (equality) | Required equality / join fields (minimum) | Cutoff / validity | Migration / alias rule |
+| --- | --- | --- | --- | --- |
+| `allocist_decision` (internal) | attempt_id + decision_id | decision_id, decision_digest, snapshot_digest, catalog_revision, selected_binding/model identity, approved account/scope, actor/grant; source=`allocist` | decision recorded_at <= admission decided_at; snapshot freshness per existing evidence-freshness contract | Legacy rows keep original digest/ids; missing source/provenance => unresolved, not inferred |
+| `admission` / reservation (internal) | attempt_id + admission_id | admission_id, attempt_id, reservation_id, policy_revision, window ids/generations, approved scope/account, max_bound, actor/grant | admission decided_at is the pinned decision point; reservation window must contain decided_at | Legacy reservations keep original window keys/amounts; missing period/generation is not inferred |
+| `external_launch` (independently captured) | attempt_id + launch_id + account/scope | launch_id, claimed_attempt_id==attempt_id, observed selector/account, scope, interval (started_at, ended_at), source=`external_launch`; join to admission selector/account and receipt launch id | started_at <= ended_at; launch interval must be inside billing window; reported_at if present must be >= started_at and <= decided_at | No raw external IDs in Git; fixtures use synthetic IDs. Missing attribution fields => `missing_attribution:<kind>` |
+| `delegist_receipt` (internal/attested) | attempt_id + receipt/report digest | receipt_id/digest, report_digest, launch_id, tree_digest, result/termination, source=`delegist_receipt`; report_digest must equal attempt.report_digest | receipt recorded after launch; completion is not acceptance | Legacy rows without source treated as missing_source (unresolved) |
+| `independent_verification` (internal, independent verifier) | attempt_id + verification_id | attempt_id, artifact/tree_digest, passed result, verifier identity, source=`independent_verification`; tree_digest must equal receipt tree_digest | verification recorded_at <= reconciliation decided_at; latest applicable verification for the same attempt/artifact | Failed/non-passing or missing verification => unresolved/blocked; never derived from receipt alone |
+| `contextist` (internal) | attempt_id + revision | attempt_id, head_revision, evidence refs/digests, source=`contextist`; revision must match context link | revision exists at decision time; drift after pin => version_drift | Legacy evidence refs preserved; missing revision/digest not guessed |
+| `billing_line` (external, independently captured) | attempt_id + billing_id + account | billing_id, claimed_attempt_id, account, model (binding namespace), amount (integer >=0), currency/unit, status=measured, usage_scope=`whole_attempt`, window [start,end), reported_at, source=`provider_billing` | window well-formed and contains launch interval; reported_at <= decided_at and not before launch start (per existing contract); missing/non-integer timing => unresolved | Raw provider IDs/account refs stay outside Git. Corrections reference original immutable digest and a verified replacement row; no self-asserted amount |
+
+Internal facts resolve to existing protected decision/admission/receipt/
+verification/Contextist records. External launch and billing resolve via
+independently captured rows through the host resolver. A record is valid only
+for its bound subject; orphan records and cross-attempt reuse are rejected
+(`cross_attempt_record:<kind>` / `orphan_billing`).
+
+### 3.3 Corrections
+
+A correction references the original immutable evidence digest, the expected
+chain version, the previous effective record, an independent replacement source
+row, the normalized change set, actor, reason, and time. Corrected
+decision-bearing fields are derived from the verified replacement row or must be
+exactly equal to it. The same evidence snapshot cannot authorize two different
+replacement amounts. Revalidate the effective chain before settlement; a
+discrepancy after settlement freezes further business progress pending explicit
+disposition.
+
+### 3.4 Endpoint oracle (independent delivery counter)
+
+The endpoint oracle is a host-owned, append-only delivery counter at the fake
+delivery boundary (test harness / host sink), distinct from the adapter under
+test and not writable by it. It is the only source for "arrived/delivered"
+counts in acceptance tests.
+
+- Identity/binding: each count record binds `oracle_id` (harness identity),
+  `adapter_id`, `adapter_version/cap_version`, `decision_id` (command), and
+  `attempt_id`/`operation_id`.
+- Correlation keys: `attempt_id` + `operation_id` + monotonic `sequence` are
+  unique; launch/invocation/send-attempt/arrival/refusal are separate events.
+- Count semantics: `delivered` is incremented only by the sink after the limit
+  check accepts delivery; `refused` increments attempted/refused count only and
+  never increments delivered. Counting happens at the endpoint, not from adapter
+  return values.
+- Durability/reopen: records are persisted in harness state (file/DB) and
+  re-readable after process reopen; a crashed/partial run leaves either a durable
+  delivered record or none, never a guessed one.
+- Unavailable/ambiguous: if the oracle is missing, unreadable, duplicated for
+  the same sequence, or contradictory, the outcome is `outcome_unknown` and no
+  success/release/settlement may be inferred.
+
+### 3.5 Storage and disclosure
+
+Persist only necessary normalized fields, reasons, opaque references, digests
+and decisions in protected runtime storage. Keep raw evidence, operational
+identifiers, credentials and private reports outside Git and public output.
+Never publish source content or internal session identifiers.
 
 ## 4. Transactions and lifecycle
 
@@ -124,9 +174,13 @@ mandatory public API names.
 2. Reserve a slot and all windows atomically. Key each
    observation by pool, scope, unit and exact period. A shared
    observation needs independent evidence enumerating the
-   covered windows and their common semantics. A Boolean flag
-   is insufficient. Deduplicate local settlements using proved
-   coverage and cutoff. Carry uncertain exposure over rollover.
+   covered windows and their common semantics. A Boolean
+   `covers_all_windows` flag is insufficient (this amends the
+   P12-AC04 contract in `docs/entitlement-evidence.md`, where
+   the flag was previously accepted as proof; TB05/#172 makes
+   per-window enumeration/proof required). Deduplicate local
+   settlements using proved coverage and cutoff. Carry uncertain
+   exposure over rollover.
 3. Persist the latch origin when the stop is created, including
    policy revision, window identity, scope and generation.
    Inside one serialized resume decision re-read the approved

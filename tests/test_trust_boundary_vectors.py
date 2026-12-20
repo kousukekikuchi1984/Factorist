@@ -8,6 +8,7 @@ are expected failures naming that issue; they turn green exactly
 when the owning PR implements the behavior.
 """
 
+import importlib
 import json
 import sqlite3
 import sys
@@ -19,10 +20,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.store import AdmissionDenied
-from test_product_allowance_pauses import KEY, WINDOW_KEY, AllowancePauseTest
-from test_product_allowance_window_attribution import AllowanceWindowAttributionTest
-from test_product_reconciliation import BillingReconciliationTest
-from test_product_reconciliation_corrections import ReconciliationCorrectionTest
+from test_product_allowance_pauses import KEY, WINDOW_KEY
 from test_product_verification import NOW
 
 FIXTURE = ROOT / "tests" / "fixtures" / "trust-boundary-vectors.json"
@@ -39,6 +37,28 @@ PROBE_MODULES = {
     "FullLifecycleAC11Test": "test_product_full_lifecycle_ac11",
     "NegativeTracesAC12Test": "test_product_negative_traces_ac12",
 }
+OUTCOMES = {
+    "unresolved",
+    "denied_before_invocation",
+    "one_delivered_one_refused",
+    "denied_no_partial_reservation",
+    "latch_preserved",
+    "serialized_exactly_one_decision",
+    "hold_on_drift",
+    "lifecycle_matched_and_negatives_denied",
+    "delivered_within_cap",
+    "denied_no_reservation",
+}
+
+
+def _run_probe(test_case_cls, method_name):
+    case = test_case_cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    if result.errors or result.failures:
+        # Re-raise the actual failure/error for this test's result.
+        tb = result.errors[0][1] if result.errors else result.failures[0][1]
+        raise AssertionError(f"probe {test_case_cls.__name__}.{method_name} failed:\n{tb}")
 
 
 class VectorFixtureStructureTest(unittest.TestCase):
@@ -55,20 +75,16 @@ class VectorFixtureStructureTest(unittest.TestCase):
             for field in ("id", "owning_issue", "stage", "title", "given", "when",
                           "expected_outcome", "expected_detail", "status", "probe"):
                 self.assertIn(field, vector, vector.get("id"))
-                if field != "probe":
-                    self.assertTrue(vector[field], vector["id"])
+                self.assertTrue(vector[field] or field == "probe", vector["id"])
             self.assertIn(vector["stage"], STAGES, vector["id"])
             self.assertIn(vector["status"], ("current", "outstanding"), vector["id"])
             self.assertIn(vector["owning_issue"], {f"#{n}" for n in range(169, 179)}, vector["id"])
-        # Every downstream TB issue owns at least one frozen vector.
+            self.assertIn(vector["expected_outcome"], OUTCOMES, vector["id"])
         owning = {v["owning_issue"] for v in self.vectors}
         self.assertEqual(owning, {f"#{n}" for n in range(169, 179)})
-        # Every design decision stage is represented.
         self.assertEqual({v["stage"] for v in self.vectors}, STAGES)
 
-    def test_probes_name_real_test_methods(self):
-        import importlib
-
+    def test_probes_name_real_test_methods_and_match_status(self):
         for vector in self.vectors:
             probe = vector["probe"]
             if probe is None:
@@ -76,80 +92,134 @@ class VectorFixtureStructureTest(unittest.TestCase):
             class_name, method_name = probe.split(".")
             module = importlib.import_module(PROBE_MODULES[class_name])
             cls = getattr(module, class_name)
-            self.assertTrue(
-                callable(getattr(cls, method_name, None)),
-                f"{vector['id']}: probe {probe} not found",
-            )
+            method = getattr(cls, method_name, None)
+            self.assertTrue(callable(method), f"{vector['id']}: probe {probe} not found")
+            expecting = getattr(method, "__unittest_expecting_failure__", False)
+            if vector["status"] == "outstanding":
+                self.assertTrue(expecting, f"{vector['id']}: outstanding probe must be expectedFailure")
+            else:
+                self.assertFalse(expecting, f"{vector['id']}: current probe must not be expectedFailure")
+
+    def test_current_probes_pass(self):
+        # Run current probes so "status=current" is mechanically enforced, not prose.
+        for vector in self.vectors:
+            if vector["status"] != "current" or vector["probe"] is None:
+                continue
+            class_name, method_name = vector["probe"].split(".")
+            module = importlib.import_module(PROBE_MODULES[class_name])
+            cls = getattr(module, class_name)
+            _run_probe(cls, method_name)
 
 
 class ResolverProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_resolver_interface_available(self):
-        # TB02 (#169) will provide the host resolver interface.
+        # TB02 (#169): unavailable-by-default host resolver.
+        # Frozen expected outcome: unresolved with resolver_unavailable reason.
         from factorist import evidence_resolver
 
-        self.assertTrue(hasattr(evidence_resolver, "resolve_fact"))
+        result = evidence_resolver.resolve_fact(
+            kind="billing_line",
+            scope={"attempt_id": "attempt:synthetic-001"},
+            reference={"source_id": "billing:synthetic-001"},
+        )
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["reason"], "resolver_unavailable")
 
 
-class CoversAllFlagProbeTest(AllowanceWindowAttributionTest):
+class CoversAllFlagProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_shared_aggregate_flag_alone_denied(self):
         # TB05 (#172): a Boolean covers_all_windows flag must not
         # substitute for independently verified per-window proof.
-        self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
-        ev = {
-            "status": "measured", "value": 0, "unit": "request",
-            "coverage": "whole_attempt", "source_kind": "provider_entitlement",
-            "identity": "obs-synth-1", "observed_at": "2025-12-31T00:00:00Z",
-            "expires_at": "2027-01-01T00:00:00Z", "other_consumption": 20,
-            "covers_all_windows": True,
-        }
-        with self.assertRaises(AdmissionDenied):
-            self._admit(max_bound=10, evidence=ev)
+        from test_product_allowance_window_attribution import AllowanceWindowAttributionTest
+        t = AllowanceWindowAttributionTest("test_shared_aggregate_requires_proof")
+        t.setUp()
+        try:
+            t._amend_and_approve(t._policy(t._two_windows(), denominator=100))
+            ev = {
+                "status": "measured", "value": 0, "unit": "request",
+                "coverage": "whole_attempt", "source_kind": "provider_entitlement",
+                "identity": "obs-synth-1", "observed_at": "2025-12-31T00:00:00Z",
+                "expires_at": "2027-01-01T00:00:00Z", "other_consumption": 20,
+                "covers_all_windows": True,
+            }
+            with self.assertRaises(AdmissionDenied):
+                t._admit(max_bound=10, evidence=ev)
+        finally:
+            t.tearDown()
 
 
-class LegacyLatchProbeTest(AllowancePauseTest):
+class LegacyLatchProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_unbound_legacy_latch_preserved(self):
         # TB06 (#173): a latch with unknown pool/period and no
         # outstanding reservation must be preserved, not cleared.
-        raw = sqlite3.connect(self.db)
-        raw.execute(
-            "INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')",
-            (KEY, WINDOW_KEY, NOW),
-        )
-        raw.commit()
-        raw.close()
-        self.store.resume_allowance(
-            self.actor("os:owner"), "cmd-tb01-legacy-resume", KEY, NOW, reason="reviewed")
-        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        # Control (already holds): a verifiable latch without an
+        # outstanding reservation is cleared by owner resume.
+        from test_product_allowance_pauses import AllowancePauseTest
+        control = AllowancePauseTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
+        control.setUp()
+        try:
+            control.test_resume_allowed_without_outstanding_reservation_but_no_work_started()
+        finally:
+            control.tearDown()
+
+        from test_product_allowance_pauses import AllowancePauseTest
+        t = AllowancePauseTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
+        t.setUp()
+        try:
+            raw = sqlite3.connect(t.db)
+            raw.execute(
+                "INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')",
+                (KEY, WINDOW_KEY, NOW),
+            )
+            raw.commit()
+            raw.close()
+            t.store.resume_allowance(
+                t.actor("os:owner"), "cmd-tb01-legacy-resume", KEY, NOW, reason="reviewed")
+            self.assertEqual(t.store.latched_windows(KEY), {WINDOW_KEY})
+        finally:
+            t.tearDown()
 
 
-class BillingAmountProbeTest(BillingReconciliationTest):
+class BillingAmountProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_self_asserted_billing_amount_unresolved(self):
         # TB08 (#175): amount 7 with no independent billing row
         # must not match or settle.
-        admitted = self._admit_w2_with_reservation()
-        attempt, _verification = self._execute_and_verify_w2(admitted)
-        self._record_all(attempt, admitted, billing_amount=7)
-        result = self.execution.reconcile_billing_evidence(
-            self.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
-        self.assertEqual(result["status"], "unresolved", result)
+        from test_product_reconciliation import BillingReconciliationTest
+        t = BillingReconciliationTest("test_matched_billing_settles_once_and_is_replay_safe")
+        t.setUp()
+        try:
+            admitted = t._admit_w2_with_reservation()
+            attempt, _verification = t._execute_and_verify_w2(admitted)
+            t._record_all(attempt, admitted, billing_amount=7)
+            result = t.execution.reconcile_billing_evidence(
+                t.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
+            self.assertEqual(result["status"], "unresolved", result)
+        finally:
+            t.tearDown()
 
 
-class CorrectionAmountProbeTest(ReconciliationCorrectionTest):
+class CorrectionAmountProbeTest(unittest.TestCase):
     @unittest.expectedFailure
     def test_unverified_correction_amount_unresolved(self):
         # TB09 (#176): a correction to an amount no independent
         # replacement row supports must not match.
-        admitted = self._admit_w2_with_reservation()
-        attempt, _verification = self._execute_and_verify_w2(admitted)
-        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
-        recorded = self._record_billing_no_time(attempt)
-        self._correct(attempt, recorded["evidence_id"], "cmd-tb01-corr7", amount=7)
-        evaluation = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
-        self.assertEqual(evaluation["status"], "unresolved", evaluation)
+        from test_product_reconciliation_corrections import ReconciliationCorrectionTest
+        t = ReconciliationCorrectionTest("test_audited_correction_reconciles")
+        t.setUp()
+        try:
+            admitted = t._admit_w2_with_reservation()
+            attempt, _verification = t._execute_and_verify_w2(admitted)
+            t._record_all(attempt, admitted, skip_kinds=("billing_line",))
+            recorded = t._record_billing_no_time(attempt)
+            t._correct(attempt, recorded["evidence_id"], "cmd-tb01-corr7", amount=7)
+            evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+            self.assertEqual(evaluation["status"], "unresolved", evaluation)
+        finally:
+            t.tearDown()
 
 
 if __name__ == "__main__":
