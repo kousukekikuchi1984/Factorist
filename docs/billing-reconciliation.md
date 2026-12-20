@@ -211,10 +211,22 @@ amount exactly once as `observed_settled` — financial accounting
 only: work stays blocked (`block_work`), acceptance remains a
 separate step, and no retry is authorized. Every identity, scope,
 timing, attribution, digest, and window reason still blocks.
-Settlement is recoverable across write boundaries: the settle
-transaction commits before the result row, interruption before
-commit rolls back for an exactly-once retry, and replay after
-settlement returns the settled outcome without double-charging.
+Settlement is recoverable across write boundaries (P12-AC10).
+The persistent write boundaries of `reconcile_billing_evidence`
+are exactly two transactions: (1) the allowance settle ledger
+update and (2) result publication into `reconciliation_results`;
+the evidence join itself is a pure read. Interruption before
+either commit rolls that transaction back (reservation stays
+outstanding for (1), no result row for (2)) and a reopen + retry
+re-derives the outcome; interruption after the settle commit but
+before result publication recovers by persisting the missing
+matched/observed result exactly once; interruption after result
+publication replays the stored outcome. Every interleaving
+settles at most once with exact per-window balances, stable
+outcome, and zero new sends, for matched and observed-only paths
+alike (`tests/test_product_settlement_recovery.py`, which also
+mechanically maps every #66 reference case to a named
+CI-discovered product test).
 
 ## What offline exercise cannot establish
 
