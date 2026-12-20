@@ -18,8 +18,12 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 MATRIX = ROOT / "docs" / "p12-rm13-coverage-matrix.md"
-REF_RE = re.compile(r"`([^`]+)`")
-PATHLIKE_RE = re.compile(r"^(?:src|tests|docs)/[A-Za-z0-9_\-./]+\.(?:py|md|json)$")
+PATHLIKE_RE = re.compile(r"(?:src|tests|docs)/[A-Za-z0-9_\-./]+\.(?:py|md|json)")
+
+
+def referenced_paths(cell):
+    """Every path-like reference in a cell, incl. multi-ref spans."""
+    return set(PATHLIKE_RE.findall(cell))
 
 
 def _section_tables(text):
@@ -60,10 +64,15 @@ class CoverageMatrixAuditTest(unittest.TestCase):
     def _assert_refs_exist(self, rows):
         for row in rows:
             for cell in row:
-                for token in REF_RE.findall(cell):
-                    token = token.strip().rstrip(";,.")
-                    if PATHLIKE_RE.match(token):
-                        self.assertTrue((ROOT / token).is_file(), f"broken reference: {token}")
+                for token in sorted(referenced_paths(cell)):
+                    self.assertTrue((ROOT / token).is_file(), f"broken reference: {token}")
+
+    def test_reference_extraction_covers_multi_ref_spans(self):
+        cell = "`tests/testProductFanout.py; src/factorist/store.py` (see docs/x.md)"
+        self.assertEqual(
+            referenced_paths(cell),
+            {"tests/testProductFanout.py", "src/factorist/store.py", "docs/x.md"},
+        )
 
     def _assert_columns_consistent(self, header, rows):
         width = len(header)
