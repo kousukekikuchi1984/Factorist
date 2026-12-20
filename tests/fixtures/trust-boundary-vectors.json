@@ -142,7 +142,7 @@
       "given": "Reservation request exceeds the window denominator.",
       "when": "Admission is attempted.",
       "expected_outcome": "denied_no_reservation",
-      "expected_detail": "insufficient_capacity, zero reservations, zero sends (already enforced today).",
+      "expected_detail": "insufficient_capacity for the denied request; zero reservations and zero sends for the denied request (already enforced today).",
       "status": "current",
       "probe": "NegativeTracesAC12Test.test_trace_quota_exhaustion_reopen"
     }

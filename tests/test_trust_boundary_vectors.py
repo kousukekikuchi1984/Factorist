@@ -56,6 +56,8 @@ def _run_probe(test_case_cls, method_name):
     case = test_case_cls(method_name)
     result = unittest.TestResult()
     case.run(result)
+    if result.skipped:
+        raise AssertionError(f"probe {test_case_cls.__name__}.{method_name} was skipped: {result.skipped[0][1]}")
     if result.errors or result.failures:
         # Re-raise the actual failure/error for this test's result.
         tb = result.errors[0][1] if result.errors else result.failures[0][1]
@@ -178,11 +180,13 @@ class CoversAllFlagProbeTest(unittest.TestCase):
             with self.assertRaises(AdmissionDenied):
                 t._admit(max_bound=10, evidence=ev)
             # No partial reservation may have been created.
-            summary = t.store.reservation_summary(KEY)
-            self.assertEqual(summary["total_reserved_amount"], 0)
-            self.assertEqual(summary["by_window"], [])
+            rows = t.store._conn.execute(
+                "SELECT * FROM allowance_reservations WHERE allowance_key=?",
+                (KEY,),
+            ).fetchall()
+            self.assertEqual(rows, [])
         finally:
-            t.tearDown()
+            t.doCleanups()
 
 
 class LegacyLatchProbeTest(unittest.TestCase):
@@ -192,11 +196,11 @@ class LegacyLatchProbeTest(unittest.TestCase):
         # no bound origin metadata such as policy revision/window
         # generation/scope because TB06 has not added them yet) must be
         # preserved by resume, not cleared. Today resume clears it.
-        # The control case (a properly bound verifiable latch without an
-        # outstanding reservation clears) is only representable after
-        # TB06 adds origin metadata; until then the control is the
-        # existing passing product test
-        # test_resume_allowed_without_outstanding_reservation_but_no_work_started.
+        # Note: existing product test
+        # test_resume_allowed_without_outstanding_reservation_but_no_work_started
+        # passes today (clears a latch row with no outstanding reservation);
+        # TB06 will distinguish bound-vs-unbound origin metadata so that a
+        # bound latch still clears but an unbound/legacy latch is preserved.
         from test_product_resume_dispatch import ResumeDispatchTest
         t = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
         t.setUp()
@@ -215,7 +219,7 @@ class LegacyLatchProbeTest(unittest.TestCase):
             # TB06 expected behavior: unbound/legacy latch preserved.
             self.assertEqual(t.store.latched_windows(KEY), {WINDOW_KEY})
         finally:
-            t.tearDown()
+            t.doCleanups()
 
 
 class BillingAmountProbeTest(unittest.TestCase):
@@ -234,11 +238,12 @@ class BillingAmountProbeTest(unittest.TestCase):
                 t.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
             self.assertEqual(result["status"], "unresolved", result)
             # Amount came only from caller evidence, not an independent
-            # resolved billing row: must remain unsettled.
-            settlement = t.store.get_reservation_settlement(attempt["attempt_id"])
-            self.assertIsNone(settlement)
+            # resolved billing row: reservation must remain unsettled.
+            reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
+            self.assertIsNotNone(reservation)
+            self.assertEqual(reservation["state"], "outstanding")
         finally:
-            t.tearDown()
+            t.doCleanups()
 
 
 class CurrentLifecycleProbeTest(unittest.TestCase):
@@ -276,11 +281,12 @@ class CorrectionAmountProbeTest(unittest.TestCase):
             evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
             self.assertEqual(evaluation["status"], "unresolved", evaluation)
             # The unverified correction (amount 7) must not be accepted;
-            # no settlement occurs.
-            settlement = t.store.get_reservation_settlement(attempt["attempt_id"])
-            self.assertIsNone(settlement)
+            # reservation remains unsettled/outstanding.
+            reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
+            self.assertIsNotNone(reservation)
+            self.assertEqual(reservation["state"], "outstanding")
         finally:
-            t.tearDown()
+            t.doCleanups()
 
 
 if __name__ == "__main__":
