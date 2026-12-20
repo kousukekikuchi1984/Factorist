@@ -147,6 +147,8 @@ class ResumeDispatchTest(AllowancePauseTest):
                                        max_snapshot_age_seconds=3600, synthetic_clock=True)
                 out = self._execute_w2(svc, admitted, "cmd-ac06-race-dispatch")
                 results.append(("dispatch", out.get("state"), out.get("hold_reasons")))
+            except AdmissionDenied as e:
+                results.append(("dispatch", "AdmissionDenied", e.fields.get("reason")))
             except Exception as e:
                 results.append(("dispatch", type(e).__name__))
             finally:
@@ -180,6 +182,7 @@ class ResumeDispatchTest(AllowancePauseTest):
             self.assertEqual(latch, set(), results)
         elif dispatch[1] == "AdmissionDenied":
             # Dispatch hit early final gate while latch was present; resume cleared latch.
+            self.assertEqual(dispatch[2], "threshold_pause_latched", results)
             self.assertEqual(self.fake.calls, before_calls, results)
             self.assertEqual(latch, set(), results)
         else:
@@ -319,6 +322,8 @@ class ResumeDispatchTest(AllowancePauseTest):
                     "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
                 }, NOW)
                 results.append(("dispatch", out.get("state"), out.get("hold_reasons")))
+            except AdmissionDenied as e:
+                results.append(("dispatch", "AdmissionDenied", e.fields.get("reason")))
             except Exception as e:
                 results.append(("dispatch", type(e).__name__, str(e)))
             finally:
@@ -345,6 +350,10 @@ class ResumeDispatchTest(AllowancePauseTest):
             self.assertEqual(self.fake.calls - before_calls, 0, results)
             self.assertIn("threshold_pause_latched", dispatch[2] or [], results)
             self.assertIn(reopened.latched_windows(KEY), (set(), {WINDOW_KEY}), results)
+        elif dispatch[1] == "AdmissionDenied":
+            self.assertEqual(dispatch[2], "threshold_pause_latched", results)
+            self.assertEqual(self.fake.calls - before_calls, 0, results)
+            self.assertEqual(reopened.latched_windows(KEY), set(), results)
         else:
             self.fail(results)
 
@@ -436,6 +445,8 @@ class ResumeDispatchTest(AllowancePauseTest):
                     "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
                 }, NOW)
                 outcomes.append(("dispatch", out.get("state"), out.get("hold_reasons")))
+            except AdmissionDenied as e:
+                outcomes.append(("dispatch", "AdmissionDenied", e.fields.get("reason")))
             except Exception as e:
                 outcomes.append(("dispatch", type(e).__name__, str(e)))
             finally:
@@ -462,6 +473,7 @@ class ResumeDispatchTest(AllowancePauseTest):
             self.assertIn("threshold_pause_latched", dispatch[2] or [], outcomes)
             self.assertIn(latch, (set(), {WINDOW_KEY}), outcomes)
         elif dispatch[1] == "AdmissionDenied":
+            self.assertEqual(dispatch[2], "threshold_pause_latched", outcomes)
             self.assertEqual(self.fake.calls - before_calls, 0, outcomes)
             self.assertEqual(latch, set(), outcomes)
         else:
