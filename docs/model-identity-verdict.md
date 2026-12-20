@@ -178,3 +178,27 @@ the meanings assumed from Factorist's handling code; whether
 provider/account observations exist report-side at all; and any
 live model identity. Synthetic verdicts prove only the target
 logic, not production detection.
+
+## AC07 regression matrix
+
+`tests/test_product_observation_policy_matrix.py` provides the
+table-driven offline matrix across creation (`create_plan`),
+amendment, replay/conflict, admission, and execution. Invalid
+bindings (empty bindings/account/binding, unknown or non-string
+fields) are rejected at the earliest creation/amendment
+boundary, so downstream cells are unreachable. Omitting route
+authority on amendment inherits the prior authority (asserted
+via the stored plan), while a plan created without authority is
+denied at admission (`route_authority_missing`). Partial and
+complete provider-constraining bindings hold before launch under
+the pinned adapter (`identity_proof_unsupported`). The evaluator
+table covers unavailable pinned observations, supported
+synthetic observations, attempted override (ignored), incompatible
+namespace, missing proof, and confirmed substitution with exact
+verdict/reason lists and unmutated report evidence. Execution
+holds preserve provenance: pre-launch holds record no
+receipt/report, post-execution insufficient-proof holds retain
+the completed receipt and report digests, and a held attempt
+remains held across a restarted service until explicit
+never-started reconciliation — no unauthorized launch and no
+automatic acceptance.
