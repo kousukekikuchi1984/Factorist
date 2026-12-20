@@ -4968,6 +4968,66 @@ class RequestStore:
     def mark_allowance_unknown(self, actor, allowance_key, operation_id, now):
         return self._allowance_transition(actor, allowance_key, operation_id, now, "mark_unknown")
 
+    def _resume_blocking_reason(self, conn, allowance_key, now):
+        """Tx-safe revalidation for resume. Returns blocking reason or None.
+
+        Ignores threshold_pause/threshold_pause_latched (the condition being
+        cleared). Preserves latch-only resume when context is verifiable.
+        """
+        rows = conn.execute(
+            "SELECT * FROM allowance_reservations WHERE allowance_key=? AND state IN ('outstanding','retained_unknown')",
+            (allowance_key,),
+        ).fetchall()
+        if not rows:
+            # Latch-only resume is valid when scope/authority were verified.
+            return None
+        from .freshness import to_epoch as _to_epoch
+        epoch_now = _to_epoch(now) if now is not None else None
+        for row in rows:
+            if row["state"] == "retained_unknown":
+                return "unknown_effects_outstanding"
+            windows = json.loads(row["windows_json"] or "[]")
+            if not windows:
+                windows = [{"kind": "fixed_request_count", "key": row["window_key"]}] if row["window_key"] else []
+            for entry in windows:
+                kind = entry.get("kind")
+                if kind == "rolling":
+                    start0, end0 = entry.get("start"), entry.get("end")
+                    if epoch_now is not None and isinstance(start0, int) and isinstance(end0, int) and end0 > start0:
+                        if epoch_now < start0:
+                            return "window_expired"
+                        duration = end0 - start0
+                        offset = int((epoch_now - start0) // duration)
+                        key = f"{start0 + offset * duration}:{start0 + (offset + 1) * duration}"
+                    else:
+                        key = entry.get("key") or row["window_key"]
+                elif kind == "fixed":
+                    if epoch_now is not None and not (entry.get("start") <= epoch_now < entry.get("end")):
+                        return "window_expired"
+                    key = entry.get("key") or row["window_key"]
+                else:
+                    key = entry.get("key") or row["window_key"]
+                obs = self._window_observation(row, key)
+                if obs is None:
+                    return "ambiguous_sharing"
+                if obs.get("coverage") != "whole_attempt":
+                    return "partial_coverage"
+                expires_at = obs.get("expires_at")
+                if epoch_now is not None and expires_at is not None:
+                    from .freshness import to_epoch as _exp_epoch
+                    exp = _exp_epoch(expires_at)
+                    if exp is not None and epoch_now >= exp:
+                        return "stale_evidence"
+                sums = self._allowance_sums(conn, row["allowance_key"], key, confirmed_after_epoch=obs.get("external_observed_at"))
+                if sums.get("retained_unknown"):
+                    return "unknown_effects_outstanding"
+                projected = int(obs.get("external_consumption") or 0) + sums["confirmed"] + sums["outstanding"]
+                if row["denominator"] is not None and projected > row["denominator"]:
+                    return "insufficient_capacity"
+                if row["hard_limit"] is not None and projected > row["hard_limit"]:
+                    return "hard_limit_exceeded"
+        return None
+
     def allowance_dispatch_gate(self, actor, admission_id=None, internal_calls=None, now=None):
         # Backward-compatible shim: legacy callers passed
         # admission_id positionally as the first argument.
@@ -6003,6 +6063,14 @@ class RequestStore:
                     "allowance resume blocked by retained unknown exposure",
                     reason="unknown_effects_outstanding",
                 ))
+            blocking = self._resume_blocking_reason(conn, allowance_key, now)
+            if blocking is not None:
+                conn.execute("ROLLBACK")
+                raise _deny_now(AdmissionDenied(
+                    f"allowance resume blocked: {blocking}",
+                    reason=blocking,
+                ))
+
             cleared = [
                 row["window_key"]
                 for row in conn.execute(

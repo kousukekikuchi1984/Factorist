@@ -70,11 +70,15 @@ transaction durably latches `(allowance_key, window_key)`
 even smaller ones that would fit — deny
 `threshold_pause_latched` until an authorized resume
 (`set_pause` operation, auditable reason; CLI `resume-allowance`)
-clears the latch. Resume revalidates nothing by itself and
-creates no retry: admission/dispatch recheck authority,
-windows, pending exposure, and hard limits as usual, and the
-hard cap always applies. Latches survive restart and serialize
-against competing admissions through the same transactions.
+clears the latch. Before clearing, resume revalidates authority/scope,
+retained-unknown exposure, and reservation context (active windows,
+pending exposure/capacity, hard limits, and evidence validity) inside
+the same transaction; it does not clear threshold pause when those
+conditions block. Resume creates no retry: dispatch still rechecks
+authority, windows, pending exposure, and hard limits at the final
+dispatch boundary, and the hard cap always applies. Latches survive
+restart and serialize against competing admissions through the same
+transactions.
 
 ## Thresholds (configurable, exact boundaries)
 
