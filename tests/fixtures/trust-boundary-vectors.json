@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "baseline": "ac9df29eead3f8559dc4ba988c93eaf3506a493e",
+  "vectors": [
+    {
+      "id": "TB-V01-resolver-unavailable",
+      "owning_issue": "#169",
+      "stage": "external_usage",
+      "title": "Unavailable host resolver never matches",
+      "given": "No host evidence resolver is registered (default unavailable).",
+      "when": "A billing fact is submitted for resolution.",
+      "expected_outcome": "unresolved",
+      "expected_detail": "Durable resolver-unavailable reason; join never matched, nothing settles.",
+      "status": "outstanding",
+      "probe": "ResolverProbeTest.test_resolver_interface_available"
+    },
+    {
+      "id": "TB-V02-opaque-adapter-claim",
+      "owning_issue": "#170",
+      "stage": "route_and_request_cap",
+      "title": "Opaque adapter claiming a bound is refused before invocation",
+      "given": "Adapter declares cap 1 but would send three times through its own sink; no host enforcement.",
+      "when": "Controlled route dispatches.",
+      "expected_outcome": "denied_before_invocation",
+      "expected_detail": "Zero adapter invocations and zero endpoint arrivals; declaration/observer/setter grant no trust.",
+      "status": "outstanding",
+      "probe": null
+    },
+    {
+      "id": "TB-V03-mediated-cap-one-two-attempts",
+      "owning_issue": "#171",
+      "stage": "observed_execution",
+      "title": "Cap one: two attempts, one arrival, one refusal",
+      "given": "Approved mediated harness with cap 1; two send attempts issued.",
+      "when": "Both attempts reach the dispatch boundary.",
+      "expected_outcome": "one_delivered_one_refused",
+      "expected_detail": "Attempted sends 2, delivered arrivals 1, refusals 1, counted independently at the endpoint after the limit check.",
+      "status": "outstanding",
+      "probe": null
+    },
+    {
+      "id": "TB-V04-shared-aggregate-flag",
+      "owning_issue": "#172",
+      "stage": "quota",
+      "title": "covers_all_windows flag alone is insufficient",
+      "given": "Shared aggregate evidence with covers_all_windows=true but no independently verified per-window enumeration.",
+      "when": "Admission reserves across fixed+rolling windows.",
+      "expected_outcome": "denied_no_partial_reservation",
+      "expected_detail": "No partial reservation; quota preserved for a later proven observation.",
+      "status": "outstanding",
+      "probe": "CoversAllFlagProbeTest.test_shared_aggregate_flag_alone_denied"
+    },
+    {
+      "id": "TB-V05-legacy-latch-only-resume",
+      "owning_issue": "#173",
+      "stage": "resume",
+      "title": "Unbound legacy latch is preserved by resume",
+      "given": "Legacy latch with valid owner scope but unknown pool and missing period; no outstanding reservations.",
+      "when": "Owner calls resume.",
+      "expected_outcome": "latch_preserved",
+      "expected_detail": "Latch remains with a stable reason until explicit audited reauthorization; no work starts. A verifiable latch without reservation still clears (control).",
+      "status": "outstanding",
+      "probe": "LegacyLatchProbeTest.test_unbound_legacy_latch_preserved"
+    },
+    {
+      "id": "TB-V06-billing-amount-self-asserted",
+      "owning_issue": "#175",
+      "stage": "external_usage",
+      "title": "Caller-asserted billing amount cannot match",
+      "given": "All seven records present; billing amount 7 supplied only by the caller with no independent row.",
+      "when": "Reconciliation evaluates and would settle.",
+      "expected_outcome": "unresolved",
+      "expected_detail": "Only the independently captured billing row value may match; self-asserted amount leaves the join unresolved and the reservation outstanding.",
+      "status": "outstanding",
+      "probe": "BillingAmountProbeTest.test_self_asserted_billing_amount_unresolved"
+    },
+    {
+      "id": "TB-V07-correction-amount-self-asserted",
+      "owning_issue": "#176",
+      "stage": "external_usage",
+      "title": "Correction amount without verified replacement row cannot settle",
+      "given": "Billing evidence corrected to amount 7 with a registered-source label but no independently verified replacement row supporting 7 (row supports 1).",
+      "when": "Evaluation runs on the corrected chain.",
+      "expected_outcome": "unresolved",
+      "expected_detail": "Accept 1 (row-supported) and reject 7; no evidence means no match.",
+      "status": "outstanding",
+      "probe": "CorrectionAmountProbeTest.test_unverified_correction_amount_unresolved"
+    },
+    {
+      "id": "TB-V08-dispatch-release-orderings",
+      "owning_issue": "#174",
+      "stage": "observed_execution",
+      "title": "Dispatch/release ordering in both orders",
+      "given": "Late activity marker vs no-start release, and resume vs dispatch, on separate connections with deterministic barriers.",
+      "when": "Both orderings are driven.",
+      "expected_outcome": "serialized_exactly_one_decision",
+      "expected_detail": "Exactly one final decision per race; no duplicate sends, no premature release, unknown exposure preserved on crash.",
+      "status": "outstanding",
+      "probe": null
+    },
+    {
+      "id": "TB-V09-settlement-correction-race",
+      "owning_issue": "#177",
+      "stage": "external_usage",
+      "title": "Correction racing settlement revalidates the effective version",
+      "given": "A proven correction lands while settlement is in flight.",
+      "when": "Settlement commits.",
+      "expected_outcome": "hold_on_drift",
+      "expected_detail": "Settlement binds the verified effective fact version; drift holds without a second posting.",
+      "status": "outstanding",
+      "probe": null
+    },
+    {
+      "id": "TB-V10-lifecycle-and-negatives",
+      "owning_issue": "#178",
+      "stage": "artifact_and_disclosure",
+      "title": "Full lifecycle and seven negative traces still hold",
+      "given": "One correlated attempt through the full lifecycle plus seven reopen-after-trace negatives.",
+      "when": "TB11 audit runs lifecycle, negatives, matrices, and fresh-reader questions.",
+      "expected_outcome": "matched_and_denied_as_specified",
+      "expected_detail": "Positive lifecycle matches and settles; each negative trace denies/holds with zero forbidden sends; matrices validate mechanically.",
+      "status": "current",
+      "probe": "FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity"
+    },
+    {
+      "id": "TB-V11-valid-mediated-control",
+      "owning_issue": "#170",
+      "stage": "route_and_request_cap",
+      "title": "Approved mediated harness delivers within cap",
+      "given": "Host-controlled mediated adapter, version-bound, cap enforced at the sink.",
+      "when": "Dispatch sends within the cap.",
+      "expected_outcome": "delivered_within_cap",
+      "expected_detail": "Arrivals counted at the endpoint never exceed the cap; excess attempts refused before delivery.",
+      "status": "outstanding",
+      "probe": null
+    },
+    {
+      "id": "TB-V12-quota-deny-control",
+      "owning_issue": "#172",
+      "stage": "quota",
+      "title": "Quota exhaustion denies before launch (control)",
+      "given": "Reservation request exceeds the window denominator.",
+      "when": "Admission is attempted.",
+      "expected_outcome": "denied_no_reservation",
+      "expected_detail": "insufficient_capacity, zero reservations, zero sends (already enforced today).",
+      "status": "current",
+      "probe": "NegativeTracesAC12Test.test_trace_quota_exhaustion_reopen"
+    }
+  ]
+}
