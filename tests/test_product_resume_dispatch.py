@@ -231,3 +231,37 @@ class ResumeDispatchTest(AllowancePauseTest):
         after_bal = reopened.allowance_balances(KEY, window_key)
         self.assertEqual(after_bal, before_bal)
         self.assertEqual(self.fake.calls, before_calls)
+
+    def test_resume_allowed_without_outstanding_reservation_but_no_work_started(self):
+        # latch exists, valid authority/scope, no outstanding reservation
+        raw = sqlite3.connect(self.db)
+        raw.execute("INSERT OR IGNORE INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')", (KEY, WINDOW_KEY, NOW))
+        raw.commit(); raw.close()
+        before = self.fake.calls
+        out = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-no-outstanding", KEY, NOW, reason="reviewed")
+        self.assertFalse(out["replayed"])
+        self.assertEqual(self.store.latched_windows(KEY), set())
+        self.assertEqual(self.fake.calls, before)
+
+    def test_crash_reopen_around_dispatch_decision_no_double_send(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        before = self.fake.calls
+
+        class Boom(Exception):
+            pass
+        self.store._fault_hook = lambda point: (_ for _ in ()).throw(Boom("boom")) if point == "before_commit" else None
+        service = self._service_with_effect(None)
+        with self.assertRaises(Boom):
+            self._execute_w2(service, admitted, "cmd-ac06-crash-dispatch")
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        # no double send; dispatch decision not committed
+        self.assertEqual(self.fake.calls, before)
+        # reservation/latch/balance state still consistent
+        reservation = reopened.get_allowance_reservation(KEY, "op-rm05-1")
+        self.assertIsNotNone(reservation)
+        self.assertEqual(reservation["state"], "outstanding")
