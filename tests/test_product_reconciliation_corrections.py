@@ -6,6 +6,8 @@ never overwritten, missing fields are never inferred, and settled
 discrepancies hold for explicit disposition (#105).
 """
 
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -18,7 +20,47 @@ from test_product_reconciliation import REPORTED, BillingReconciliationTest  # n
 from test_product_verification import NOW  # noqa: E402
 
 
+PROOF_SOURCE_ID = "provider-billing-export"
+PROOF_DIGEST = hashlib.sha256(b"ac09-provider-billing-export").hexdigest()
+
+
+def _original_digest(store, attempt, evidence_id):
+    for row in store.list_reconciliation_evidence(attempt["attempt_id"]):
+        if row["evidence_id"] == evidence_id:
+            return RequestStore._evidence_original_digest(row)
+    return "0" * 64  # missing row: let the store deny NotFound
+
+
 class ReconciliationCorrectionTest(BillingReconciliationTest):
+    def setUp(self):
+        super().setUp()
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for principal in doc["principals"]:
+            if principal["external_id"] == "os:carol":
+                principal["operations"] = sorted(set(principal["operations"] + ["register_source"]))
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+        self.store.register_source(
+            self.actor("os:carol"), "cmd-ac09-register-proof-source",
+            {
+                "source_id": PROOF_SOURCE_ID,
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "synthetic://provider-billing-export/2026-01",
+                "digest": PROOF_DIGEST,
+                "authority_class": "observation",
+                "custodian": "provider-export-office",
+            },
+            NOW,
+        )
+
+    def _proof_fields(self, attempt, evidence_id):
+        return {
+            "registered_source": PROOF_SOURCE_ID,
+            "registered_source_revision": 1,
+            "registered_source_digest": PROOF_DIGEST,
+            "original_digest": _original_digest(self.store, attempt, evidence_id),
+        }
+
     def _record_billing_no_time(self, attempt, command_id="cmd-ev-corr-billing"):
         return self.store.record_reconciliation_evidence(
             self.actor("os:olga"), command_id,
@@ -48,6 +90,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
             "expected_version": 1,
             "source": "provider_billing",
             "reported_at": REPORTED,
+            **self._proof_fields(attempt, evidence_id),
         }
         payload.update(overrides)
         return self.store.record_reconciliation_correction(
@@ -130,6 +173,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                     "expected_version": 1,
                     "source": "provider_billing",
                     "reported_at": REPORTED,
+                    **self._proof_fields(attempt, evidence_id),
                 },
                 NOW, reason="Independent provider export supplied reported_at",
             )
@@ -167,6 +211,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                 "expected_version": 1,
                 "source": "provider_billing",
                 "amount": 1,
+                **self._proof_fields(attempt, evidence_id),
             },
             NOW, reason="Provider export corrected the amount",
         )
@@ -198,6 +243,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                 "expected_version": 1,
                 "source": "provider_billing",
                 "amount": 1,
+                **self._proof_fields(attempt, evidence_id),
             },
             NOW, reason="Provider export corrected the amount",
         )
@@ -211,6 +257,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                 "expected_version": 2,
                 "source": "provider_billing",
                 "reported_at": REPORTED,
+                **self._proof_fields(attempt, evidence_id),
             },
             NOW, reason="Provider export re-attested timing",
         )
@@ -225,6 +272,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                 "expected_version": 3,
                 "source": "provider_billing",
                 "currency": "USD",
+                **self._proof_fields(attempt, evidence_id),
             },
             NOW, reason="Provider export re-attested currency",
         )

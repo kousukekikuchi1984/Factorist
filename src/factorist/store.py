@@ -766,6 +766,11 @@ CREATE TABLE IF NOT EXISTS reconciliation_corrections (
     record_id TEXT NOT NULL,
     version INTEGER NOT NULL,
     source TEXT NOT NULL,
+    registered_source TEXT,
+    registered_source_revision INTEGER,
+    registered_source_digest TEXT,
+    evidence_source TEXT,
+    original_digest TEXT,
     command_id TEXT NOT NULL,
     reason TEXT,
     digest TEXT,
@@ -991,6 +996,7 @@ class RequestStore:
         self._migrate_admissions_columns()
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
+        self._migrate_reconciliation_correction_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 20:
@@ -1163,6 +1169,77 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+
+    def _migrate_reconciliation_correction_columns(self):
+        columns = {
+            row[1]
+            for row in self._conn.execute("PRAGMA table_info(reconciliation_corrections)")
+        }
+        additions = (
+            ("registered_source", "TEXT"),
+            ("registered_source_revision", "INTEGER"),
+            ("registered_source_digest", "TEXT"),
+            ("evidence_source", "TEXT"),
+            ("original_digest", "TEXT"),
+        )
+        for column, ddl in additions:
+            if columns and column not in columns:
+                try:
+                    self._conn.execute(
+                        f"ALTER TABLE reconciliation_corrections ADD COLUMN {column} {ddl}"
+                    )
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column" not in str(exc).lower():
+                        raise
+
+    @staticmethod
+    def _evidence_original_digest(row):
+        """Canonical digest of one immutable evidence row (P12-AC09).
+
+        Binds a correction to the exact original record content:
+        attempt/kind/record identity plus every evidence int/str
+        field, JSON-canonicalized with sorted keys.
+        """
+        data = dict(row)
+        material = {
+            "attempt_id": data.get("attempt_id"),
+            "kind": data.get("kind"),
+            "record_id": data.get("record_id"),
+        }
+        for field in RequestStore._EVIDENCE_INT_FIELDS + RequestStore._EVIDENCE_STR_FIELDS:
+            material[field] = data.get(field)
+        canonical = json.dumps(material, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _correction_proof_valid(self, corr, attempt_row):
+        """Re-verify one correction's registered-source proof (AC09)."""
+        source_id = corr.get("registered_source")
+        revision = corr.get("registered_source_revision")
+        digest = corr.get("registered_source_digest")
+        if not source_id or isinstance(revision, bool) or not isinstance(revision, int) or revision < 1 or not digest:
+            return False
+        src = self._conn.execute(
+            "SELECT * FROM sources WHERE product_id = ? AND source_id = ? AND revision = ?",
+            (attempt_row["product_id"], source_id, revision),
+        ).fetchone()
+        if src is None or src["digest"] != digest or src["authority_class"] != "observation":
+            return False
+        if src["scope_type"] == "product":
+            if src["scope_id"] != attempt_row["product_id"]:
+                return False
+        elif src["scope_type"] == "work":
+            if src["scope_id"] != attempt_row["request_id"]:
+                return False
+        else:
+            return False
+        # Re-bind to the immutable original row at evaluation.
+        original = self._conn.execute(
+            "SELECT * FROM reconciliation_evidence WHERE evidence_id = ?",
+            (corr.get("evidence_id"),),
+        ).fetchone()
+        if original is None:
+            return False
+        return corr.get("original_digest") == self._evidence_original_digest(original)
 
     def _migrate_plans_route_columns(self):
         columns = {
@@ -1405,7 +1482,9 @@ class RequestStore:
             },
             "reconciliation_corrections": {
                 "correction_id", "evidence_id", "attempt_id", "kind", "record_id",
-                "version", "source", "command_id", "reason", "digest", "account", "model",
+                "version", "source", "registered_source", "registered_source_revision",
+                "registered_source_digest", "evidence_source", "original_digest",
+                "command_id", "reason", "digest", "account", "model",
                 "selector", "artifact_digest", "revision", "launch_id",
                 "decision_id", "admission_id", "amount", "currency", "unit",
                 "usage_scope", "window_start", "window_end", "started_at",
@@ -5472,20 +5551,34 @@ class RequestStore:
                 )
             attempt_id = payload.get("attempt_id")
             evidence_id = payload.get("evidence_id")
-            source = payload.get("source")
+            # P12-AC09: attestation is an independently registered
+            # source revision (source_id + revision + digest), not
+            # free text. The evidence-token override stays in
+            # `source` (optional; validated as a str field below).
+            registered_source = payload.get("registered_source")
+            registered_revision = payload.get("registered_source_revision")
+            registered_digest = payload.get("registered_source_digest")
+            original_digest_in = payload.get("original_digest")
             expected_version = payload.get("expected_version")
             if not (isinstance(attempt_id, str) and attempt_id.strip()):
                 raise InvalidPayload("payload.attempt_id must be a non-empty string")
             if not (isinstance(evidence_id, str) and evidence_id.strip()):
                 raise InvalidPayload("payload.evidence_id must be a non-empty string")
-            if not (isinstance(source, str) and source.strip()) or len(source) > 512:
-                raise AdmissionDenied("correction source is required", reason="evidence_malformed")
+            if not (isinstance(registered_source, str) and registered_source.strip()) or len(registered_source) > 200:
+                raise AdmissionDenied("correction registered_source is required", reason="correction_proof_invalid")
+            if isinstance(registered_revision, bool) or not isinstance(registered_revision, int) or registered_revision < 1:
+                raise AdmissionDenied("correction registered_source_revision must be a positive integer", reason="correction_proof_invalid")
+            for _field, _value in (("registered_source_digest", registered_digest), ("original_digest", original_digest_in)):
+                if not (isinstance(_value, str) and len(_value) == 64 and all(c in "0123456789abcdef" for c in _value)):
+                    raise AdmissionDenied(f"correction {_field} must be 64 lowercase hex chars", reason="correction_proof_invalid")
             if not (isinstance(reason, str) and reason.strip()):
                 raise AdmissionDenied(
                     "correction reason is required", reason="correction_reason_required"
                 )
             _allowed_keys = {
                 "attempt_id", "evidence_id", "expected_version", "source",
+                "registered_source", "registered_source_revision",
+                "registered_source_digest", "original_digest",
                 *self._EVIDENCE_INT_FIELDS, *self._EVIDENCE_STR_FIELDS,
             }
             _unknown_keys = sorted(set(payload) - _allowed_keys)
@@ -5565,6 +5658,55 @@ class RequestStore:
                         current_version=current_version,
                     ),
                 )
+            # P12-AC09 proof: registered source must be the current
+            # revision for the attempt product, digest-bound, an
+            # observation authority, and scoped to this product/work.
+            _product_id = attempt_row["product_id"]
+            _current_max = conn.execute(
+                "SELECT COALESCE(MAX(revision), 0) AS rev FROM sources"
+                " WHERE product_id = ? AND source_id = ?",
+                (_product_id, registered_source),
+            ).fetchone()["rev"]
+            _src = conn.execute(
+                "SELECT * FROM sources WHERE product_id = ? AND source_id = ? AND revision = ?",
+                (_product_id, registered_source, registered_revision),
+            ).fetchone()
+            _scope_ok = _src is not None and (
+                (_src["scope_type"] == "product" and _src["scope_id"] == _product_id)
+                or (_src["scope_type"] == "work" and _src["scope_id"] == attempt_row["request_id"])
+            )
+            _effective_ok = True
+            if _src is not None and _src["effective_from"]:
+                from .freshness import to_epoch as _proof_epoch
+                _eff = _proof_epoch(_src["effective_from"])
+                _now_epoch = _proof_epoch(now)
+                _effective_ok = _eff is None or _now_epoch is None or _eff <= _now_epoch
+            if (
+                registered_revision != _current_max
+                or _src is None
+                or _src["digest"] != registered_digest
+                or _src["authority_class"] != "observation"
+                or not _scope_ok
+                or not _effective_ok
+            ):
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "correction proof does not match a current registered observation source for this scope",
+                        reason="correction_proof_invalid",
+                    ),
+                )
+            _computed_original_digest = self._evidence_original_digest(original)
+            if _computed_original_digest != original_digest_in:
+                conn.execute("ROLLBACK")
+                raise self._deny(
+                    actor, command_id, now,
+                    AdmissionDenied(
+                        "correction original_digest does not match the original evidence row",
+                        reason="correction_original_digest_mismatch",
+                    ),
+                )
             # Base snapshot is the chain's latest correction when one
             # exists, so successive corrections accumulate instead of
             # reverting earlier fields to the original row.
@@ -5574,6 +5716,16 @@ class RequestStore:
                 (evidence_id,),
             ).fetchone()
             merged = dict(latest_corr) if latest_corr is not None else dict(original)
+            if latest_corr is not None:
+                # Evidence-token snapshot lives in evidence_source;
+                # corrections.source is the attesting registered id.
+                _latest_dict = dict(latest_corr)
+                if _latest_dict.get("evidence_source") is not None:
+                    merged["source"] = _latest_dict.get("evidence_source")
+                elif _latest_dict.get("registered_source") is None:
+                    merged["source"] = _latest_dict.get("source")  # legacy
+                else:
+                    merged["source"] = None
             for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS:
                 if payload.get(field) is not None:
                     merged[field] = payload[field]
@@ -5589,7 +5741,12 @@ class RequestStore:
                 "kind": original["kind"],
                 "record_id": original["record_id"],
                 "version": new_version,
-                "source": source,
+                "source": registered_source,
+                "registered_source": registered_source,
+                "registered_source_revision": registered_revision,
+                "registered_source_digest": registered_digest,
+                "evidence_source": merged.get("source"),
+                "original_digest": _computed_original_digest,
                 "command_id": command_id,
                 "reason": reason,
                 "created_by": actor.principal_id,
@@ -5597,6 +5754,8 @@ class RequestStore:
                 "created_at": now_s,
             }
             for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS:
+                if field == "source":
+                    continue  # stored as evidence_source above
                 values[field] = merged.get(field)
             columns = ", ".join(values)
             placeholders = ", ".join("?" for _ in values)
@@ -5646,6 +5805,15 @@ class RequestStore:
             row.pop("correction_id", None)
             row.pop("version", None)
             row.pop("reason", None)
+            # Evidence token snapshot; legacy corrections (no
+            # registered attestation) fall back to `source`, while
+            # post-AC09 corrections never leak the attesting id.
+            if corr.get("evidence_source") is not None:
+                row["source"] = corr.get("evidence_source")
+            elif corr.get("registered_source") is None:
+                row["source"] = corr.get("source")
+            else:
+                row["source"] = None
             effective.append(row)
         return effective, corrections
 
@@ -5813,6 +5981,17 @@ class RequestStore:
                 "SELECT unit, state, updated_at FROM allowance_reservations WHERE admission_id = ?",
                 (attempt["admission_id"],),
             ).fetchone()
+        # P12-AC09: a corrected chain is eligible only when its
+        # latest correction carries a verified registered-source
+        # proof (pinned revision re-checked against the registry).
+        _latest_corr_by_chain = {}
+        for _corr in _corrections:
+            _cur = _latest_corr_by_chain.get(_corr["evidence_id"])
+            if _cur is None or _corr["version"] > _cur["version"]:
+                _latest_corr_by_chain[_corr["evidence_id"]] = _corr
+        for _corr in _latest_corr_by_chain.values():
+            if not self._correction_proof_valid(_corr, attempt):
+                reasons.append(f"correction_proof_invalid:{_corr['kind']}")
         if _corrections and reservation_row is not None and reservation_row["state"] == "settled":
             # P12-RM08-F2: corrections landing at/after settlement
             # against an already-settled reservation need explicit
