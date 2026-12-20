@@ -174,28 +174,37 @@ class CorrectionProofTest(ReconciliationCorrectionTest):
             r for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
             if r["evidence_id"] == evidence_id
         )
+        row = dict(original)
+        row.update({
+            "correction_id": "cr-900",
+            "version": 2,
+            "source": "provider_billing",
+            "registered_source": None,
+            "registered_source_revision": None,
+            "registered_source_digest": None,
+            "evidence_source": None,
+            "original_digest": None,
+            "command_id": "cmd-ac09-legacy",
+            "reason": "legacy correction",
+            "reported_at": 1767225550,
+            "created_by": "olga",
+            "grant_id": "grant-olga",
+            "created_at": NOW,
+        })
+        columns = [
+            "correction_id", "evidence_id", "attempt_id", "kind", "record_id", "version",
+            "source", "registered_source", "registered_source_revision",
+            "registered_source_digest", "evidence_source", "original_digest", "command_id",
+            "reason", "digest", "account", "model", "selector", "artifact_digest", "revision",
+            "launch_id", "decision_id", "admission_id", "amount", "currency", "unit",
+            "usage_scope", "window_start", "window_end", "started_at", "ended_at",
+            "reported_at", "status", "claimed_attempt_id", "created_by", "grant_id", "created_at",
+        ]
         raw = sqlite3.connect(self.db)
         raw.execute(
-            """INSERT INTO reconciliation_corrections
-               (correction_id, evidence_id, attempt_id, kind, record_id, version, source,
-                registered_source, registered_source_revision, registered_source_digest,
-                evidence_source, original_digest, command_id, reason, digest, account, model,
-                selector, artifact_digest, revision, launch_id, decision_id, admission_id,
-                amount, currency, unit, usage_scope, window_start, window_end, started_at,
-                ended_at, reported_at, status, claimed_attempt_id, created_by, grant_id, created_at)
-               VALUES ('cr-900', ?, ?, 'billing_line', ?, 2, 'provider_billing',
-                NULL, NULL, NULL, NULL, NULL, 'cmd-ac09-legacy', 'legacy correction',
-                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                evidence_id, attempt["attempt_id"], original["record_id"],
-                original["digest"], original["account"], original["model"], original["selector"],
-                original["artifact_digest"], original["revision"], original["launch_id"],
-                original["decision_id"], original["admission_id"], original["amount"],
-                original["currency"], original["unit"], original["usage_scope"],
-                original["window_start"], original["window_end"], original["started_at"],
-                original["ended_at"], 1767225550, original["status"],
-                original["claimed_attempt_id"], "olga", "grant-olga", NOW,
-            ),
+            f"INSERT INTO reconciliation_corrections ({', '.join(columns)}) "
+            f"VALUES ({', '.join('?' for _ in columns)})",
+            tuple(row[c] for c in columns),
         )
         raw.commit()
         raw.close()
@@ -285,3 +294,93 @@ class CorrectionProofTest(ReconciliationCorrectionTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CorrectionProofTokenLeakTest(ReconciliationCorrectionTest):
+    def test_multi_correction_chain_does_not_leak_attesting_id_into_token(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        actor = self.actor("os:olga")
+        recorded = self.store.record_reconciliation_evidence(
+            actor, "cmd-ac09-notoken-billing",
+            {
+                "attempt_id": attempt["attempt_id"],
+                "claimed_attempt_id": attempt["attempt_id"],
+                "kind": "billing_line",
+                "record_id": "billing:correction-notoken",
+                "account": "acct", "model": "m", "amount": 3, "currency": "USD",
+                "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
+                "window_start": 1767220000, "window_end": 1767230000,
+                # no evidence source token at all
+            },
+            NOW,
+        )
+        evidence_id = recorded["evidence_id"]
+        # v2: proven correction, no token override.
+        self._correct(attempt, evidence_id, "cmd-ac09-notoken-v2", source=None)
+        evaluation = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(evaluation["status"], "unresolved")
+        self.assertIn("missing_source:billing_line", evaluation["reasons"])
+        self.assertNotIn("correction_proof_invalid:billing_line", evaluation["reasons"])
+        # v3: proven correction, still no token override; attesting
+        # id must not leak into the effective evidence token.
+        second = self._correct(
+            attempt, evidence_id, "cmd-ac09-notoken-v3",
+            expected_version=2, source=None, currency="USD",
+        )
+        self.assertIsNone(second["evidence_source"])
+        evaluation = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(evaluation["status"], "unresolved")
+        self.assertIn("missing_source:billing_line", evaluation["reasons"])
+
+    def test_raw_insert_wrong_original_digest_invalid_at_evaluation(self):
+        admitted = self._admit_w2_with_reservation()
+        attempt, _verification = self._execute_and_verify_w2(admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        recorded = self._record_billing_no_time(attempt)
+        evidence_id = recorded["evidence_id"]
+        original = next(
+            r for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
+            if r["evidence_id"] == evidence_id
+        )
+        row = dict(original)
+        row.update({
+            "correction_id": "cr-901",
+            "version": 2,
+            "source": PROOF_SOURCE_ID,
+            "registered_source": PROOF_SOURCE_ID,
+            "registered_source_revision": 1,
+            "registered_source_digest": PROOF_DIGEST,
+            "evidence_source": "provider_billing",
+            "original_digest": "0" * 64,
+            "command_id": "cmd-ac09-rawdigest",
+            "reason": "raw inserted",
+            "reported_at": 1767225550,
+            "created_by": "olga",
+            "grant_id": "grant-olga",
+            "created_at": NOW,
+        })
+        columns = [
+            "correction_id", "evidence_id", "attempt_id", "kind", "record_id", "version",
+            "source", "registered_source", "registered_source_revision",
+            "registered_source_digest", "evidence_source", "original_digest", "command_id",
+            "reason", "digest", "account", "model", "selector", "artifact_digest", "revision",
+            "launch_id", "decision_id", "admission_id", "amount", "currency", "unit",
+            "usage_scope", "window_start", "window_end", "started_at", "ended_at",
+            "reported_at", "status", "claimed_attempt_id", "created_by", "grant_id", "created_at",
+        ]
+        raw = sqlite3.connect(self.db)
+        raw.execute(
+            f"INSERT INTO reconciliation_corrections ({', '.join(columns)}) "
+            f"VALUES ({', '.join('?' for _ in columns)})",
+            tuple(row[c] for c in columns),
+        )
+        raw.commit()
+        raw.close()
+        evaluation = self.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+        self.assertEqual(evaluation["status"], "unresolved")
+        self.assertIn("correction_proof_invalid:billing_line", evaluation["reasons"])
+        reservation = self.store.get_allowance_reservation(
+            "allowance:synthetic-shared-001", "op-recon-1")
+        self.assertEqual(reservation["state"], "outstanding")

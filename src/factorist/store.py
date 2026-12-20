@@ -1225,10 +1225,21 @@ class RequestStore:
         if src is None or src["digest"] != digest or src["authority_class"] != "observation":
             return False
         if src["scope_type"] == "product":
-            return src["scope_id"] == attempt_row["product_id"]
-        if src["scope_type"] == "work":
-            return src["scope_id"] == attempt_row["request_id"]
-        return False
+            if src["scope_id"] != attempt_row["product_id"]:
+                return False
+        elif src["scope_type"] == "work":
+            if src["scope_id"] != attempt_row["request_id"]:
+                return False
+        else:
+            return False
+        # Re-bind to the immutable original row at evaluation.
+        original = self._conn.execute(
+            "SELECT * FROM reconciliation_evidence WHERE evidence_id = ?",
+            (corr.get("evidence_id"),),
+        ).fetchone()
+        if original is None:
+            return False
+        return corr.get("original_digest") == self._evidence_original_digest(original)
 
     def _migrate_plans_route_columns(self):
         columns = {
@@ -5709,11 +5720,12 @@ class RequestStore:
                 # Evidence-token snapshot lives in evidence_source;
                 # corrections.source is the attesting registered id.
                 _latest_dict = dict(latest_corr)
-                merged["source"] = (
-                    _latest_dict.get("evidence_source")
-                    if _latest_dict.get("evidence_source") is not None
-                    else _latest_dict.get("source")
-                )
+                if _latest_dict.get("evidence_source") is not None:
+                    merged["source"] = _latest_dict.get("evidence_source")
+                elif _latest_dict.get("registered_source") is None:
+                    merged["source"] = _latest_dict.get("source")  # legacy
+                else:
+                    merged["source"] = None
             for field in self._EVIDENCE_INT_FIELDS + self._EVIDENCE_STR_FIELDS:
                 if payload.get(field) is not None:
                     merged[field] = payload[field]
@@ -5793,13 +5805,15 @@ class RequestStore:
             row.pop("correction_id", None)
             row.pop("version", None)
             row.pop("reason", None)
-            # Evidence token snapshot; legacy corrections predate
-            # evidence_source and used `source` for both roles.
-            row["source"] = (
-                corr.get("evidence_source")
-                if corr.get("evidence_source") is not None
-                else corr.get("source")
-            )
+            # Evidence token snapshot; legacy corrections (no
+            # registered attestation) fall back to `source`, while
+            # post-AC09 corrections never leak the attesting id.
+            if corr.get("evidence_source") is not None:
+                row["source"] = corr.get("evidence_source")
+            elif corr.get("registered_source") is None:
+                row["source"] = corr.get("source")
+            else:
+                row["source"] = None
             effective.append(row)
         return effective, corrections
 
