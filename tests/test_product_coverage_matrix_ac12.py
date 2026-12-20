@@ -61,7 +61,7 @@ class CoverageMatrixAuditTest(unittest.TestCase):
         for row in rows:
             for cell in row:
                 for token in REF_RE.findall(cell):
-                    token = token.strip().rstrip(";,.") 
+                    token = token.strip().rstrip(";,.")
                     if PATHLIKE_RE.match(token):
                         self.assertTrue((ROOT / token).is_file(), f"broken reference: {token}")
 
