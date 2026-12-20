@@ -18,7 +18,8 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 MATRIX = ROOT / "docs" / "p12-rm13-coverage-matrix.md"
-REF_RE = re.compile(r"(?:src/factorist/[a-z0-9_]+\.py|tests/test_[a-z0-9_]+\.py|tests/fixtures/[a-z0-9\-_]+\.json|docs/[a-z0-9\-_]+\.md)")
+REF_RE = re.compile(r"`([^`]+)`")
+PATHLIKE_RE = re.compile(r"^(?:src|tests|docs)/[A-Za-z0-9_\-./]+\.(?:py|md|json)$")
 
 
 def _section_tables(text):
@@ -52,16 +53,17 @@ class CoverageMatrixAuditTest(unittest.TestCase):
         cls.tables = list(_section_tables(cls.text))
 
     def _table(self, heading_part):
-        for heading, header, rows in self.tables:
-            if heading_part in heading:
-                return header, rows
-        self.fail(f"table with heading containing {heading_part!r} not found")
+        matches = [(header, rows) for heading, header, rows in self.tables if heading_part in heading]
+        self.assertEqual(len(matches), 1, f"expected exactly one table for {heading_part!r}, found {len(matches)}")
+        return matches[0]
 
     def _assert_refs_exist(self, rows):
         for row in rows:
             for cell in row:
-                for ref in REF_RE.findall(cell):
-                    self.assertTrue((ROOT / ref).is_file(), f"broken reference: {ref}")
+                for token in REF_RE.findall(cell):
+                    token = token.strip().rstrip(";,.") 
+                    if PATHLIKE_RE.match(token):
+                        self.assertTrue((ROOT / token).is_file(), f"broken reference: {token}")
 
     def _assert_columns_consistent(self, header, rows):
         width = len(header)
