@@ -6039,6 +6039,9 @@ class RequestStore:
                 " reasons_json, created_by, grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (result_id, attempt_id, status, json.dumps(list(reasons)), actor.principal_id, actor.grant_id, now_s),
             )
+            # P12-AC10: result publication is a write boundary;
+            # interruption before commit rolls back the whole tx.
+            self._fault_hook("before_commit")
             conn.execute("COMMIT")
             return {"result_id": result_id, "attempt_id": attempt_id, "status": status, "reasons": list(reasons)}
         except BaseException:
