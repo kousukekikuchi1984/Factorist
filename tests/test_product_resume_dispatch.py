@@ -176,3 +176,58 @@ class ResumeDispatchTest(AllowancePauseTest):
         with self.assertRaises(Exception):
             self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-expired", KEY, NOW, reason="late")
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+
+    def test_pause_or_overrun_during_preparation_denies_with_exact_counts(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        reservation = self.store.get_allowance_reservation(KEY, "op-rm05-1")
+        before = self.fake.calls
+        window_key = reservation["window_key"]
+
+        def overrun_then_pause():
+            raw = sqlite3.connect(self.db)
+            raw.execute(
+                "INSERT INTO allowance_reservations (reservation_id, admission_id, operation_id, allowance_key, actor_id, grant_id, budget_digest, unit, denominator, windows_json, window_key, max_bound, state, created_at, updated_at) "
+                "VALUES ('rsv-over-ac06', 'adm-over-ac06', 'op-over-ac06', ?, 'olga', 'grant-olga', ?, 'request', 1000, ?, ?, 995, 'outstanding', ?, ?)",
+                (KEY, reservation["budget_digest"], reservation["windows_json"], reservation["window_key"], NOW, NOW),
+            )
+            raw.commit(); raw.close()
+            other = RequestStore(self.db)
+            try:
+                other.settle_allowance_reservation(self.actor("os:olga"), KEY, "op-over-ac06", 995, NOW, window_key=WINDOW_KEY)
+            finally:
+                other.close()
+
+        service = self._service_with_effect(overrun_then_pause)
+        outcome = self._execute_w2(service, admitted, "cmd-ac06-overrun-prep")
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("insufficient_capacity", outcome.get("hold_reasons", []))
+        self.assertEqual(self.fake.calls, before)
+        # latch/balances unchanged except settled overrun row
+        self.assertEqual(self.store.latched_windows(KEY), set())
+        bal = self.store.allowance_balances(KEY, window_key)
+        self.assertGreaterEqual(bal["confirmed"], 995)
+
+    def test_crash_reopen_around_resume_decision_preserves_state(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        self._insert_latch()
+        window_key = WINDOW_KEY
+        before_bal = self.store.allowance_balances(KEY, window_key)
+        before_calls = self.fake.calls
+
+        # crash before commit on resume
+        self.store._fault_hook = lambda point: (_ for _ in ()).throw(RuntimeError("boom")) if point == "before_commit" else None
+        with self.assertRaises(RuntimeError):
+            self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-crash-resume", KEY, NOW, reason="reviewed")
+        self.store.close()
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        # latch and balances preserved
+        self.assertEqual(reopened.latched_windows(KEY), {WINDOW_KEY})
+        after_bal = reopened.allowance_balances(KEY, window_key)
+        self.assertEqual(after_bal, before_bal)
+        self.assertEqual(self.fake.calls, before_calls)

@@ -5952,6 +5952,19 @@ class RequestStore:
         digest = payload_digest({"allowance_key": allowance_key, "reason": reason}, 0)
         now_s = format_time(now)
         conn = self._conn
+        # P12-AC06: revalidate pending exposure/hard limits/capacity/windows
+        # before resume becomes effective. Threshold pause/latch is the
+        # condition being cleared; other blocking conditions deny resume.
+        for row in conn.execute(
+            "SELECT admission_id FROM allowance_reservations WHERE allowance_key=? AND state='outstanding'",
+            (allowance_key,),
+        ).fetchall():
+            gate = self.allowance_dispatch_gate(actor, row["admission_id"], now=now)
+            if gate.get("outcome") == "deny" and gate.get("reason") not in (None, "threshold_pause_latched", "threshold_pause"):
+                raise _deny_now(AdmissionDenied(
+                    f"allowance resume blocked: {gate.get('reason')}",
+                    reason=gate.get("reason") or "resume_blocked",
+                ))
         conn.execute("BEGIN IMMEDIATE")
         try:
             # Product-scope revalidation INSIDE the transaction
@@ -6003,6 +6016,7 @@ class RequestStore:
                     "allowance resume blocked by retained unknown exposure",
                     reason="unknown_effects_outstanding",
                 ))
+
             cleared = [
                 row["window_key"]
                 for row in conn.execute(
