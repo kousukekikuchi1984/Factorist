@@ -213,14 +213,17 @@ separate step, and no retry is authorized. Every identity, scope,
 timing, attribution, digest, and window reason still blocks.
 Settlement is recoverable across write boundaries (P12-AC10).
 The persistent write boundaries of `reconcile_billing_evidence`
-are exactly two transactions: (1) the allowance settle ledger
+on a settlement path are exactly two transactions: (1) the allowance settle ledger
 update and (2) result publication into `reconciliation_results`;
 the evidence join itself is a pure read. Interruption before
 either commit rolls that transaction back (reservation stays
 outstanding for (1), no result row for (2)) and a reopen + retry
 re-derives the outcome; interruption after the settle commit but
 before result publication recovers by persisting the missing
-matched/observed result exactly once; interruption after result
+matched/observed result exactly once (an observed-only recovery
+retry must re-supply the authorized `settle_observed=True`
+disposition, otherwise it records `unresolved` while the
+reservation stays settled); interruption after result
 publication replays the stored outcome. Every interleaving
 settles at most once with exact per-window balances, stable
 outcome, and zero new sends, for matched and observed-only paths

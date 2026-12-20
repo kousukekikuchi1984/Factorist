@@ -9,7 +9,6 @@ must settle at most once, with exact per-window balances, stable
 outcome, and zero new sends.
 """
 
-import hashlib
 import importlib
 import sqlite3
 import sys
@@ -309,8 +308,22 @@ CASES_66 = {
 }
 
 
+EXPECTED_CASES_66 = {
+    "fully_matched", "measured_zero", "missing_records", "duplicate_records",
+    "orphan_charges", "cross_attempt_reuse", "time_window_conflicts",
+    "account_model_mismatches", "incompatible_counter_scopes", "delayed_billing",
+    "failed_work_observed", "wrong_artifact", "identity_conflicts",
+    "timing_conflicts", "timing_boundary", "stale_replay",
+    "competing_disposition", "corrections", "interruption_before_settle",
+    "interruption_after_settle", "interruption_at_result_matched",
+    "interruption_at_result_observed", "interruption_unresolved_result",
+}
+
+
 class Case66MappingTest(ObservedSettlementTest):
     def test_every_66_case_maps_to_discovered_product_test(self):
+        # Completeness pin: deleting/renaming a case fails here.
+        self.assertEqual(set(CASES_66), EXPECTED_CASES_66)
         for case, (module_name, class_name, method_name) in CASES_66.items():
             with self.subTest(case=case):
                 module = importlib.import_module(module_name)
