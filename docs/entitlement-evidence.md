@@ -67,6 +67,12 @@ explicitly proves coverage for each affected window (`covers_all_windows: true`
 or `covers_windows` listing every applicable window key) and the same
 observation is valid inside each window.
 
+> **P12-TB05 amendment (design, #172):** `docs/trust-boundaries.md` §4
+> supersedes this Boolean acceptance for the TB chain: a `covers_all_windows`
+> flag alone is insufficient; independently verified per-window
+> enumeration/proof is required. Until #172 lands, the product behavior remains
+> as described above; the frozen vector TB-V04 marks the expected change.
+
 Single-window legacy evidence remains accepted when its attribution is
 self-contained (the existing single-observation shape).
 

@@ -1,0 +1,293 @@
+"""P12-TB01: frozen trust-boundary acceptance vectors (offline, synthetic).
+
+Validates tests/fixtures/trust-boundary-vectors.json structurally
+in CI and runs the runnable probes. Expected outcomes are frozen
+in the fixture (authored independently of the product decisions
+under test). Vectors whose owning TB issue has not landed yet
+are expected failures naming that issue; they turn green exactly
+when the owning PR implements the behavior.
+"""
+
+import importlib
+import json
+import sqlite3
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.store import AdmissionDenied
+from test_product_allowance_pauses import KEY, WINDOW_KEY
+from test_product_verification import NOW
+
+FIXTURE = ROOT / "tests" / "fixtures" / "trust-boundary-vectors.json"
+STAGES = {
+    "route_and_request_cap", "quota", "resume",
+    "observed_execution", "external_usage", "artifact_and_disclosure",
+}
+PROBE_MODULES = {
+    "ResolverProbeTest": "test_trust_boundary_vectors",
+    "CoversAllFlagProbeTest": "test_trust_boundary_vectors",
+    "LegacyLatchProbeTest": "test_trust_boundary_vectors",
+    "BillingAmountProbeTest": "test_trust_boundary_vectors",
+    "CorrectionAmountProbeTest": "test_trust_boundary_vectors",
+    "CurrentLifecycleProbeTest": "test_trust_boundary_vectors",
+    "FullLifecycleAC11Test": "test_product_full_lifecycle_ac11",
+    "NegativeTracesAC12Test": "test_product_negative_traces_ac12",
+}
+OUTCOMES = {
+    "unresolved",
+    "denied_before_invocation",
+    "one_delivered_one_refused",
+    "denied_no_partial_reservation",
+    "latch_preserved",
+    "serialized_exactly_one_decision",
+    "hold_on_drift",
+    "lifecycle_matched_and_negatives_denied",
+    "delivered_within_cap",
+    "denied_no_reservation",
+}
+
+
+def _run_probe(test_case_cls, method_name):
+    case = test_case_cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    if result.skipped:
+        raise AssertionError(f"probe {test_case_cls.__name__}.{method_name} was skipped: {result.skipped[0][1]}")
+    if result.errors or result.failures:
+        # Re-raise the actual failure/error for this test's result.
+        tb = result.errors[0][1] if result.errors else result.failures[0][1]
+        raise AssertionError(f"probe {test_case_cls.__name__}.{method_name} failed:\n{tb}")
+
+
+class VectorFixtureStructureTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        cls.vectors = cls.data["vectors"]
+
+    def test_fixture_structure_and_coverage(self):
+        self.assertEqual(self.data["schema_version"], 1)
+        ids = [v["id"] for v in self.vectors]
+        self.assertEqual(len(ids), len(set(ids)), "duplicate vector ids")
+        for vector in self.vectors:
+            for field in ("id", "owning_issue", "stage", "title", "given", "when",
+                          "expected_outcome", "expected_detail", "status", "probe"):
+                self.assertIn(field, vector, vector.get("id"))
+                self.assertTrue(vector[field] or field == "probe", vector["id"])
+            self.assertIn(vector["stage"], STAGES, vector["id"])
+            self.assertIn(vector["status"], ("current", "outstanding"), vector["id"])
+            self.assertIn(vector["owning_issue"], {f"#{n}" for n in range(169, 179)}, vector["id"])
+            self.assertIn(vector["expected_outcome"], OUTCOMES, vector["id"])
+        owning = {v["owning_issue"] for v in self.vectors}
+        self.assertEqual(owning, {f"#{n}" for n in range(169, 179)})
+        self.assertEqual({v["stage"] for v in self.vectors}, STAGES)
+
+    def test_probes_name_real_test_methods_and_match_status(self):
+        for vector in self.vectors:
+            probe = vector["probe"]
+            if probe is None:
+                continue
+            class_name, method_name = probe.split(".")
+            module = importlib.import_module(PROBE_MODULES[class_name])
+            cls = getattr(module, class_name)
+            method = getattr(cls, method_name, None)
+            self.assertTrue(callable(method), f"{vector['id']}: probe {probe} not found")
+            expecting = getattr(method, "__unittest_expecting_failure__", False)
+            if vector["status"] == "outstanding":
+                self.assertTrue(expecting, f"{vector['id']}: outstanding probe must be expectedFailure")
+            else:
+                self.assertFalse(expecting, f"{vector['id']}: current probe must not be expectedFailure")
+
+    def test_current_probes_pass(self):
+        # Run current probes so "status=current" is mechanically enforced, not prose.
+        for vector in self.vectors:
+            if vector["status"] != "current" or vector["probe"] is None:
+                continue
+            class_name, method_name = vector["probe"].split(".")
+            module = importlib.import_module(PROBE_MODULES[class_name])
+            cls = getattr(module, class_name)
+            _run_probe(cls, method_name)
+
+    def test_outstanding_probes_fail_for_intended_reason(self):
+        # Outstanding probes must fail on the frozen product behavior,
+        # not on harness errors (wrong method name, bad import path, etc.).
+        harness_markers = ("no such test method", "setUpClass", "SyntaxError")
+        intended = {
+            "TB-V01-resolver-unavailable": ("ImportError", "ModuleNotFoundError", "AttributeError"),
+            "TB-V04-shared-aggregate-flag": ("AdmissionDenied", "AssertionError"),
+            "TB-V05-legacy-latch-only-resume": ("AssertionError",),
+            "TB-V06-billing-amount-self-asserted": ("AssertionError",),
+            "TB-V07-correction-amount-self-asserted": ("AssertionError",),
+        }
+        for vector in self.vectors:
+            if vector["status"] != "outstanding" or vector["probe"] is None:
+                continue
+            class_name, method_name = vector["probe"].split(".")
+            module = importlib.import_module(PROBE_MODULES[class_name])
+            cls = getattr(module, class_name)
+            case = cls(method_name)
+            result = unittest.TestResult()
+            case.run(result)
+            self.assertFalse(result.errors, f"{vector['id']}: unexpected harness error: {result.errors}")
+            self.assertFalse(result.failures, f"{vector['id']}: unexpected failure (should be expectedFailure): {result.failures}")
+            self.assertEqual(len(result.expectedFailures), 1, f"{vector['id']}: expected exactly one expectedFailure, got {result}")
+            tb = result.expectedFailures[0][1]
+            for marker in harness_markers:
+                self.assertNotIn(marker, tb, f"{vector['id']}: probe failed on harness error, not product behavior")
+            if vector["id"] in intended:
+                self.assertTrue(any(m in tb for m in intended[vector["id"]]),
+                                f"{vector['id']}: expected failure reason {intended[vector['id']]}, got:\n{tb}")
+
+
+class ResolverProbeTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_resolver_interface_available(self):
+        # TB02 (#169): unavailable-by-default host resolver.
+        # Frozen expected outcome: unresolved with resolver_unavailable reason.
+        from factorist import evidence_resolver
+
+        result = evidence_resolver.resolve_fact(
+            kind="billing_line",
+            scope={"attempt_id": "attempt:synthetic-001"},
+            reference={"source_id": "billing:synthetic-001"},
+        )
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["reason"], "resolver_unavailable")
+
+
+class CoversAllFlagProbeTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_shared_aggregate_flag_alone_denied(self):
+        # TB05 (#172): a Boolean covers_all_windows flag must not
+        # substitute for independently verified per-window proof.
+        from test_product_allowance_window_attribution import AllowanceWindowAttributionTest
+        t = AllowanceWindowAttributionTest("test_shared_aggregate_requires_proof")
+        t.setUp()
+        try:
+            t._amend_and_approve(t._policy(t._two_windows(), denominator=100))
+            ev = {
+                "status": "measured", "value": 0, "unit": "request",
+                "coverage": "whole_attempt", "source_kind": "provider_entitlement",
+                "identity": "obs-synth-1", "observed_at": "2025-12-31T00:00:00Z",
+                "expires_at": "2027-01-01T00:00:00Z", "other_consumption": 20,
+                "covers_all_windows": True,
+            }
+            with self.assertRaises(AdmissionDenied):
+                t._admit(max_bound=10, evidence=ev)
+            # No partial reservation may have been created.
+            rows = t.store._conn.execute(
+                "SELECT * FROM allowance_reservations WHERE allowance_key=?",
+                (KEY,),
+            ).fetchall()
+            self.assertEqual(rows, [])
+        finally:
+            t.doCleanups()
+
+
+class LegacyLatchProbeTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_unbound_legacy_latch_preserved(self):
+        # TB06 (#173): a legacy latch row (present in today's schema,
+        # no bound origin metadata such as policy revision/window
+        # generation/scope because TB06 has not added them yet) must be
+        # preserved by resume, not cleared. Today resume clears it.
+        # Note: existing product test
+        # test_resume_allowed_without_outstanding_reservation_but_no_work_started
+        # passes today (clears a latch row with no outstanding reservation);
+        # TB06 will distinguish bound-vs-unbound origin metadata so that a
+        # bound latch still clears but an unbound/legacy latch is preserved.
+        from test_product_resume_dispatch import ResumeDispatchTest
+        t = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
+        t.setUp()
+        try:
+            raw = sqlite3.connect(t.db)
+            raw.execute(
+                "INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')",
+                (KEY, WINDOW_KEY, NOW),
+            )
+            raw.commit()
+            raw.close()
+            before = t.store.latched_windows(KEY)
+            self.assertEqual(before, {WINDOW_KEY})  # precondition: legacy row exists
+            t.store.resume_allowance(
+                t.actor("os:owner"), "cmd-tb01-legacy-resume", KEY, NOW, reason="reviewed")
+            # TB06 expected behavior: unbound/legacy latch preserved.
+            self.assertEqual(t.store.latched_windows(KEY), {WINDOW_KEY})
+        finally:
+            t.doCleanups()
+
+
+class BillingAmountProbeTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_self_asserted_billing_amount_unresolved(self):
+        # TB08 (#175): amount 7 with no independent billing row
+        # must not match or settle.
+        from test_product_reconciliation import BillingReconciliationTest
+        t = BillingReconciliationTest("test_matched_reconciliation_settles_exactly_once")
+        t.setUp()
+        try:
+            admitted = t._admit_w2_with_reservation()
+            attempt, _verification = t._execute_and_verify_w2(admitted)
+            t._record_all(attempt, admitted, billing_amount=7)
+            result = t.execution.reconcile_billing_evidence(
+                t.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
+            self.assertEqual(result["status"], "unresolved", result)
+            # Amount came only from caller evidence, not an independent
+            # resolved billing row: reservation must remain unsettled.
+            reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
+            self.assertIsNotNone(reservation)
+            self.assertEqual(reservation["state"], "outstanding")
+        finally:
+            t.doCleanups()
+
+
+class CurrentLifecycleProbeTest(unittest.TestCase):
+    def test_lifecycle_and_negatives(self):
+        # TB11 current control: full lifecycle + seven negative traces.
+        from test_product_full_lifecycle_ac11 import FullLifecycleAC11Test
+        from test_product_negative_traces_ac12 import NegativeTracesAC12Test
+        _run_probe(FullLifecycleAC11Test, "test_one_attempt_full_lifecycle_continuity")
+        for name in [
+            "test_trace_missing_authority_reopen",
+            "test_trace_stale_evidence_reopen",
+            "test_trace_quota_exhaustion_reopen",
+            "test_trace_model_substitution_reopen_replay",
+            "test_trace_unmatched_charges_reopen",
+            "test_trace_changed_snapshot_reopen",
+            "test_trace_revoked_access_reopen",
+        ]:
+            _run_probe(NegativeTracesAC12Test, name)
+
+
+class CorrectionAmountProbeTest(unittest.TestCase):
+    @unittest.expectedFailure
+    def test_unverified_correction_amount_unresolved(self):
+        # TB09 (#176): a correction to an amount no independent
+        # replacement row supports must not match.
+        from test_product_reconciliation_corrections import ReconciliationCorrectionTest
+        t = ReconciliationCorrectionTest("test_missing_time_corrected_and_original_preserved")
+        t.setUp()
+        try:
+            admitted = t._admit_w2_with_reservation()
+            attempt, _verification = t._execute_and_verify_w2(admitted)
+            t._record_all(attempt, admitted, skip_kinds=("billing_line",))
+            recorded = t._record_billing_no_time(attempt)
+            t._correct(attempt, recorded["evidence_id"], "cmd-tb01-corr7", amount=7)
+            evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+            self.assertEqual(evaluation["status"], "unresolved", evaluation)
+            # The unverified correction (amount 7) must not be accepted;
+            # reservation remains unsettled/outstanding.
+            reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
+            self.assertIsNotNone(reservation)
+            self.assertEqual(reservation["state"], "outstanding")
+        finally:
+            t.doCleanups()
+
+
+if __name__ == "__main__":
+    unittest.main()
