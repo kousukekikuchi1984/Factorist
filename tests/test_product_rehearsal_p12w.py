@@ -239,13 +239,13 @@ class P12WRehearsalTest(VerificationTestCase):
             "SELECT head_revision FROM context_links WHERE request_id = 'R1'"
         ).fetchone()
         records = [
-            {"kind": "allocist_decision", "record_id": "decision:synthetic-001", "digest": admission_row["decision_digest"]},
-            {"kind": "admission", "record_id": admission["admission_id"]},
-            {"kind": "external_launch", "record_id": "launch:synthetic-001", "selector": "demo/m", "account": "acct", "started_at": STARTED, "ended_at": ENDED},
-            {"kind": "receipt_report", "record_id": "receipt:synthetic-001", "digest": attempt["report_digest"], "launch_id": "launch:synthetic-001", "status": "completed"},
-            {"kind": "artifact_verdict", "record_id": "verdict:synthetic-001", "artifact_digest": attempt["tree_digest_after"]},
-            {"kind": "contextist_record", "record_id": "contextist:synthetic-001", "revision": (str(link["head_revision"]) if link and link["head_revision"] else "ctx-syn-7")},
-            {"kind": "billing_line", "record_id": "billing:synthetic-001", "account": "acct", "model": "m", "amount": 3, "currency": "USD", "unit": "request", "status": "measured", "usage_scope": "whole_attempt", "window_start": WINDOW["start"], "window_end": WINDOW["end"], "reported_at": REPORTED},
+            {"kind": "allocist_decision", "record_id": "decision:synthetic-001", "digest": admission_row["decision_digest"], "source": "allocist"},
+            {"kind": "admission", "record_id": admission["admission_id"], "source": "factorist_admission"},
+            {"kind": "external_launch", "record_id": "launch:synthetic-001", "selector": "demo/m", "account": "acct", "started_at": STARTED, "ended_at": ENDED, "source": "external_launch"},
+            {"kind": "receipt_report", "record_id": "receipt:synthetic-001", "digest": attempt["report_digest"], "launch_id": "launch:synthetic-001", "status": "completed", "source": "delegist_receipt"},
+            {"kind": "artifact_verdict", "record_id": "verdict:synthetic-001", "artifact_digest": attempt["tree_digest_after"], "source": "independent_verification"},
+            {"kind": "contextist_record", "record_id": "contextist:synthetic-001", "revision": (str(link["head_revision"]) if link and link["head_revision"] else "ctx-syn-7"), "source": "contextist"},
+            {"kind": "billing_line", "record_id": "billing:synthetic-001", "account": "acct", "model": "m", "amount": 3, "currency": "USD", "unit": "request", "status": "measured", "usage_scope": "whole_attempt", "window_start": WINDOW["start"], "window_end": WINDOW["end"], "reported_at": REPORTED, "source": "provider_billing"},
         ]
         for i, record in enumerate(records):
             if record["kind"] in skip_kinds:

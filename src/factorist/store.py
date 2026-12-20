@@ -748,6 +748,7 @@ CREATE TABLE IF NOT EXISTS reconciliation_evidence (
     reported_at INTEGER,
     status TEXT,
     claimed_attempt_id TEXT,
+    source TEXT,
     created_by TEXT NOT NULL,
     grant_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -1153,7 +1154,7 @@ class RequestStore:
             row[1]
             for row in self._conn.execute("PRAGMA table_info(reconciliation_evidence)")
         }
-        for column, ddl in (("unit", "TEXT"), ("claimed_attempt_id", "TEXT")):
+        for column, ddl in (("unit", "TEXT"), ("claimed_attempt_id", "TEXT"), ("source", "TEXT")):
             if columns and column not in columns:
                 try:
                     self._conn.execute(
@@ -1399,7 +1400,7 @@ class RequestStore:
                 "account", "model", "selector", "artifact_digest", "revision",
                 "launch_id", "decision_id", "admission_id", "amount", "currency",
                 "unit", "usage_scope", "window_start", "window_end", "started_at",
-                "ended_at", "reported_at", "status", "claimed_attempt_id", "created_by", "grant_id",
+                "ended_at", "reported_at", "status", "claimed_attempt_id", "source", "created_by", "grant_id",
                 "created_at",
             },
             "reconciliation_corrections": {
@@ -5301,10 +5302,23 @@ class RequestStore:
         "amount", "window_start", "window_end",
         "started_at", "ended_at", "reported_at",
     )
+    # P12-AC08: authoritative attesting source per kind. Recorded
+    # evidence must carry exactly this source; missing or different
+    # source fails closed at evaluation (legacy rows included).
+    _EVIDENCE_SOURCES = {
+        "allocist_decision": "allocist",
+        "admission": "factorist_admission",
+        "external_launch": "external_launch",
+        "receipt_report": "delegist_receipt",
+        "artifact_verdict": "independent_verification",
+        "contextist_record": "contextist",
+        "billing_line": "provider_billing",
+    }
     _EVIDENCE_STR_FIELDS = (
         "digest", "account", "model", "selector", "artifact_digest",
         "revision", "launch_id", "decision_id", "admission_id",
         "currency", "usage_scope", "status", "unit", "claimed_attempt_id",
+        "source",
     )
 
     def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
@@ -5631,7 +5645,6 @@ class RequestStore:
             row = dict(corr)
             row.pop("correction_id", None)
             row.pop("version", None)
-            row.pop("source", None)
             row.pop("reason", None)
             effective.append(row)
         return effective, corrections
@@ -5694,6 +5707,14 @@ class RequestStore:
                     reasons.append(f"missing_attribution:{kind}")
                 elif _rec.get("claimed_attempt_id") != attempt_id:
                     reasons.append(f"cross_attempt_record:{kind}")
+                # P12-AC08: authoritative source binding. Missing
+                # (incl. legacy rows) or a different attesting source
+                # fails closed; matching attempt ID alone is never
+                # sufficient provenance.
+                if _rec.get("source") is None:
+                    reasons.append(f"missing_source:{kind}")
+                elif _rec.get("source") != self._EVIDENCE_SOURCES.get(kind):
+                    reasons.append(f"evidence_source_mismatch:{kind}")
 
         def first(kind):
             records = evidence.get(kind, [])

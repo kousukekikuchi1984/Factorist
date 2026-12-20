@@ -76,7 +76,7 @@ class ObservedSettlementTest(BillingReconciliationTest):
                 "claimed_attempt_id": attempt["attempt_id"],
                 "kind": "receipt_report", "record_id": "receipt:failed-rm09",
                 "digest": attempt["report_digest"],
-                "launch_id": "launch:synthetic-001", "status": "failed",
+                "launch_id": "launch:synthetic-001", "status": "failed", "source": "delegist_receipt",
             },
             NOW,
         )
@@ -89,7 +89,7 @@ class ObservedSettlementTest(BillingReconciliationTest):
                 "account": "acct", "model": "m", "amount": 4, "currency": "USD",
                 "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
                 "window_start": 1767220000, "window_end": 1767230000,
-                "reported_at": REPORTED,
+                "reported_at": REPORTED, "source": "provider_billing",
             },
             NOW,
         )

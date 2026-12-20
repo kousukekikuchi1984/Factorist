@@ -12,15 +12,22 @@ synthetic records only. The readiness assessment remains
 
 ## The seven records and their join keys
 
-| # | Record | Join keys (fictional in fixtures) | Must agree with |
-| --- | --- | --- | --- |
-| 1 | Allocist decision | `decision_id`, snapshot/decision digests, catalog revision | Admission's `decision_id` |
-| 2 | Factorist admission/reservation | `admission_id`, attempt id, reservation id | Decision (above); launch (below) |
-| 3 | Independent external launch evidence | Launch id, attempt id, observed selector/account, interval | Admission selector/account; receipt's launch id |
-| 4 | Delegist receipt + report | Receipt/report digests, launch id, tree digest | Launch id; verdict's artifact digest |
-| 5 | Independent artifact verdict | Attempt id, artifact digest, result | Receipt tree digest; result must be passed |
-| 6 | Contextist record/revision | Attempt id, revision, evidence reference | Verdict attempt; admission's recorded revision |
-| 7 | Provider billing line | Billing id, attempt id, account, model, amount/currency, window, usage scope, reported time | Admission account; binding model; launch interval inside billing window |
+| # | Record | Authoritative source (`source`) | Independently verified against | Join keys (fictional in fixtures) |
+| --- | --- | --- | --- | --- |
+| 1 | Allocist decision | `allocist` | Internal `evaluations.decision_digest` for the admission | `decision_id`, snapshot/decision digests, catalog revision |
+| 2 | Factorist admission/reservation | `factorist_admission` | Internal `admissions` row for the attempt | `admission_id`, attempt id, reservation id |
+| 3 | Independent external launch evidence | `external_launch` | Admission selector/account; receipt's launch id | Launch id, attempt id, observed selector/account, interval |
+| 4 | Delegist receipt + report | `delegist_receipt` | Attempt `report_digest`; launch record id | Receipt/report digests, launch id, tree digest |
+| 5 | Independent artifact verdict | `independent_verification` | Latest internal verification `tree_digest` and passed result | Attempt id, artifact digest, result |
+| 6 | Contextist record/revision | `contextist` | Internal `context_links.head_revision` | Attempt id, revision, evidence reference |
+| 7 | Provider billing line | `provider_billing` | Admission account/model; reservation unit; launch interval inside billing window | Billing id, attempt id, account, model, amount/currency, window, usage scope, reported time |
+
+Every record is additionally bound to the attempt by the
+protected `claimed_attempt_id` (must equal the attempt; a matching
+caller-supplied attempt ID alone is never sufficient — the source,
+digest/identity joins, scope, and timing above must also agree),
+by its unique `(kind, record_id)`, and by the recording actor/grant
+on the immutable evidence row. Raw bodies stay outside Git.
 
 References that must stay **outside Git** in any real deployment:
 real external launch IDs, billing-line IDs, provider account
@@ -114,20 +121,37 @@ remains **NO-GO** with #39 open and blocked.
 ## Product implementation (P12-R)
 
 Scoped evidence references for all seven kinds are recorded in
-`reconciliation_evidence` (schema v15) under the
-`record_observation` grant; raw bodies/prompts/logs/credentials
-are rejected by key scan and never stored. The evaluator joins
-evidence with internal admission/attempt/verification/context
-rows (digests, identities, windows, scopes), persists every
-result with its reasons in `reconciliation_results`, and only a
-matched join settles the allowance reservation — exactly once,
-for the measured billing amount, credited to the reservation's
-policy window. Unresolved joins preserve reservations and
-block; replaying a matched reconciliation returns the settled
-outcome without double-counting. Ordering is non-circular:
-independent verification and Contextist evidence may be
-collected while held, reconciliation joins them, and final
-acceptance remains the last separate step.
+`reconciliation_evidence` under the `record_observation` grant;
+raw bodies/prompts/logs/credentials are rejected by key scan and
+never stored. The evaluator joins evidence with internal
+admission/attempt/verification/context rows (digests,
+identities, windows, scopes), persists every result with its
+reasons in `reconciliation_results`, and only a matched join
+settles the allowance reservation — exactly once, for the
+measured billing amount, credited to the reservation's policy
+window. Unresolved joins preserve reservations and block;
+replaying a matched reconciliation returns the settled outcome
+without double-counting. Ordering is non-circular: independent
+verification and Contextist evidence may be collected while
+held, reconciliation joins them, and final acceptance remains
+the last separate step.
+
+## Independent provenance (P12-AC08)
+
+Each evidence record must carry the authoritative attesting
+`source` for its kind (table above; enforced from
+`store._EVIDENCE_SOURCES`). Missing source (including legacy
+rows migrated with a NULL `source` column) is
+`missing_source:<kind>` and a different source is
+`evidence_source_mismatch:<kind>`; both leave the join unresolved
+and the reservation outstanding. Before AC08 the `source` key was
+not stored and a join could settle on attempt-ID/digest fields
+alone; that path is closed. An audited correction re-attests a
+record: the effective source is the correction's source, so a
+correction supplying provenance must itself come from the kind's
+authoritative source. Evidence collection remains available
+while held (including before verification exists); unresolved
+joins keep their reasons durably and settle nothing.
 
 ## Existing behavior vs target
 
