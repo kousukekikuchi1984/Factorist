@@ -178,3 +178,14 @@ the meanings assumed from Factorist's handling code; whether
 provider/account observations exist report-side at all; and any
 live model identity. Synthetic verdicts prove only the target
 logic, not production detection.
+
+## AC07 regression matrix
+
+`tests/test_product_observation_policy_matrix.py` provides the
+table-driven offline matrix for missing/empty/partial/complete
+route bindings at amendment (creation boundary), replay/conflict,
+and execution; unavailable pinned observations vs supported
+synthetic observations; attempted override; incompatible
+namespace; missing proof; confirmed substitution; and
+pre-launch identity hold durability (no unauthorized launch, no
+automatic acceptance/retry, durable hold after restart).
