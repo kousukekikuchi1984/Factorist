@@ -169,7 +169,7 @@ class ResumeDispatchTest(AllowancePauseTest):
         latch = reopened.latched_windows(KEY)
         after_bal = reopened.allowance_balances(KEY, window_key)
 
-        # Serialized outcomes only: dispatch held on latch OR dispatch completed after resume.
+        # Serialized outcomes only.
         if dispatch[1] == "held":
             self.assertEqual(self.fake.calls, before_calls, results)
             self.assertIn("threshold_pause_latched", dispatch[2] or [], results)
@@ -177,6 +177,10 @@ class ResumeDispatchTest(AllowancePauseTest):
             self.assertIn(latch, (set(), {WINDOW_KEY}), results)
         elif dispatch[1] == "completed":
             self.assertEqual(self.fake.calls, before_calls + 1, results)
+            self.assertEqual(latch, set(), results)
+        elif dispatch[1] == "AdmissionDenied":
+            # Dispatch hit early final gate while latch was present; resume cleared latch.
+            self.assertEqual(self.fake.calls, before_calls, results)
             self.assertEqual(latch, set(), results)
         else:
             self.fail(results)
@@ -457,6 +461,9 @@ class ResumeDispatchTest(AllowancePauseTest):
             self.assertEqual(self.fake.calls - before_calls, 0, outcomes)
             self.assertIn("threshold_pause_latched", dispatch[2] or [], outcomes)
             self.assertIn(latch, (set(), {WINDOW_KEY}), outcomes)
+        elif dispatch[1] == "AdmissionDenied":
+            self.assertEqual(self.fake.calls - before_calls, 0, outcomes)
+            self.assertEqual(latch, set(), outcomes)
         else:
             self.fail(outcomes)
 
