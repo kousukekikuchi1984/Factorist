@@ -79,10 +79,10 @@
       "owning_issue": "#176",
       "stage": "external_usage",
       "title": "Correction amount without verified replacement row cannot settle",
-      "given": "Billing evidence corrected to amount 7 with a registered-source label but no independently verified replacement row supporting 7 (row supports 1).",
+      "given": "Billing evidence corrected to amount 7 with a registered-source label but no independently verified replacement row supporting 7 (original row supports 3).",
       "when": "Evaluation runs on the corrected chain.",
       "expected_outcome": "unresolved",
-      "expected_detail": "Accept 1 (row-supported) and reject 7; no evidence means no match.",
+      "expected_detail": "Accept 3 (row-supported) and reject 7; no independent replacement-row proof for 7 means no match.",
       "status": "outstanding",
       "probe": "CorrectionAmountProbeTest.test_unverified_correction_amount_unresolved"
     },

@@ -110,6 +110,36 @@ class VectorFixtureStructureTest(unittest.TestCase):
             cls = getattr(module, class_name)
             _run_probe(cls, method_name)
 
+    def test_outstanding_probes_fail_for_intended_reason(self):
+        # Outstanding probes must fail on the frozen product behavior,
+        # not on harness errors (wrong method name, bad import path, etc.).
+        harness_markers = ("no such test method", "setUpClass", "SyntaxError")
+        intended = {
+            "TB-V01-resolver-unavailable": ("ImportError", "ModuleNotFoundError", "AttributeError"),
+            "TB-V04-shared-aggregate-flag": ("AdmissionDenied", "AssertionError"),
+            "TB-V05-legacy-latch-only-resume": ("AssertionError",),
+            "TB-V06-billing-amount-self-asserted": ("AssertionError",),
+            "TB-V07-correction-amount-self-asserted": ("AssertionError",),
+        }
+        for vector in self.vectors:
+            if vector["status"] != "outstanding" or vector["probe"] is None:
+                continue
+            class_name, method_name = vector["probe"].split(".")
+            module = importlib.import_module(PROBE_MODULES[class_name])
+            cls = getattr(module, class_name)
+            case = cls(method_name)
+            result = unittest.TestResult()
+            case.run(result)
+            self.assertFalse(result.errors, f"{vector['id']}: unexpected harness error: {result.errors}")
+            self.assertFalse(result.failures, f"{vector['id']}: unexpected failure (should be expectedFailure): {result.failures}")
+            self.assertEqual(len(result.expectedFailures), 1, f"{vector['id']}: expected exactly one expectedFailure, got {result}")
+            tb = result.expectedFailures[0][1]
+            for marker in harness_markers:
+                self.assertNotIn(marker, tb, f"{vector['id']}: probe failed on harness error, not product behavior")
+            if vector["id"] in intended:
+                self.assertTrue(any(m in tb for m in intended[vector["id"]]),
+                                f"{vector['id']}: expected failure reason {intended[vector['id']]}, got:\n{tb}")
+
 
 class ResolverProbeTest(unittest.TestCase):
     @unittest.expectedFailure
@@ -157,16 +187,15 @@ class LegacyLatchProbeTest(unittest.TestCase):
         # outstanding reservation must be preserved, not cleared.
         # Control (already holds): a verifiable latch without an
         # outstanding reservation is cleared by owner resume.
-        from test_product_allowance_pauses import AllowancePauseTest
-        control = AllowancePauseTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
+        from test_product_resume_dispatch import ResumeDispatchTest
+        control = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
         control.setUp()
         try:
             control.test_resume_allowed_without_outstanding_reservation_but_no_work_started()
         finally:
             control.tearDown()
 
-        from test_product_allowance_pauses import AllowancePauseTest
-        t = AllowancePauseTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
+        t = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
         t.setUp()
         try:
             raw = sqlite3.connect(t.db)
@@ -189,7 +218,7 @@ class BillingAmountProbeTest(unittest.TestCase):
         # TB08 (#175): amount 7 with no independent billing row
         # must not match or settle.
         from test_product_reconciliation import BillingReconciliationTest
-        t = BillingReconciliationTest("test_matched_billing_settles_once_and_is_replay_safe")
+        t = BillingReconciliationTest("test_matched_reconciliation_settles_exactly_once")
         t.setUp()
         try:
             admitted = t._admit_w2_with_reservation()
@@ -208,7 +237,7 @@ class CorrectionAmountProbeTest(unittest.TestCase):
         # TB09 (#176): a correction to an amount no independent
         # replacement row supports must not match.
         from test_product_reconciliation_corrections import ReconciliationCorrectionTest
-        t = ReconciliationCorrectionTest("test_audited_correction_reconciles")
+        t = ReconciliationCorrectionTest("test_missing_time_corrected_and_original_preserved")
         t.setUp()
         try:
             admitted = t._admit_w2_with_reservation()
