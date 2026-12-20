@@ -5010,6 +5010,14 @@ class RequestStore:
                 obs = self._window_observation(row, key)
                 if obs is None:
                     return "ambiguous_sharing"
+                if obs.get("coverage") != "whole_attempt":
+                    return "partial_coverage"
+                expires_at = obs.get("expires_at")
+                if epoch_now is not None and expires_at is not None:
+                    from .freshness import to_epoch as _exp_epoch
+                    exp = _exp_epoch(expires_at)
+                    if exp is not None and epoch_now >= exp:
+                        return "stale_evidence"
                 sums = self._allowance_sums(conn, row["allowance_key"], key, confirmed_after_epoch=obs.get("external_observed_at"))
                 if sums.get("retained_unknown"):
                     return "unknown_effects_outstanding"

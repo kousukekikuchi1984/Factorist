@@ -3,7 +3,6 @@
 Offline, synthetic only.
 """
 
-import copy
 import json
 import sqlite3
 import sys
@@ -16,7 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.execution import ExecutionService
-from factorist.store import AdmissionDenied, Forbidden, RequestStore, load_mapping, resolve_principal
+from factorist.store import AdmissionDenied, GrantExpired, RequestStore, load_mapping, resolve_principal
 from test_product_allowance_pauses import KEY, WINDOW_KEY, AllowancePauseTest
 from test_product_verification import CATALOG, FIXTURE, NOW, patched_validator
 
@@ -66,7 +65,7 @@ class ResumeDispatchTest(AllowancePauseTest):
 
     def _insert_latch(self):
         raw = sqlite3.connect(self.db)
-        raw.execute("INSERT OR IGNORE INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
         raw.commit()
         raw.close()
 
@@ -75,9 +74,11 @@ class ResumeDispatchTest(AllowancePauseTest):
         admitted = self._admit(max_bound=70)
         self.assertTrue(admitted["admitted"], admitted)
         self._insert_latch()
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
         # first resume clears
         out = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-resume-1", KEY, NOW, reason="reviewed")
         self.assertFalse(out["replayed"])
+        self.assertEqual(out["cleared"], [WINDOW_KEY])
         # new latch appears after resume
         self._insert_latch()
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
@@ -121,8 +122,10 @@ class ResumeDispatchTest(AllowancePauseTest):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)
         self.assertTrue(admitted["admitted"], admitted)
-        # latch present initially
         self._insert_latch()
+        before_calls = self.fake.calls
+        window_key = WINDOW_KEY
+        before_bal = self.store.allowance_balances(KEY, window_key)
         results = []
 
         def do_resume():
@@ -130,9 +133,9 @@ class ResumeDispatchTest(AllowancePauseTest):
             try:
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
                 out = store.resume_allowance(actor, "cmd-ac06-resume-race", KEY, NOW, reason="reviewed")
-                results.append(("resume", out))
+                results.append(("resume", "ok", out.get("replayed")))
             except Exception as e:
-                results.append(("resume_err", type(e).__name__))
+                results.append(("resume", type(e).__name__))
             finally:
                 store.close()
 
@@ -143,39 +146,42 @@ class ResumeDispatchTest(AllowancePauseTest):
                                        Path(self.tmp.name) / "workspaces-ac06-race",
                                        max_snapshot_age_seconds=3600, synthetic_clock=True)
                 out = self._execute_w2(svc, admitted, "cmd-ac06-race-dispatch")
-                results.append(("dispatch", out.get("state")))
+                results.append(("dispatch", out.get("state"), out.get("hold_reasons")))
             except Exception as e:
-                results.append(("dispatch_err", type(e).__name__))
+                results.append(("dispatch", type(e).__name__))
             finally:
                 store.close()
 
         t1 = threading.Thread(target=do_resume)
         t2 = threading.Thread(target=do_dispatch)
-        t1.start(); t2.start(); t1.join(); t2.join()
-        self.assertEqual(len(results), 2)
-        # final state is serialized: either latched+held or resumed+dispatched
-        self.store = RequestStore(self.db)
-        self.addCleanup(self.store.close)
-        latch = self.store.latched_windows(KEY)
-        # after reopen, state is durable and consistent
-        row = self.store._conn.execute("SELECT * FROM allowance_latches WHERE allowance_key=?", (KEY,)).fetchall()
-        # no partial corruption; sender calls are bounded
-        self.assertLessEqual(self.fake.calls, 2)
+        t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
+        self.assertFalse(t1.is_alive() or t2.is_alive())
+        self.assertEqual(len(results), 2, results)
+        kinds = {r[0] for r in results}
+        self.assertEqual(kinds, {"resume", "dispatch"}, results)
+        resume = [r for r in results if r[0] == "resume"][0]
+        dispatch = [r for r in results if r[0] == "dispatch"][0]
+        self.assertEqual(resume[1], "ok", results)
 
-    def test_authority_expiry_blocks_resume(self):
-        self._amend_and_approve(self._policy(pause=True, warning=80))
-        admitted = self._admit(max_bound=70)
-        self.assertTrue(admitted["admitted"], admitted)
-        self._insert_latch()
-        # expire owner grant
-        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
-        for p in doc["principals"]:
-            if p["external_id"] == "os:owner":
-                p["expires_at"] = "2020-01-01T00:00:00Z"
-        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
-        with self.assertRaises(Exception):
-            self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-expired", KEY, NOW, reason="late")
-        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        latch = reopened.latched_windows(KEY)
+        after_bal = reopened.allowance_balances(KEY, window_key)
+
+        # Serialized outcomes only: dispatch held on latch OR dispatch completed after resume.
+        if dispatch[1] == "held":
+            self.assertEqual(self.fake.calls, before_calls, results)
+            self.assertIn("threshold_pause_latched", dispatch[2] or [], results)
+            # resume may have cleared latch after held dispatch; either final state is valid.
+            self.assertIn(latch, (set(), {WINDOW_KEY}), results)
+        elif dispatch[1] == "completed":
+            self.assertEqual(self.fake.calls, before_calls + 1, results)
+            self.assertEqual(latch, set(), results)
+        else:
+            self.fail(results)
+        # No balance corruption / no double-confirm.
+        self.assertLessEqual(after_bal["confirmed"], before_bal["confirmed"] + 70)
 
     def test_pause_or_overrun_during_preparation_denies_with_exact_counts(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
@@ -231,15 +237,20 @@ class ResumeDispatchTest(AllowancePauseTest):
         after_bal = reopened.allowance_balances(KEY, window_key)
         self.assertEqual(after_bal, before_bal)
         self.assertEqual(self.fake.calls, before_calls)
+        # interrupted command was not committed; same command can execute after reopen
+        out = reopened.resume_allowance(self.actor("os:owner"), "cmd-ac06-crash-resume", KEY, NOW, reason="reviewed")
+        self.assertFalse(out.get("replayed"))
+        self.assertEqual(reopened.latched_windows(KEY), set())
 
     def test_resume_allowed_without_outstanding_reservation_but_no_work_started(self):
         # latch exists, valid authority/scope, no outstanding reservation
         raw = sqlite3.connect(self.db)
-        raw.execute("INSERT OR IGNORE INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')", (KEY, WINDOW_KEY, NOW))
+        raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')", (KEY, WINDOW_KEY, NOW))
         raw.commit(); raw.close()
         before = self.fake.calls
         out = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-no-outstanding", KEY, NOW, reason="reviewed")
         self.assertFalse(out["replayed"])
+        self.assertEqual(out["cleared"], [WINDOW_KEY])
         self.assertEqual(self.store.latched_windows(KEY), set())
         self.assertEqual(self.fake.calls, before)
 
@@ -283,9 +294,9 @@ class ResumeDispatchTest(AllowancePauseTest):
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
                 barrier.wait(timeout=10)
                 out = store.resume_allowance(actor, "cmd-ac06-race2-resume", KEY, NOW, reason="reviewed")
-                results.append(("resume_ok", out.get("replayed")))
+                results.append(("resume", "ok", out.get("replayed")))
             except Exception as e:
-                results.append(("resume_err", type(e).__name__))
+                results.append(("resume", type(e).__name__))
             finally:
                 store.close()
         def do_dispatch():
@@ -303,28 +314,35 @@ class ResumeDispatchTest(AllowancePauseTest):
                     "allowed_paths": ["scripts/validate_manifest.py"],
                     "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
                 }, NOW)
-                results.append(("dispatch", out.get("state")))
+                results.append(("dispatch", out.get("state"), out.get("hold_reasons")))
             except Exception as e:
-                results.append(("dispatch_err", type(e).__name__, str(e)))
+                results.append(("dispatch", type(e).__name__, str(e)))
             finally:
                 store.close()
 
         t1 = threading.Thread(target=do_resume)
         t2 = threading.Thread(target=do_dispatch)
-        t1.start(); t2.start(); t1.join(); t2.join()
-        kinds = [r[0] for r in results]
-        # permitted serialized outcomes
-        self.assertTrue(
-            ("resume_ok" in kinds and ("dispatch" in kinds or "dispatch_err" in kinds))
-            or ("resume_err" in kinds and "dispatch" in kinds),
-            results,
-        )
-        self.store = RequestStore(self.db)
-        self.addCleanup(self.store.close)
-        after_bal = self.store.allowance_balances(KEY, window_key)
+        t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
+        self.assertFalse(t1.is_alive() or t2.is_alive())
+        self.assertEqual(len(results), 2, results)
+        by_kind = {r[0]: r for r in results}
+        self.assertEqual(set(by_kind), {"resume", "dispatch"}, results)
+        self.assertEqual(by_kind["resume"][1], "ok", results)
+        dispatch = by_kind["dispatch"]
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        after_bal = reopened.allowance_balances(KEY, window_key)
         self.assertEqual(after_bal["confirmed"], before_bal["confirmed"])
-        # no duplicate sends
-        self.assertLessEqual(self.fake.calls - before_calls, 1)
+        if dispatch[1] == "completed":
+            self.assertEqual(self.fake.calls - before_calls, 1, results)
+            self.assertEqual(reopened.latched_windows(KEY), set(), results)
+        elif dispatch[1] == "held":
+            self.assertEqual(self.fake.calls - before_calls, 0, results)
+            self.assertIn("threshold_pause_latched", dispatch[2] or [], results)
+            self.assertIn(reopened.latched_windows(KEY), (set(), {WINDOW_KEY}), results)
+        else:
+            self.fail(results)
 
     def test_resume_denied_when_capacity_revalidation_fails(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
@@ -350,7 +368,7 @@ class ResumeDispatchTest(AllowancePauseTest):
         self.assertIn(ctx.exception.fields["reason"], ("insufficient_capacity", "hard_limit_exceeded"))
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
 
-    def test_dispatch_crash_reopen_keeps_balances_and_minimal_reason(self):
+    def test_dispatch_crash_reopen_keeps_balances_and_no_double_send(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)
         self.assertTrue(admitted["admitted"], admitted)
@@ -392,7 +410,7 @@ class ResumeDispatchTest(AllowancePauseTest):
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:owner")
                 barrier.wait(timeout=10)
                 out = store.resume_allowance(actor, "cmd-ac06-race3-resume", KEY, NOW, reason="reviewed")
-                outcomes.append(("resume", "ok"))
+                outcomes.append(("resume", "ok", out.get("replayed")))
             except Exception as e:
                 outcomes.append(("resume", type(e).__name__))
             finally:
@@ -413,9 +431,9 @@ class ResumeDispatchTest(AllowancePauseTest):
                     "allowed_paths": ["scripts/validate_manifest.py"],
                     "freshness_evidence": {"evaluated_at": FIXTURE["evaluated_at"], "availability": FIXTURE["state"]["resources"]["A"]["availability"], "discovery": FIXTURE["state"]["resources"]["A"]["discovery"]},
                 }, NOW)
-                outcomes.append(("dispatch", out.get("state")))
+                outcomes.append(("dispatch", out.get("state"), out.get("hold_reasons")))
             except Exception as e:
-                outcomes.append(("dispatch", type(e).__name__))
+                outcomes.append(("dispatch", type(e).__name__, str(e)))
             finally:
                 store.close()
 
@@ -424,13 +442,23 @@ class ResumeDispatchTest(AllowancePauseTest):
         t1.start(); t2.start(); t1.join(timeout=30); t2.join(timeout=30)
         self.assertFalse(t1.is_alive() or t2.is_alive())
         self.assertEqual(len(outcomes), 2, outcomes)
-        # serialized: no duplicate sender
-        self.assertLessEqual(self.fake.calls - before_calls, 1)
+        by_kind = {o[0]: o for o in outcomes}
+        self.assertEqual(set(by_kind), {"resume", "dispatch"}, outcomes)
+        self.assertEqual(by_kind["resume"][1], "ok", outcomes)
+        dispatch = by_kind["dispatch"]
         reopened = RequestStore(self.db)
         self.addCleanup(reopened.close)
-        # latch is either cleared by resume or still present; never corrupted
-        latches = reopened.latched_windows(KEY)
-        self.assertIn(latches == set() or latches == {WINDOW_KEY}, (True,))
+        self.store = reopened
+        latch = reopened.latched_windows(KEY)
+        if dispatch[1] == "completed":
+            self.assertEqual(self.fake.calls - before_calls, 1, outcomes)
+            self.assertEqual(latch, set(), outcomes)
+        elif dispatch[1] == "held":
+            self.assertEqual(self.fake.calls - before_calls, 0, outcomes)
+            self.assertIn("threshold_pause_latched", dispatch[2] or [], outcomes)
+            self.assertIn(latch, (set(), {WINDOW_KEY}), outcomes)
+        else:
+            self.fail(outcomes)
 
     def test_authority_expiry_race_resume_denied_dispatch_unchanged(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
