@@ -162,21 +162,40 @@ joins keep their reasons durably and settle nothing.
 | Unmatched items | Held attempts block the slot | Unresolved joins preserve reservations and block work |
 | Replay | Duplicate submissions rejected by admission/execution | Reconciliation replay is idempotent, settles nothing twice |
 
-## Audited corrections (P12-RM08-F2; interface for P12-RM09)
+## Audited corrections (P12-RM08-F2; proof contract P12-AC09)
 
 Immutable evidence rows are never overwritten. A correction is an
 append-only record referencing the original `evidence_id`, its
 chain `expected_version` (original is version 1), the attempt, an
-independent `source`, and an auditable reason; only supplied field
-overrides change (missing time/attribution are never inferred —
-the correction must supply them). Evaluation uses the effective
-set: originals minus superseded rows plus the latest correction
-per chain (exactly one effective record per chain). Corrections
+auditable reason, and an independently registered attesting
+source: `registered_source` (a `sources`-registry `source_id`)
+with its current `registered_source_revision` and
+`registered_source_digest`, verified at record time against the
+registry (observation authority, product/work scope applicable to
+the attempt, effective at correction time) and re-verified at
+evaluation against the pinned revision. The correction must also
+supply `original_digest`, the canonical SHA-256 of the original
+evidence row (attempt/kind/record identity plus every evidence
+field, JSON with sorted keys). Arbitrary source text is not
+proof: unregistered, stale-revision, wrong-digest, or
+wrong-authority corrections are denied
+(`correction_proof_invalid`) at record time, and a chain whose
+latest correction lacks a verifiable proof is unresolved
+(`correction_proof_invalid:<kind>`) at evaluation — it can never
+become matched or settle. Only supplied field overrides change
+(missing time/attribution are never inferred — the correction
+must supply them); the optional evidence `source` override is the
+kind token snapshot (`evidence_source`), distinct from the
+registered attesting source. Evaluation uses the effective set:
+originals minus superseded rows plus the latest correction per
+chain (exactly one effective record per chain). Corrections
 against an already-settled reservation surface as
 `settled_correction_pending_disposition` (unresolved) for explicit
 disposition by the settlement-recovery work (P12-RM09); a
 correction itself never launches, accepts, reopens authority, or
-posts a second charge.
+posts a second charge. Pre-AC09 corrections without registered
+proof fail closed at evaluation until superseded by a proven
+correction.
 
 ## Observed-consumption settlement (P12-RM09)
 

@@ -6,6 +6,8 @@ accepting the work or authorizing retry; joins remain fail-closed,
 settlement is exactly-once across replay/restart/interruption.
 """
 
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -19,7 +21,31 @@ from test_product_reconciliation import REPORTED, BillingReconciliationTest  # n
 from test_product_verification import FIXTURE, NOW, patched_validator  # noqa: E402
 
 
+PROOF_DIGEST = hashlib.sha256(b"ac09-provider-billing-export").hexdigest()
+
+
 class ObservedSettlementTest(BillingReconciliationTest):
+    def setUp(self):
+        super().setUp()
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for principal in doc["principals"]:
+            if principal["external_id"] == "os:carol":
+                principal["operations"] = sorted(set(principal["operations"] + ["register_source"]))
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+        self.store.register_source(
+            self.actor("os:carol"), "cmd-ac09-register-proof-source-obs",
+            {
+                "source_id": "provider-billing-export",
+                "product_id": "factorist",
+                "scope_type": "product",
+                "locator": "synthetic://provider-billing-export/2026-01",
+                "digest": PROOF_DIGEST,
+                "authority_class": "observation",
+                "custodian": "provider-export-office",
+            },
+            NOW,
+        )
+
     def _execute_failed_w2(self, admitted):
         self.fake.exit_code = 1
         self.fake.receipt = {
@@ -182,14 +208,22 @@ class ObservedSettlementTest(BillingReconciliationTest):
             for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
             if r["kind"] == "billing_line"
         )
+        _billing_row = next(
+            r for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
+            if r["evidence_id"] == billing_id
+        )
         self.store.record_reconciliation_correction(
             self.actor("os:olga"), "cmd-corr-rm09-post",
             {
                 "attempt_id": attempt["attempt_id"],
                 "evidence_id": billing_id,
                 "expected_version": 1,
-                "source": "provider-export-9",
+                "source": "provider_billing",
                 "amount": 9,
+                "registered_source": "provider-billing-export",
+                "registered_source_revision": 1,
+                "registered_source_digest": PROOF_DIGEST,
+                "original_digest": RequestStore._evidence_original_digest(_billing_row),
             },
             "2026-01-01T01:00:00Z", reason="Provider export corrected amount after settlement",
         )
