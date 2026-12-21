@@ -256,21 +256,30 @@ a numeric bound alone does not prove per-request control below
 the adapter. Controlled routes (a reservation exists) require
 protected, version-bound capability evidence — `mediated`
 adapters expose a sender hook and receive only a narrow
-host-owned send capability (not the sender object or sink);
+host-owned send capability;
 each internal send is enforced before forwarding to a
 host-owned sink guard, so the excess send does not reach the
-sink. `bounded` adapters declare a version-bound maximum
-internal requests per invocation and are admitted only when
-that guarantee fits the bound. Observer-only/declaration-only
+sink. Since P12-TB03 the authority is a protected host binding
+(`HostAdapterBinding`: exact launcher agent, adapter executable
+and version as persisted on the admission row, plus the host's
+verified egress scope), never an adapter declaration: for
+`bounded` routes the HOST binding guarantees a maximum internal
+requests per invocation for that exact identity and is admitted
+only when that guarantee fits the bound; adapter-declared
+maxima are not consulted. Observer-only/declaration-only
 adapters and opaque adapters (including the pinned Delegist
 binary, whose single subprocess invocation may contain many
 provider requests) refuse before launch (`fanout_unenforceable`).
-A declaration whose adapter version contradicts the admitted
-catalog version is treated as opaque. Durable accounting stays
+A host binding whose launcher, executable or version
+contradicts the admitted catalog row is treated as opaque. Durable accounting stays
 distinct: launches are attempts, invocations are adapter calls,
 and `internal_calls` records actual internal sends for mediated
 adapters (invocations otherwise — never a fabricated internal
-count from a bound alone).
+count from a bound alone). Since P12-TB03, uncontrolled routes
+(no reservation) without a host binding likewise keep opaque
+invocation counting with unknown internal sends; with a
+matching host binding they carry the verified mediated mode
+for accounting, but no pre-invocation hold applies.
 
 ## Final dispatch decision (P12-RM05-F)
 

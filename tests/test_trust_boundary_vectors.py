@@ -29,6 +29,7 @@ STAGES = {
     "observed_execution", "external_usage", "artifact_and_disclosure",
 }
 PROBE_MODULES = {
+    "HostEnforcementProbeTest": "test_trust_boundary_vectors",
     "ResolverProbeTest": "test_trust_boundary_vectors",
     "CoversAllFlagProbeTest": "test_trust_boundary_vectors",
     "LegacyLatchProbeTest": "test_trust_boundary_vectors",
@@ -142,6 +143,34 @@ class VectorFixtureStructureTest(unittest.TestCase):
             if vector["id"] in intended:
                 self.assertTrue(any(m in tb for m in intended[vector["id"]]),
                                 f"{vector['id']}: expected failure reason {intended[vector['id']]}, got:\n{tb}")
+
+
+class HostEnforcementProbeTest(unittest.TestCase):
+    def test_opaque_claim_denied_before_invocation(self):
+        # TB03 (#170) TB-V02: adapter claiming bounded=1 that would
+        # send three times through its own sink is never invoked
+        # without host-verified enforcement; zero arrivals.
+        from test_product_fanout_capability import FanoutCapabilityTest
+
+        _run_probe(
+            FanoutCapabilityTest,
+            "test_bounded_claim_without_host_binding_denied_zero_arrivals",
+        )
+
+    def test_valid_mediated_control_within_cap(self):
+        # TB03 (#170) TB-V11: approved mediated harness delivers
+        # within cap with arrivals counted at the host sink, and
+        # excess attempts over cap one are refused before delivery.
+        from test_product_fanout_capability import FanoutCapabilityTest
+
+        _run_probe(
+            FanoutCapabilityTest,
+            "test_mediated_adapter_under_cap_succeeds",
+        )
+        _run_probe(
+            FanoutCapabilityTest,
+            "test_mediated_adapter_caps_at_first_send_sink_sees_one",
+        )
 
 
 class ResolverProbeTest(unittest.TestCase):

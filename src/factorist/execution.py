@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from .approvals import _digest as _approvals_digest
@@ -47,7 +48,18 @@ class DelegistAdapter:
     one invocation may contain many provider requests and no
     per-request count is observable here. Controlled (allowance-
     reserved) routes therefore refuse before launch unless a
-    future adapter version declares enforceable evidence.
+    host binding verifies enforceable egress for a
+    host-controlled implementation (P12-TB03 below).
+
+    P12-TB03: the real pinned Delegist CLI remains an unsupported
+    route for controlled dispatch. It exposes no mediated sender
+    hook and carries no host-verified version-specific bound, so
+    no HostAdapterBinding can authorize it; controlled routes
+    dispatching through it are held (fanout_unenforceable) with
+    zero invocations. A future route becomes admissible only
+    with a host-controlled implementation whose every request is
+    exclusively mediated, or a separately verified bounded
+    guarantee bound by the host to the exact version.
     """
 
     fanout_enforcement = "opaque"
@@ -148,33 +160,108 @@ def _path_allowed(path, allowed):
     return False
 
 
-def adapter_fanout_capability(adapter):
-    """Classify adapter fan-out evidence (P12-RM06-F1/AC01).
+# Gate-decision token: ExecutionService (the final gate) passes a
+# precomputed fanout_capability into CountingSender with this token;
+# any capability supplied without it is ignored (opaque). The token
+# is an accidental-misuse defense only — it is a module global any
+# in-process code can import, not an authentication boundary (see
+# docs/trust-boundaries.md §1 on in-process limits).
+_GATE_DECISION_TOKEN = object()
+
+
+@dataclass(frozen=True)
+class HostAdapterBinding:
+    """Host-controlled enforcement binding (TB03).
+
+    Authority comes from this host record — never from adapter
+    attributes, declarations, observers, or setters. The binding
+    names the concrete installed implementation exactly as the
+    protected admission record persists it (see
+    ``AdmissionService.admit`` / the ``admissions`` table):
+    ``launcher_agent`` (the approved ``--agent`` route),
+    ``adapter_executable`` (the concrete adapter executable from
+    the trusted catalog), and ``adapter_version`` (the exact
+    catalog version). ``fanout_enforcement`` is the host's own
+    verified egress scope for that identity:
+
+    - ``"mediated"``: the host guarantees every internal request
+      of this implementation is exclusively mediated through the
+      host-installed CountingSender capability to the host-owned
+      sink guard.
+    - ``"bounded"``: the host guarantees at most
+      ``max_internal_requests_per_invocation`` internal requests
+      per invocation for this exact version (separately verified,
+      version-specific enforcement covering every request).
+    - ``"opaque"`` (default): no enforceable egress; controlled
+      routes through this identity are held before invocation.
+    """
+
+    launcher_agent: str
+    adapter_executable: str
+    adapter_version: str
+    fanout_enforcement: str = "opaque"  # mediated|bounded|opaque
+    max_internal_requests_per_invocation: int | None = None
+
+    def __post_init__(self):
+        for field in ("launcher_agent", "adapter_executable", "adapter_version"):
+            value = getattr(self, field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"HostAdapterBinding.{field} must be a non-empty string")
+        if self.fanout_enforcement not in ("mediated", "bounded", "opaque"):
+            raise ValueError("HostAdapterBinding.fanout_enforcement must be mediated, bounded, or opaque")
+        if self.fanout_enforcement == "bounded":
+            guaranteed = self.max_internal_requests_per_invocation
+            if not isinstance(guaranteed, int) or isinstance(guaranteed, bool) or guaranteed < 1:
+                raise ValueError("bounded HostAdapterBinding requires max_internal_requests_per_invocation >= 1")
+
+
+def adapter_fanout_capability(adapter, host_binding=None, *, admission=None):
+    """Classify adapter fan-out evidence (P12-RM06-F1/AC01/TB03).
 
     Returns (mode, guaranteed_max):
-    - ("mediated", None): adapter performs every internal request
-      through the CountingSender mediator installed by the host;
-      the sender enforces the bound before forwarding to the sink.
-    - ("bounded", N): adapter guarantees at most N internal
-      requests per invocation (version-bound declaration).
-    - ("opaque", None): no enforceable evidence (default).
-    Observer/declaration hooks alone are insufficient: an
-    instrumented-only declaration is treated as opaque.
-    A declared mode whose adapter_version contradicts the admitted
-    catalog version is treated as opaque by the caller.
+    - ("mediated", None): the host binding authorizes mediated
+      egress for this exact launcher/executable/version and the
+      concrete adapter exposes the host-wired sender hook.
+    - ("bounded", N): the host binding authorizes a bounded
+      guarantee for this exact launcher/executable/version.
+    - ("opaque", None): no host-verified enforceable evidence.
+
+    Adapter-declared attributes (``fanout_enforcement``,
+    ``max_internal_requests_per_invocation``, observers, setters)
+    never grant trust; they are not consulted. ``admission`` (the
+    protected admission row, always supplied by the
+    ExecutionService gate) is REQUIRED for any non-opaque result:
+    the binding must match its persisted ``launcher_agent`` /
+    ``adapter_executable`` / ``adapter_version`` exactly, and the
+    concrete adapter's own ``adapter_version`` must equal the
+    bound version. Any drift, missing field, or mismatch —
+    including a missing admission row — is opaque (held before
+    invocation).
     """
-    mode = getattr(adapter, "fanout_enforcement", None)
+    binding = host_binding
+    if not isinstance(binding, HostAdapterBinding):
+        return "opaque", None
+    if not isinstance(admission, dict):
+        return "opaque", None
+    # Defensive revalidation: a frozen dataclass can still be
+    # rebuilt via object.__setattr__; never trust a malformed record.
+    for value in (binding.launcher_agent, binding.adapter_executable, binding.adapter_version):
+        if not isinstance(value, str) or not value.strip():
+            return "opaque", None
+    if binding.launcher_agent != admission.get("launcher_agent"):
+        return "opaque", None
+    if binding.adapter_executable != admission.get("adapter_executable"):
+        return "opaque", None
+    if binding.adapter_version != admission.get("adapter_version"):
+        return "opaque", None
     version = getattr(adapter, "adapter_version", None)
-    versioned = isinstance(version, str) and bool(version.strip())
-    if mode == "mediated" and versioned and callable(
-        getattr(adapter, "set_internal_sender", None)
-    ):
+    if not isinstance(version, str) or version != binding.adapter_version:
+        return "opaque", None
+    mode = binding.fanout_enforcement
+    if mode == "mediated" and callable(getattr(adapter, "set_internal_sender", None)):
         return "mediated", None
-    # P12-AC01: observer-hook-only "instrumented" is not enough;
-    # a mediated sender or an independently enforced upper bound
-    # is required. Keep legacy "instrumented" name unsupported.
-    if mode == "bounded" and versioned:
-        guaranteed = getattr(adapter, "max_internal_requests_per_invocation", None)
+    if mode == "bounded":
+        guaranteed = binding.max_internal_requests_per_invocation
         if isinstance(guaranteed, int) and not isinstance(guaranteed, bool) and guaranteed >= 1:
             return "bounded", guaranteed
     return "opaque", None
@@ -210,19 +297,24 @@ class CountingSender:
     Counts adapter invocations itself. For mediated adapters,
     every internal request must go through the narrow send
     capability installed by the host; the bound is enforced before
-    forwarding to the host-owned sink. The adapter never receives
-    the sink, the sender object, or mutable bound/count state.
-    Observer-hook-only reporting is not accepted as enforceable
-    evidence (AC01).
+    forwarding to the host-owned sink. The adapter is handed only
+    that send callable — not the sender object or sink directly.
+    Arbitrary in-process code can still inspect Python internals
+    (e.g. closure cells); confinement is NOT claimed (see
+    docs/trust-boundaries.md §1) — only host-installed
+    implementations are admitted. Observer-hook-only reporting is
+    not accepted as enforceable evidence (AC01).
     """
 
     __slots__ = (
         "_adapter", "binary", "_bound", "count", "internal_sends",
         "_sender_used", "_sender_wired", "_on_invoke", "_sink", "_mode",
-        "_send_capability",
+        "_cap_max", "_send_capability",
     )
 
-    def __init__(self, adapter, bound, on_invoke=None, sink=None):
+    def __init__(self, adapter, bound, on_invoke=None, sink=None,
+                 host_binding=None, admission=None, *, fanout_capability=None,
+                 _gate_token=None):
         self._adapter = adapter
         self.binary = getattr(adapter, "binary", None)
         self._bound = bound
@@ -231,11 +323,46 @@ class CountingSender:
         self._sender_used = False
         self._sender_wired = False
         self._on_invoke = on_invoke
+        # TB03: carry ONE consistent protected decision, computed by
+        # the final gate (ExecutionService passes fanout_capability
+        # with the module gate token) or derived here from the same
+        # host binding + admission. A fanout_capability supplied
+        # without the gate token is ignored (opaque): the token is
+        # an accidental-misuse defense, not authentication against
+        # in-process code (trust-boundaries §1). Adapter
+        # declarations alone never yield a mediated/bounded mode.
+        if fanout_capability is not None and _gate_token is _GATE_DECISION_TOKEN:
+            mode, cap_max = fanout_capability
+            if mode not in ("mediated", "bounded"):
+                mode, cap_max = "opaque", None
+            elif mode == "bounded" and not (
+                isinstance(cap_max, int) and not isinstance(cap_max, bool) and cap_max >= 1
+            ):
+                mode, cap_max = "opaque", None
+            self._mode, self._cap_max = mode, cap_max if mode == "bounded" else None
+        else:
+            self._mode, self._cap_max = adapter_fanout_capability(
+                adapter, host_binding, admission=admission
+            )
         # Host-owned sink guard: independent upper bound even if a
-        # caller somehow reaches it directly.
-        self._sink = _BoundedSink(bound, sink)
-        self._mode = adapter_fanout_capability(adapter)[0]
+        # caller somehow reaches it directly. In bounded mode the
+        # guard carries the tighter of reservation bound and the
+        # host guarantee (defense in depth behind _send).
+        sink_bound = bound
+        if self._mode == "bounded" and self._cap_max is not None:
+            sink_bound = self._cap_max if sink_bound is None else min(sink_bound, self._cap_max)
+        self._sink = _BoundedSink(sink_bound, sink)
         self._send_capability = self._make_send_capability()
+
+    @property
+    def fanout_mode(self):
+        """Protected capability mode carried from the gate (TB03)."""
+        return self._mode
+
+    @property
+    def cap_max(self):
+        """Host-verified bounded maximum, or None when not bounded."""
+        return self._cap_max
 
     @property
     def bound(self):
@@ -265,9 +392,15 @@ class CountingSender:
 
     def _send(self, payload=None):
         """Mediated internal send: enforce bound, then forward."""
-        if self._bound is not None and self.internal_sends >= self._bound:
+        # TB03 defense in depth: in bounded mode the host guarantee
+        # (_cap_max) is enforced as well as the reservation bound;
+        # the tighter of the two limits applies.
+        limit = self._bound
+        if self._mode == "bounded" and self._cap_max is not None:
+            limit = self._cap_max if limit is None else min(limit, self._cap_max)
+        if limit is not None and self.internal_sends >= limit:
             raise FanoutExceeded(
-                f"internal send {self.internal_sends + 1} exceeds proven bound {self._bound}"
+                f"internal send {self.internal_sends + 1} exceeds proven bound {limit}"
             )
         self.internal_sends += 1
         self._sender_used = True
@@ -324,6 +457,7 @@ class ExecutionService:
         max_snapshot_age_seconds=None,
         trusted_now_fn=None,
         synthetic_clock=False,
+        host_adapter_binding=None,
     ):
         # P12-N: optional freshness policy for the pre-dispatch
         # revalidation. When configured (or when the payload
@@ -344,6 +478,7 @@ class ExecutionService:
             raise ValueError("trusted_now_fn must be callable")
         self._trusted_now_fn = trusted_now_fn
         self._synthetic_clock = bool(synthetic_clock)
+        self.host_adapter_binding = host_adapter_binding
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
         # Roots are resolved absolute: HOME/PATH handed to the adapter
@@ -918,17 +1053,23 @@ class ExecutionService:
             admission["admission_id"]
         )
         fanout_bound = reservation_row["request_bound"] if reservation_row else None
-        # P12-RM06-F1: controlled routes (a reservation exists) require
-        # enforceable per-request evidence before launch. Opaque
-        # adapters and bounded guarantees wider than the proven bound
-        # hold here with zero sends; a version-contradicting
-        # declaration is treated as opaque.
-        cap_mode = None
+        # P12-RM06-F1/TB03: controlled routes (a reservation exists)
+        # require enforceable per-request evidence before launch.
+        # Authority is the host binding (exact launcher/executable/
+        # version/egress) matched against the protected admission
+        # row — never an adapter declaration. Opaque bindings and
+        # bounded guarantees wider than the proven bound hold here
+        # with zero invocations and zero arrivals.
+        # Capability is derived whenever a host binding is present
+        # (even on uncontrolled routes, preserving mediated send
+        # accounting); the pre-invocation hold below applies only
+        # to controlled (reserved) routes.
+        cap_mode, cap_max = "opaque", None
+        if reservation_row is not None or self.host_adapter_binding is not None:
+            cap_mode, cap_max = adapter_fanout_capability(
+                self.adapter, self.host_adapter_binding, admission=admission
+            )
         if reservation_row is not None:
-            cap_mode, cap_max = adapter_fanout_capability(self.adapter)
-            _declared_version = getattr(self.adapter, "adapter_version", None)
-            if _declared_version is not None and _declared_version != admission.get("adapter_version"):
-                cap_mode, cap_max = "opaque", None
             if cap_mode == "opaque" or (cap_mode == "bounded" and fanout_bound is not None and fanout_bound < cap_max):
                 after = tree_snapshot(worker)
                 classified = self.store.classify_attempt(
@@ -966,7 +1107,18 @@ class ExecutionService:
                 actor, _attempt_id, count, now, internal_sends_known=internal_sends_known
             )
 
-        sender = CountingSender(self.adapter, fanout_bound, on_invoke=_record_invocation, sink=internal_sink)
+        # TB03: the sender carries the gate's single protected
+        # decision (cap_mode/cap_max above); it never re-derives
+        # trust from adapter attributes. Uncontrolled routes
+        # without a binding keep opaque invocation counting; with
+        # a binding they carry the same verified mode for
+        # accounting, but no pre-invocation hold is applied.
+        sender = CountingSender(
+            self.adapter, fanout_bound, on_invoke=_record_invocation,
+            sink=internal_sink,
+            fanout_capability=(cap_mode or "opaque", cap_max),
+            _gate_token=_GATE_DECISION_TOKEN,
+        )
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}
         stop_requested = current_attempt.get("stop_requested_at") is not None

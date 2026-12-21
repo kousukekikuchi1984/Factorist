@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from factorist.admission import AdmissionService  # noqa: E402
 from factorist.approvals import ApprovalService  # noqa: E402
-from factorist.execution import ExecutionService  # noqa: E402
+from factorist.execution import ExecutionService, HostAdapterBinding  # noqa: E402
 from factorist.store import (  # noqa: E402
     AdmissionDenied,
     DuplicateRequest,
@@ -227,10 +227,16 @@ class ExecutionTestCase(unittest.TestCase):
         self.fake = FakeDelegist(
             self.adapter_path, root / "launches.log"
         )
+        # TB03: host binding names the concrete catalog identity
+        # exactly as admission persists it (launcher/executable/
+        # version); FakeDelegist is the host-owned mediated double.
+        self.host_binding = HostAdapterBinding(
+            launcher_agent="codex", adapter_executable="codex-acp",
+            adapter_version="2.13.0", fanout_enforcement="mediated")
         self.service = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
             max_snapshot_age_seconds=3600,
-         synthetic_clock=True)
+         synthetic_clock=True, host_adapter_binding=self.host_binding)
         self.prepare_plan_admission()
 
     def _git(self, *args):
