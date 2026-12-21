@@ -91,7 +91,31 @@ class CapacityWindowsTest(VerificationTestCase):
             "budget_revision_digest": budget_digest,
         }
 
-    def _evidence(self, value=0, other=0):
+    def _evidence(self, value=0, other=0, windows=None):
+        # TB05: shared aggregate requires explicit proof (not a
+        # covers_all_windows flag or bare key list). Build a proof
+        # for the exact applicable window set.
+        from factorist.entitlement import applicable_windows, normalize_allowance_policy
+        from factorist.freshness import to_epoch
+        policy = self._policy(self._two_windows() if windows is None else windows)
+        if windows is None:
+            # Prefer the actual approved plan policy so callers using
+            # non-default windows (e.g. FIXED-only) get a matching proof.
+            try:
+                row = self.store._conn.execute(
+                    "SELECT allowance_policy_json FROM plans WHERE plan_id=?",
+                    (self.plan_id,),
+                ).fetchone()
+                if row and row["allowance_policy_json"]:
+                    import json as _json
+                    stored = _json.loads(row["allowance_policy_json"])
+                    if isinstance(stored, dict):
+                        policy = stored
+            except Exception:
+                pass
+        normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
+        ws = applicable_windows(normalized, to_epoch(NOW))
+        keys = [w["key"] for w in ws]
         return {
             "status": "measured",
             "value": value,
@@ -102,7 +126,16 @@ class CapacityWindowsTest(VerificationTestCase):
             "observed_at": "2025-12-31T00:00:00Z",
             "expires_at": "2027-01-01T00:00:00Z",
             "other_consumption": other,
-            "covers_all_windows": True,
+            "coverage_proof": {
+                "window_keys": keys,
+                "allowance_key": policy["allowance_key"],
+                "scope_id": policy["scope_id"],
+                "unit": "request",
+                "value": value,
+                "other_consumption": other,
+                "observed_at": "2025-12-31T00:00:00Z",
+                "expires_at": "2027-01-01T00:00:00Z",
+            },
         }
 
     def _amend_and_approve(self, policy):
