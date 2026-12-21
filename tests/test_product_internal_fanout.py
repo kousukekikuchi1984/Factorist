@@ -22,7 +22,12 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.approvals import compute_plan_digests  # noqa: E402
-from factorist.execution import CountingSender, ExecutionService, FanoutExceeded  # noqa: E402
+from factorist.execution import (  # noqa: E402
+    CountingSender,
+    ExecutionService,
+    FanoutExceeded,
+    HostAdapterBinding,
+)
 from factorist.store import AdmissionDenied, RequestStore  # noqa: E402
 from test_product_execution import CompletedProcess  # noqa: E402
 from test_product_verification import VerificationTestCase  # noqa: E402
@@ -202,7 +207,11 @@ class InternalFanoutTest(VerificationTestCase):
         # bound reaches the sender (mutation-resistant).
         fake = CountingFake()
         seen_counts = []
-        sender = CountingSender(fake, bound=2, on_invoke=seen_counts.append)
+        # TB03: explicit host binding (authorized positive fixture).
+        binding = HostAdapterBinding(
+            launcher_agent="codex", adapter_executable="codex-acp",
+            adapter_version="2.13.0", fanout_enforcement="mediated")
+        sender = CountingSender(fake, bound=2, on_invoke=seen_counts.append, host_binding=binding)
         sender.run_once([], {})
         sender.run_once([], {})
         with self.assertRaises(FanoutExceeded):
@@ -214,7 +223,10 @@ class InternalFanoutTest(VerificationTestCase):
 
     def test_counting_sender_refuses_first_excess(self):
         fake = CountingFake()
-        sender = CountingSender(fake, bound=2)
+        binding = HostAdapterBinding(
+            launcher_agent="codex", adapter_executable="codex-acp",
+            adapter_version="2.13.0", fanout_enforcement="mediated")
+        sender = CountingSender(fake, bound=2, host_binding=binding)
         sender.run_once([], {})
         sender.run_once([], {})
         with self.assertRaises(FanoutExceeded):
@@ -340,7 +352,8 @@ class InternalFanoutTest(VerificationTestCase):
                     store, self.fake, self.target, self.adapter_path,
                     Path(self.tmp.name) / f"ws-{command_id}",
                     max_snapshot_age_seconds=3600,
-                 synthetic_clock=True)
+                 synthetic_clock=True,
+                 host_adapter_binding=self.host_binding)
                 barrier.wait(timeout=10)
                 result = service.execute(
                     actor, command_id,

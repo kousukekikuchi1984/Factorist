@@ -23,8 +23,8 @@
       "when": "Controlled route dispatches.",
       "expected_outcome": "denied_before_invocation",
       "expected_detail": "Zero adapter invocations and zero endpoint arrivals; declaration/observer/setter grant no trust.",
-      "status": "outstanding",
-      "probe": null
+      "status": "current",
+      "probe": "HostEnforcementProbeTest.test_opaque_claim_denied_before_invocation"
     },
     {
       "id": "TB-V03-mediated-cap-one-two-attempts",
@@ -131,8 +131,8 @@
       "when": "Dispatch sends within the cap.",
       "expected_outcome": "delivered_within_cap",
       "expected_detail": "Arrivals counted at the endpoint never exceed the cap; excess attempts refused before delivery.",
-      "status": "outstanding",
-      "probe": null
+      "status": "current",
+      "probe": "HostEnforcementProbeTest.test_valid_mediated_control_within_cap"
     },
     {
       "id": "TB-V12-quota-deny-control",

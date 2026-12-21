@@ -43,6 +43,7 @@ class FinalDispatchTest(AllowancePauseTest):
             Path(self.tmp.name) / "workspaces-rm05f",
             max_snapshot_age_seconds=3600,
             trusted_now_fn=_InterleaveClock(effect),
+            host_adapter_binding=self.host_binding,
         )
 
     def _execute_w2(self, service, admitted, command_id):

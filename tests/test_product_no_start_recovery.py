@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from factorist.execution import ExecutionService
+from factorist.execution import ExecutionService, HostAdapterBinding
 from factorist.store import PrerequisiteMissing, RequestStore, load_mapping, resolve_principal
 from test_product_execution import CompletedProcess
 from test_product_internal_fanout import InternalFanoutTest
@@ -75,6 +75,9 @@ class NoStartRecoveryTest(InternalFanoutTest):
             Path(self.tmp.name) / f"ws-{threading.get_ident()}-{id(store)}",
             max_snapshot_age_seconds=3600,
             synthetic_clock=True,
+            host_adapter_binding=HostAdapterBinding(
+                launcher_agent="codex", adapter_executable="codex-acp",
+                adapter_version="2.13.0", fanout_enforcement="mediated"),
         )
 
     def _reopen(self):

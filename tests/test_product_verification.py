@@ -16,7 +16,7 @@ from factorist.admission import AdmissionService  # noqa: E402
 from factorist.approvals import ApprovalService  # noqa: E402
 from factorist.context import ContextService  # noqa: E402
 from factorist.contextist_adapter import ContextistAdapterError  # noqa: E402
-from factorist.execution import ExecutionService  # noqa: E402
+from factorist.execution import ExecutionService, HostAdapterBinding  # noqa: E402
 from factorist.oracle import VerificationService  # noqa: E402
 from factorist.store import (  # noqa: E402
     PrerequisiteMissing,
@@ -187,10 +187,16 @@ class VerificationTestCase(unittest.TestCase):
         self.adapter_path.write_text("#!/bin/sh\n", encoding="utf-8")
         self.adapter_path.chmod(0o755)
         self.fake = FakeDelegist(self.adapter_path, root / "launches.log")
+        # TB03: authorized positive fixture — host binding for the
+        # concrete catalog identity (codex / codex-acp / 2.13.0)
+        # with exclusively mediated egress via FakeDelegist.
+        self.host_binding = HostAdapterBinding(
+            launcher_agent="codex", adapter_executable="codex-acp",
+            adapter_version="2.13.0", fanout_enforcement="mediated")
         self.execution = ExecutionService(
             self.store, self.fake, self.target, self.adapter_path, root / "workspaces",
             max_snapshot_age_seconds=3600,
-         synthetic_clock=True)
+         synthetic_clock=True, host_adapter_binding=self.host_binding)
         self.verifier = VerificationService(self.store, self.target, root / "workspaces")
         self.sync_adapter = FakeSyncAdapter()
         self.context = ContextService(self.store, self.sync_adapter, root)

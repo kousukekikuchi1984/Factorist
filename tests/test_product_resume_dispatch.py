@@ -39,6 +39,7 @@ class ResumeDispatchTest(AllowancePauseTest):
             Path(self.tmp.name) / "workspaces-ac06",
             max_snapshot_age_seconds=3600,
             trusted_now_fn=_InterleaveClock(effect),
+            host_adapter_binding=self.host_binding,
         )
 
     def _execute_w2(self, service, admitted, command_id):
@@ -144,7 +145,7 @@ class ResumeDispatchTest(AllowancePauseTest):
             try:
                 svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
                                        Path(self.tmp.name) / "workspaces-ac06-race",
-                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True, host_adapter_binding=self.host_binding)
                 out = self._execute_w2(svc, admitted, "cmd-ac06-race-dispatch")
                 results.append(("dispatch", out.get("state"), out.get("hold_reasons")))
             except AdmissionDenied as e:
@@ -312,7 +313,7 @@ class ResumeDispatchTest(AllowancePauseTest):
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
                 svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
                                        Path(self.tmp.name) / "workspaces-ac06-race2",
-                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True, host_adapter_binding=self.host_binding)
                 barrier.wait(timeout=10)
                 out = svc.execute(actor, "cmd-ac06-race2-dispatch", {
                     "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",
@@ -435,7 +436,7 @@ class ResumeDispatchTest(AllowancePauseTest):
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
                 svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
                                        Path(self.tmp.name) / "workspaces-ac06-race3",
-                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True, host_adapter_binding=self.host_binding)
                 barrier.wait(timeout=10)
                 out = svc.execute(actor, "cmd-ac06-race3-dispatch", {
                     "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",
@@ -511,7 +512,7 @@ class ResumeDispatchTest(AllowancePauseTest):
                 actor = resolve_principal(load_mapping(self.mapping_path), "os:olga")
                 svc = ExecutionService(store, self.fake, self.target, self.adapter_path,
                                        Path(self.tmp.name) / "workspaces-ac06-exp-race",
-                                       max_snapshot_age_seconds=3600, synthetic_clock=True)
+                                       max_snapshot_age_seconds=3600, synthetic_clock=True, host_adapter_binding=self.host_binding)
                 barrier.wait(timeout=10)
                 out = svc.execute(actor, "cmd-ac06-exp-dispatch", {
                     "admission_id": admitted["admission_id"], "plan_id": self.plan_id, "work_id": "W2",

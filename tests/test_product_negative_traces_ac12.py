@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.acceptance import AcceptanceService
 from factorist.admission import AdmissionService
-from factorist.execution import ExecutionService
+from factorist.execution import ExecutionService, HostAdapterBinding
 from factorist.freshness import to_epoch
 from factorist.handoff import HandoffService
 from factorist.store import AdmissionDenied, Forbidden, PrerequisiteMissing, RequestStore
@@ -69,6 +69,9 @@ class NegativeTracesAC12Test(P12WRehearsalTest):
             reopened, self.fake, self.target, self.adapter_path,
             Path(self.tmp.name) / "workspaces-ac12",
             max_snapshot_age_seconds=3600, synthetic_clock=True,
+            host_adapter_binding=HostAdapterBinding(
+                launcher_agent="codex", adapter_executable="codex-acp",
+                adapter_version="2.13.0", fanout_enforcement="mediated"),
         )
         self.acceptance = AcceptanceService(reopened, self.sync_adapter)
         return reopened
