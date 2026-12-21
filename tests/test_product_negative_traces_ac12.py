@@ -507,8 +507,11 @@ class CapOneEndpointArrivalTest(P12WRehearsalTest):
 
     def test_failure_before_endpoint_counts_no_arrival(self):
         class FailBeforeEndpoint:
+            def __init__(self):
+                self.count = 0
             def __call__(self, payload=None):
                 raise RuntimeError("network down before endpoint")
+                self.count += 1  # unreachable: proves no arrival recorded
         endpoint = FailBeforeEndpoint()
         # use normal single-send fake
         fake = self.fake
@@ -517,10 +520,17 @@ class CapOneEndpointArrivalTest(P12WRehearsalTest):
             outcome = self._run_dispatch(fake, internal_sink=endpoint, command_id="cmd-cap1-before-endpoint")
         except RuntimeError:
             outcome = None
-        # Endpoint raised before recording arrival: no arrival counter exists.
-        self.assertFalse(hasattr(endpoint, "count"))
+        # Endpoint raised before recording arrival: no arrival counted.
+        self.assertEqual(endpoint.count, 0)
         if outcome is not None:
             self.assertNotEqual(outcome["state"], "completed")
+        # Durable evidence: pre-send boundary was recorded (one invocation
+        # crossed into the sender) but no completed/confirmed send outcome.
+        stored = self.store.find_attempt_by_work(self.plan_id, "W1")
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored["internal_calls"], 1)
+        self.assertIsNone(stored["internal_sends"])
+        self.assertNotEqual(stored["state"], "completed")
 
     def test_interrupted_response_after_arrival_keeps_arrival(self):
         class InterruptAfterArrival:
@@ -542,7 +552,12 @@ class CapOneEndpointArrivalTest(P12WRehearsalTest):
         # completion; durable evidence must not claim a completed send.
         if outcome is not None:
             self.assertNotEqual(outcome["state"], "completed")
-        # Durable record: no completion commit after interrupted response.
+        # Durable record: boundary markers exist from the admitted send, but
+        # the interrupted response prevented a completed durable outcome.
         attempt = self.store.find_attempt_by_work(self.plan_id, "W1")
         self.assertIsNotNone(attempt)
+        self.assertEqual(attempt["internal_calls"], 1)
+        self.assertIsNone(attempt["internal_sends"])
         self.assertNotEqual(attempt["state"], "completed")
+        # No verified receipt identity was committed after interruption.
+        self.assertNotEqual(attempt.get("identity_evidence"), "verified")
