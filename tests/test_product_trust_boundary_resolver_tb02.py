@@ -90,16 +90,17 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         ref.update(overrides)
         return ref
 
-    def _capture(self, store=None, **kwargs):
+    def _capture(self, store=None, cmd="cmd-tb02-cap", act=None, **kwargs):
         store = store or self.store
         payload = {
+            "product_id": "factorist",
             "kind": "billing_line",
             "scope": {"attempt_id": "attempt:synthetic-001"},
             "subject": {"attempt_id": "attempt:synthetic-001", "billing_id": "billing:synthetic-001"},
             "reference": self._ref(),
         }
         payload.update(kwargs)
-        return store.capture_resolved_fact(actor(), "cmd-tb02-cap", payload, NOW)
+        return store.capture_resolved_fact(act or actor(), cmd, payload, NOW)
 
     def test_default_resolver_unavailable(self):
         result = self.store.resolve_evidence_fact(
@@ -137,6 +138,7 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         # caller tries to inject fact content
         with self.assertRaises(AdmissionDenied) as ctx:
             store.capture_resolved_fact(actor(), "cmd-tb02-inject", {
+                "product_id": "factorist",
                 "kind": "billing_line",
                 "scope": {"attempt_id": "attempt:synthetic-001"},
                 "reference": self._ref(),
@@ -153,6 +155,7 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
             del ref[missing]
             with self.assertRaises(AdmissionDenied):
                 store.capture_resolved_fact(actor(), f"cmd-tb02-missing-{missing}", {
+                    "product_id": "factorist",
                     "kind": "billing_line", "scope": {"attempt_id": "attempt:synthetic-001"},
                     "reference": ref,
                 }, NOW)
@@ -164,12 +167,14 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         # wrong kind
         with self.assertRaises(AdmissionDenied):
             store.capture_resolved_fact(actor(), "cmd-tb02-kind", {
+                "product_id": "factorist",
                 "kind": "external_launch", "scope": {"attempt_id": "attempt:synthetic-001"},
                 "reference": self._ref(),
             }, NOW)
         # scope drift
         with self.assertRaises(AdmissionDenied):
             store.capture_resolved_fact(actor(), "cmd-tb02-scope", {
+                "product_id": "factorist",
                 "kind": "billing_line", "scope": {"attempt_id": "attempt:OTHER"},
                 "reference": self._ref(),
             }, NOW)
@@ -207,10 +212,12 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         resolver.load(unknown_fact)
         store = RequestStore(self.db, evidence_resolver=resolver)
         z = store.capture_resolved_fact(actor(), "cmd-z", {
+            "product_id": "factorist",
             "kind": "billing_line", "scope": {"attempt_id": "attempt:synthetic-001"},
             "reference": self._ref(zero_fact), "subject": zero_fact["subject"],
         }, NOW)
         u = store.capture_resolved_fact(actor(), "cmd-u", {
+            "product_id": "factorist",
             "kind": "billing_line", "scope": {"attempt_id": "attempt:synthetic-001"},
             "reference": self._ref(unknown_fact), "subject": unknown_fact["subject"],
         }, NOW)
@@ -226,6 +233,7 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         store = RequestStore(self.db, evidence_resolver=resolver)
         with self.assertRaises(AdmissionDenied):
             store.capture_resolved_fact(actor(), "cmd-trust", {
+                "product_id": "factorist",
                 "kind": "billing_line", "scope": {"attempt_id": "attempt:synthetic-001"},
                 "reference": self._ref(),
                 "resolver": "trusted",  # ignored/forbidden as unknown? handled by no special casing
@@ -242,6 +250,71 @@ class TrustBoundaryResolverTB02Test(unittest.TestCase):
         missing = store.resolve_evidence_fact(kind="billing_line", scope=fact["scope"], reference={"source_id": "missing", "source_revision": "rev-1", "source_content_digest": "sha256:no"}, now=NOW)
         self.assertEqual(missing["status"], "unresolved")
         self.assertEqual(missing["reason"], "source_not_found")
+
+
+    def test_revoked_or_unauthorized_actor_denied(self):
+        from factorist.store import Forbidden, GrantRevoked, NotFound, ResolvedPrincipal
+        resolver = PreloadedResolver()
+        resolver.load(self._fact())
+        store = RequestStore(self.db, evidence_resolver=resolver)
+        nobody = ResolvedPrincipal(
+            external_id="os:nobody", principal_id="p-nobody", kind="human",
+            grant_id="grant-none", operations=frozenset(), products=frozenset(),
+            expires_at=None, revoked=True,
+        )
+        with self.assertRaises((Forbidden, GrantRevoked, NotFound)):
+            self._capture(store=store, act=nobody)
+
+    def test_empty_scope_rejected(self):
+        resolver = PreloadedResolver()
+        resolver.load(self._fact())
+        store = RequestStore(self.db, evidence_resolver=resolver)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._capture(store=store, scope={})
+        self.assertEqual(ctx.exception.fields.get("reason"), "scope_mismatch")
+
+    def test_replay_conflicting_subject_rejected(self):
+        resolver = PreloadedResolver()
+        fact = self._fact()
+        resolver.load(fact)
+        store = RequestStore(self.db, evidence_resolver=resolver)
+        self._capture(store=store)
+        # Same identity but resolver now returns different subject: conflict.
+        fact2 = self._fact()
+        fact2["subject"] = {"attempt_id": "attempt:synthetic-001", "billing_id": "billing:OTHER"}
+        # keep same identity digests/location so uniqueness key collides
+        fact2["row_locator"] = fact["row_locator"]
+        resolver2 = PreloadedResolver()
+        resolver2.load(fact2)
+        store2 = RequestStore(self.db, evidence_resolver=resolver2)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            store2.capture_resolved_fact(actor(), "cmd-conflict", {
+                "product_id": "factorist",
+                "kind": "billing_line",
+                "scope": {"attempt_id": "attempt:synthetic-001"},
+                "subject": {"attempt_id": "attempt:synthetic-001", "billing_id": "billing:OTHER"},
+                "reference": self._ref(fact),
+            }, NOW)
+        self.assertEqual(ctx.exception.fields.get("reason"), "conflict")
+
+    def test_stale_observed_at_rejected_by_store(self):
+        resolver = PreloadedResolver()
+        fact = self._fact(observed_at="2099-01-01T00:00:00.000000Z")
+        resolver.load(fact)
+        store = RequestStore(self.db, evidence_resolver=resolver)
+        # PreloadedResolver allows if observed_at <= now? no, 2099 > now => stale_evidence
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._capture(store=store)
+        self.assertIn(ctx.exception.fields.get("reason"), ("stale_evidence", "cutoff_missing"))
+
+    def test_raw_secret_field_rejected(self):
+        resolver = PreloadedResolver()
+        fact = self._fact(fields={"amount": 3, "currency": "USD", "status": "measured", "usage_scope": "whole_attempt", "credential": "sk-live-xxx"})
+        resolver.load(fact)
+        store = RequestStore(self.db, evidence_resolver=resolver)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._capture(store=store)
+        self.assertEqual(ctx.exception.fields.get("reason"), "evidence_raw_forbidden")
 
 
 if __name__ == "__main__":

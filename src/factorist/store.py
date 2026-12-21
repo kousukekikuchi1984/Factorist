@@ -924,6 +924,7 @@ CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
 BEGIN SELECT RAISE(ABORT, 'audit is immutable'); END;
 CREATE TABLE IF NOT EXISTS resolved_facts (
     fact_id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     subject_json TEXT NOT NULL,
     scope_json TEXT NOT NULL,
@@ -939,8 +940,14 @@ CREATE TABLE IF NOT EXISTS resolved_facts (
     resolved_at TEXT NOT NULL,
     captured_by TEXT NOT NULL,
     captured_at TEXT NOT NULL,
-    UNIQUE(kind, source_authority, source_id, source_revision, source_content_digest, row_locator, normalized_row_digest)
+    UNIQUE(product_id, kind, source_authority, source_id, source_revision, source_content_digest, row_locator, normalized_row_digest)
 );
+CREATE TRIGGER IF NOT EXISTS resolved_facts_no_update
+BEFORE UPDATE ON resolved_facts
+BEGIN SELECT RAISE(ABORT, 'resolved facts are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS resolved_facts_no_delete
+BEFORE DELETE ON resolved_facts
+BEGIN SELECT RAISE(ABORT, 'resolved facts are immutable'); END;
 """
 
 PAYLOAD_FIELDS = {"request_id", "product_id", "title"}
@@ -1544,6 +1551,13 @@ class RequestStore:
                 "request_id", "product_id", "recipient_principal_id",
                 "approval_id", "issued_by", "issuer_kind", "expires_at",
                 "revoked_at", "revoke_reason", "grant_id", "created_at",
+            },
+            "resolved_facts": {
+                "fact_id", "product_id", "kind", "subject_json", "scope_json",
+                "source_authority", "source_id", "source_revision",
+                "source_content_digest", "row_locator", "normalized_row_digest",
+                "observed_at", "fields_json", "resolver_id", "resolved_at",
+                "captured_by", "captured_at",
             },
             "idempotencies": {
                 "principal_id", "command_id", "payload_digest", "request_id",
@@ -5453,19 +5467,22 @@ class RequestStore:
             self._validate_reason(reason)
             if not isinstance(payload, dict):
                 raise InvalidPayload("resolved fact payload must be an object")
+            product_id = payload.get("product_id")
             kind = payload.get("kind")
             scope = payload.get("scope")
             reference = payload.get("reference")
             subject = payload.get("subject")
+            if not isinstance(product_id, str) or not product_id.strip():
+                raise AdmissionDenied("product_id is required", reason="scope_mismatch")
             if not isinstance(kind, str) or kind not in self._EVIDENCE_KINDS:
                 raise AdmissionDenied("unknown evidence kind", reason="evidence_kind_invalid")
-            if not isinstance(scope, dict):
-                raise AdmissionDenied("scope must be an object", reason="scope_mismatch")
+            if not isinstance(scope, dict) or not scope:
+                raise AdmissionDenied("scope must be a non-empty object", reason="scope_mismatch")
             if not isinstance(reference, dict):
                 raise AdmissionDenied("reference must be an object", reason="source_not_found")
             if subject is not None and not isinstance(subject, dict):
                 raise AdmissionDenied("subject must be an object", reason="field_mismatch")
-            allowed = {"kind", "scope", "reference", "subject"}
+            allowed = {"product_id", "kind", "scope", "reference", "subject"}
             unknown = sorted(set(payload.keys()) - allowed)
             if unknown:
                 raise AdmissionDenied("unknown resolved fact payload fields", reason="field_mismatch")
@@ -5486,6 +5503,14 @@ class RequestStore:
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
+
+        # Authorization (before any capture side effect).
+        if product_id not in actor.products:
+            raise self._deny(actor, command_id, now, NotFound(f"product {product_id} not found"))
+        try:
+            authorize(actor, "record_observation", product_id, now)
+        except StoreError as exc:
+            raise self._deny(actor, command_id, now, exc) from exc
 
         # Resolve outside write lock.
         resolved = self.resolve_evidence_fact(kind=kind, scope=scope, reference=reference, now=now)
@@ -5513,6 +5538,36 @@ class RequestStore:
         for k, v in scope.items():
             if resolved.get("scope", {}).get(k) != v:
                 raise self._deny(actor, command_id, now, AdmissionDenied("scope mismatch", reason="scope_mismatch"))
+        # Reference binding: resolved fact must match the pinned reference.
+        if resolved.get("source_id") != reference.get("source_id"):
+            raise self._deny(actor, command_id, now, AdmissionDenied("source id mismatch", reason="source_not_found"))
+        if resolved.get("source_revision") != reference.get("source_revision"):
+            raise self._deny(actor, command_id, now, AdmissionDenied("source revision mismatch", reason="version_drift"))
+        if resolved.get("source_content_digest") != reference.get("source_content_digest"):
+            raise self._deny(actor, command_id, now, AdmissionDenied("source digest mismatch", reason="source_digest_mismatch"))
+        # Defense in depth: reject raw/secret-like keys in resolved fields.
+        def _scan_raw(value, path="fields"):
+            if isinstance(value, dict):
+                for kk, vv in value.items():
+                    if any(tok in str(kk).lower() for tok in ("raw", "body", "prompt", "log", "secret", "credential", "password")):
+                        raise AdmissionDenied("raw/secret content is not accepted in resolved facts", reason="evidence_raw_forbidden")
+                    _scan_raw(vv, path + "." + str(kk))
+            elif isinstance(value, list):
+                for i, vv in enumerate(value):
+                    _scan_raw(vv, path + f"[{i}]")
+        try:
+            _scan_raw(resolved.get("fields", {}))
+            _scan_raw(resolved.get("subject", {}), "subject")
+        except StoreError as exc:
+            raise self._deny(actor, command_id, now, exc) from exc
+        # Cutoff: observed_at must not be after decision time.
+        try:
+            observed_s = format_time(resolved["observed_at"])
+            now_s_check = format_time(now)
+        except Exception as exc:
+            raise self._deny(actor, command_id, now, AdmissionDenied("invalid observed_at", reason="cutoff_missing")) from exc
+        if observed_s > now_s_check:
+            raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact observed after decision time", reason="stale_evidence"))
 
         now_s = format_time(now)
         normalized_digest = hashlib.sha256(canonical_json(resolved["fields"]).encode("utf-8")).hexdigest()
@@ -5537,15 +5592,22 @@ class RequestStore:
 
             existing = conn.execute(
                 """SELECT * FROM resolved_facts
-                   WHERE kind=? AND source_authority=? AND source_id=? AND source_revision=?
+                   WHERE product_id=? AND kind=? AND source_authority=? AND source_id=? AND source_revision=?
                      AND source_content_digest=? AND row_locator=? AND normalized_row_digest=?""",
-                (resolved["kind"], resolved["source_authority"], resolved["source_id"], resolved["source_revision"],
+                (product_id, resolved["kind"], resolved["source_authority"], resolved["source_id"], resolved["source_revision"],
                  resolved["source_content_digest"], resolved["row_locator"], resolved["normalized_row_digest"]),
             ).fetchone()
             if existing is not None:
-                # Same immutable fact: idempotent replay. Different subject/scope would have a different row locator/digest by contract.
+                existing_dict = dict(existing)
+                existing_subject = json.loads(existing_dict["subject_json"])
+                existing_scope = json.loads(existing_dict["scope_json"])
+                existing_fields = json.loads(existing_dict["fields_json"])
+                # Same immutable identity must not mask conflicting content.
+                if existing_subject != resolved.get("subject", {}) or existing_scope != resolved.get("scope", {}) or existing_fields != resolved.get("fields", {}):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact conflicts with existing capture", reason="conflict"))
                 conn.execute("COMMIT")
-                return {**dict(existing), "subject": json.loads(existing["subject_json"]), "scope": json.loads(existing["scope_json"]), "fields": json.loads(existing["fields_json"]), "replayed": True}
+                return {**existing_dict, "subject": existing_subject, "scope": existing_scope, "fields": existing_fields, "replayed": True}
 
             next_id = conn.execute(
                 "SELECT COALESCE(MAX(CAST(substr(fact_id, 6) AS INTEGER)), 0) + 1 FROM resolved_facts"
@@ -5553,6 +5615,7 @@ class RequestStore:
             fact_id = f"fact-{next_id}"
             row = {
                 "fact_id": fact_id,
+                "product_id": product_id,
                 "kind": resolved["kind"],
                 "subject_json": canonical_json(resolved.get("subject", {})),
                 "scope_json": canonical_json(resolved.get("scope", {})),
