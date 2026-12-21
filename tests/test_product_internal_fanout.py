@@ -211,7 +211,7 @@ class InternalFanoutTest(VerificationTestCase):
         binding = HostAdapterBinding(
             launcher_agent="codex", adapter_executable="codex-acp",
             adapter_version="2.13.0", fanout_enforcement="mediated")
-        sender = CountingSender(fake, bound=2, on_invoke=seen_counts.append, host_binding=binding)
+        sender = CountingSender(fake, bound=2, on_invoke=seen_counts.append, host_binding=binding, admission={"launcher_agent": "codex", "adapter_executable": "codex-acp", "adapter_version": "2.13.0"})
         sender.run_once([], {})
         sender.run_once([], {})
         with self.assertRaises(FanoutExceeded):
@@ -226,7 +226,7 @@ class InternalFanoutTest(VerificationTestCase):
         binding = HostAdapterBinding(
             launcher_agent="codex", adapter_executable="codex-acp",
             adapter_version="2.13.0", fanout_enforcement="mediated")
-        sender = CountingSender(fake, bound=2, host_binding=binding)
+        sender = CountingSender(fake, bound=2, host_binding=binding, admission={"launcher_agent": "codex", "adapter_executable": "codex-acp", "adapter_version": "2.13.0"})
         sender.run_once([], {})
         sender.run_once([], {})
         with self.assertRaises(FanoutExceeded):

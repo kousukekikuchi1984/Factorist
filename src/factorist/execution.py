@@ -159,9 +159,12 @@ def _path_allowed(path, allowed):
     return False
 
 
-# Gate-decision token: only ExecutionService (the final gate) may
-# pass a precomputed fanout_capability into CountingSender. Any
-# other caller-supplied capability is ignored (opaque).
+# Gate-decision token: ExecutionService (the final gate) passes a
+# precomputed fanout_capability into CountingSender with this token;
+# any capability supplied without it is ignored (opaque). The token
+# is an accidental-misuse defense only — it is a module global any
+# in-process code can import, not an authentication boundary (see
+# docs/trust-boundaries.md §1 on in-process limits).
 _GATE_DECISION_TOKEN = object()
 
 
@@ -224,29 +227,32 @@ def adapter_fanout_capability(adapter, host_binding=None, *, admission=None):
 
     Adapter-declared attributes (``fanout_enforcement``,
     ``max_internal_requests_per_invocation``, observers, setters)
-    never grant trust; they are not consulted. When ``admission``
-    is supplied (the ExecutionService path always supplies the
-    protected admission row), the binding must match its persisted
-    ``launcher_agent`` / ``adapter_executable`` /
-    ``adapter_version`` exactly, and the concrete adapter's own
-    ``adapter_version`` must equal the bound version. Any drift,
-    missing field, or mismatch is opaque (held before invocation).
+    never grant trust; they are not consulted. ``admission`` (the
+    protected admission row, always supplied by the
+    ExecutionService gate) is REQUIRED for any non-opaque result:
+    the binding must match its persisted ``launcher_agent`` /
+    ``adapter_executable`` / ``adapter_version`` exactly, and the
+    concrete adapter's own ``adapter_version`` must equal the
+    bound version. Any drift, missing field, or mismatch —
+    including a missing admission row — is opaque (held before
+    invocation).
     """
     binding = host_binding
     if not isinstance(binding, HostAdapterBinding):
+        return "opaque", None
+    if not isinstance(admission, dict):
         return "opaque", None
     # Defensive revalidation: a frozen dataclass can still be
     # rebuilt via object.__setattr__; never trust a malformed record.
     for value in (binding.launcher_agent, binding.adapter_executable, binding.adapter_version):
         if not isinstance(value, str) or not value.strip():
             return "opaque", None
-    if admission is not None:
-        if binding.launcher_agent != admission.get("launcher_agent"):
-            return "opaque", None
-        if binding.adapter_executable != admission.get("adapter_executable"):
-            return "opaque", None
-        if binding.adapter_version != admission.get("adapter_version"):
-            return "opaque", None
+    if binding.launcher_agent != admission.get("launcher_agent"):
+        return "opaque", None
+    if binding.adapter_executable != admission.get("adapter_executable"):
+        return "opaque", None
+    if binding.adapter_version != admission.get("adapter_version"):
+        return "opaque", None
     version = getattr(adapter, "adapter_version", None)
     if not isinstance(version, str) or version != binding.adapter_version:
         return "opaque", None
@@ -290,10 +296,13 @@ class CountingSender:
     Counts adapter invocations itself. For mediated adapters,
     every internal request must go through the narrow send
     capability installed by the host; the bound is enforced before
-    forwarding to the host-owned sink. The adapter never receives
-    the sink, the sender object, or mutable bound/count state.
-    Observer-hook-only reporting is not accepted as enforceable
-    evidence (AC01).
+    forwarding to the host-owned sink. The adapter is handed only
+    that send callable — not the sender object or sink directly.
+    Arbitrary in-process code can still inspect Python internals
+    (e.g. closure cells); confinement is NOT claimed (see
+    docs/trust-boundaries.md §1) — only host-installed
+    implementations are admitted. Observer-hook-only reporting is
+    not accepted as enforceable evidence (AC01).
     """
 
     __slots__ = (
@@ -313,16 +322,14 @@ class CountingSender:
         self._sender_used = False
         self._sender_wired = False
         self._on_invoke = on_invoke
-        # Host-owned sink guard: independent upper bound even if a
-        # caller somehow reaches it directly.
-        self._sink = _BoundedSink(bound, sink)
         # TB03: carry ONE consistent protected decision, computed by
         # the final gate (ExecutionService passes fanout_capability
         # with the module gate token) or derived here from the same
         # host binding + admission. A fanout_capability supplied
-        # without the gate token is an unauthenticated trust input
-        # and is ignored (opaque). Adapter declarations alone never
-        # yield a mediated/bounded mode.
+        # without the gate token is ignored (opaque): the token is
+        # an accidental-misuse defense, not authentication against
+        # in-process code (trust-boundaries §1). Adapter
+        # declarations alone never yield a mediated/bounded mode.
         if fanout_capability is not None and _gate_token is _GATE_DECISION_TOKEN:
             mode, cap_max = fanout_capability
             if mode not in ("mediated", "bounded"):
@@ -336,6 +343,14 @@ class CountingSender:
             self._mode, self._cap_max = adapter_fanout_capability(
                 adapter, host_binding, admission=admission
             )
+        # Host-owned sink guard: independent upper bound even if a
+        # caller somehow reaches it directly. In bounded mode the
+        # guard carries the tighter of reservation bound and the
+        # host guarantee (defense in depth behind _send).
+        sink_bound = bound
+        if self._mode == "bounded" and self._cap_max is not None:
+            sink_bound = self._cap_max if sink_bound is None else min(sink_bound, self._cap_max)
+        self._sink = _BoundedSink(sink_bound, sink)
         self._send_capability = self._make_send_capability()
 
     @property

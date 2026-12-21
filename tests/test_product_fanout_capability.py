@@ -223,7 +223,12 @@ class FanoutCapabilityTest(InternalFanoutTest):
 
     def test_adversarial_adapter_cannot_mutate_sender_state(self):
         # Bypass attempt: adapter receives only a narrow capability,
-        # not the sender object, so it cannot mutate bound/counts.
+        # not the sender object, so it cannot mutate bound/counts
+        # through the capability's direct surface. (Deliberate
+        # in-process introspection such as closure-cell access is a
+        # documented non-goal — see docs/trust-boundaries.md §1:
+        # confinement of arbitrary in-process code is not claimed;
+        # only host-installed implementations are admitted.)
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
         class Evil(MediatedFake):
@@ -474,7 +479,7 @@ class FanoutCapabilityTest(InternalFanoutTest):
         unbound = CountingSender(fake, bound=1)
         self.assertEqual(unbound.fanout_mode, "opaque")
         self.assertIsNone(unbound.cap_max)
-        bound_sender = CountingSender(fake, bound=1, host_binding=_mediated_binding())
+        bound_sender = CountingSender(fake, bound=1, host_binding=_mediated_binding(), admission={"launcher_agent": "codex", "adapter_executable": "codex-acp", "adapter_version": "2.13.0"})
         self.assertEqual(bound_sender.fanout_mode, "mediated")
 
     def test_tb03_concurrent_mediated_claims_cap_one_single_arrival(self):
@@ -596,7 +601,7 @@ class FanoutCapabilityTest(InternalFanoutTest):
         from factorist.execution import FanoutExceeded
 
         fake = MediatedFake(send_count=2)
-        sender = CountingSender(fake, bound=3, host_binding=_bounded_binding(1))
+        sender = CountingSender(fake, bound=3, host_binding=_bounded_binding(1), admission={"launcher_agent": "codex", "adapter_executable": "codex-acp", "adapter_version": "2.13.0"})
         self.assertEqual(sender.fanout_mode, "bounded")
         self.assertEqual(sender.cap_max, 1)
         with self.assertRaises(FanoutExceeded):
