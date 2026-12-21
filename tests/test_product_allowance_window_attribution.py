@@ -146,7 +146,7 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
             self._admit(evidence=ev)
         self.assertIn(ctx.exception.fields["reason"], ("ambiguous_sharing", "partial_coverage"))
 
-    def test_shared_aggregate_with_covers_all_windows_accepted(self):
+    def test_shared_aggregate_with_covers_all_windows_rejected(self):
         # TB05: covers_all_windows flag alone is insufficient; a valid
         # explicit proof binding exact period set/pool/scope/unit/usage/
         # validity/cutoff is required.
@@ -206,19 +206,26 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
         normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
         ws = applicable_windows(normalized, to_epoch(NOW))
         keys = [w["key"] for w in ws]
+        base = {"window_keys": keys, "allowance_key": policy["allowance_key"], "scope_id": policy["scope_id"], "unit": "request", "value": 0, "other_consumption": 20, "observed_at": "2025-12-31T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z"}
         cases = [
-            ("missing", self._aggregate_evidence(omit_proof=True)),
-            ("incomplete", self._aggregate_evidence(proof={"window_keys": keys, "allowance_key": policy["allowance_key"]})),
-            ("mismatched_pool", self._aggregate_evidence(proof={"window_keys": keys, "allowance_key": "allowance:wrong", "scope_id": policy["scope_id"], "unit": "request", "value": 0, "other_consumption": 20, "observed_at": "2025-12-31T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z"})),
-            ("mismatched_period_set", self._aggregate_evidence(proof={"window_keys": [keys[0]], "allowance_key": policy["allowance_key"], "scope_id": policy["scope_id"], "unit": "request", "value": 0, "other_consumption": 20, "observed_at": "2025-12-31T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z"})),
-            ("covers_windows_only", {**self._aggregate_evidence(omit_proof=True), "covers_windows": keys}),
+            ("missing", self._aggregate_evidence(omit_proof=True), ("partial_coverage", "ambiguous_sharing")),
+            ("incomplete", self._aggregate_evidence(proof={"window_keys": keys, "allowance_key": policy["allowance_key"]}), ("partial_coverage",)),
+            ("mismatched_pool", self._aggregate_evidence(proof={**base, "allowance_key": "allowance:wrong"}), ("ambiguous_sharing",)),
+            ("mismatched_scope", self._aggregate_evidence(proof={**base, "scope_id": "scope:other"}), ("ambiguous_sharing",)),
+            ("mismatched_unit", self._aggregate_evidence(proof={**base, "unit": "usd"}), ("incompatible_unit", "ambiguous_sharing")),
+            ("mismatched_period_set", self._aggregate_evidence(proof={**base, "window_keys": [keys[0]]}), ("partial_coverage",)),
+            ("mismatched_value", self._aggregate_evidence(proof={**base, "value": 99}), ("ambiguous_sharing",)),
+            ("covers_windows_only", {**self._aggregate_evidence(omit_proof=True), "covers_windows": keys}, ("partial_coverage",)),
+            ("unhashable_window_keys", self._aggregate_evidence(proof={**base, "window_keys": [{}]}), ("partial_coverage",)),
+            ("contradictory_covers_windows", {**self._aggregate_evidence(proof=base), "covers_windows": ["bogus:1:2"]}, ("partial_coverage",)),
         ]
-        for name, ev in cases:
+        for name, ev, expected in cases:
             with self.subTest(name=name):
                 self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
                 before = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
-                with self.assertRaises(AdmissionDenied):
+                with self.assertRaises(AdmissionDenied) as ctx:
                     self._admit(command_id=f"cmd-tb05-{name}", operation_id=f"op-tb05-{name}", evidence=ev)
+                self.assertIn(ctx.exception.fields["reason"], expected)
                 after = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
                 self.assertEqual(before, after)
 

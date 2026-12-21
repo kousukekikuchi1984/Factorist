@@ -328,7 +328,10 @@ def _window_observation(evidence, window_key, applicable_keys):
     - legacy single observation (only safe for one applicable window)
     - evidence['per_window'] dict keyed by window key
     - evidence['per_window'] list of {window_key:..., ...}
-    - shared aggregate with covers_windows proving coverage for all windows
+    - shared aggregate with explicit coverage_proof binding exact
+      period set/pool/scope/unit/usage/validity/cutoff (TB05);
+      covers_all_windows or caller-supplied covers_windows lists
+      alone are rejected
     """
     if not isinstance(evidence, dict):
         return None, ["evidence_malformed"]
@@ -346,10 +349,20 @@ def _window_observation(evidence, window_key, applicable_keys):
             # Exact period set: proof must enumerate every applicable
             # window key and no others.
             proof_keys = proof.get("window_keys")
-            if not isinstance(proof_keys, list) or len(proof_keys) != len(set(proof_keys)):
+            if not isinstance(proof_keys, list) or not all(isinstance(k, str) and k for k in proof_keys):
+                return None, ["partial_coverage"]
+            if len(proof_keys) != len(set(proof_keys)):
                 return None, ["partial_coverage"]
             if set(proof_keys) != set(applicable_keys) or window_key not in proof_keys:
                 return None, ["partial_coverage"]
+            # Contradictory aggregate claims are not proof.
+            if isinstance(covers, list):
+                if not all(isinstance(k, str) for k in covers) or set(covers) != set(applicable_keys):
+                    return None, ["partial_coverage"]
+            if evidence.get("covers_all_windows") is True:
+                # Flag may be present only alongside a valid explicit proof;
+                # the proof is authoritative, but the flag alone is never enough.
+                pass
             required = {
                 "window_keys", "allowance_key", "scope_id", "unit",
                 "value", "other_consumption", "observed_at", "expires_at",
@@ -425,7 +438,9 @@ def evaluate_window_entitlement(policy, evidence, decided_at, window, applicable
             reasons.append("ambiguous_sharing")
         if proof.get("unit") != policy.get("unit") or obs.get("unit") != policy.get("unit"):
             reasons.append("incompatible_unit")
-        # usage + validity + cutoff must be present and consistent
+        # usage + validity + cutoff must be present (consistency with
+        # the observation values is enforced in _window_observation;
+        # cutoff/window containment is enforced by evaluate_entitlement).
         for field in ("value", "observed_at", "expires_at"):
             if proof.get(field) is None:
                 reasons.append("partial_coverage")
