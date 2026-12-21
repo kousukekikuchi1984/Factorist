@@ -530,3 +530,74 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertFalse(any(t.is_alive() for t in threads))
         self.assertEqual(sum(f.calls for f in fakes), 1, outcomes)
         self.assertEqual(sink.count, 1, outcomes)
+
+    def test_tb03_bounded_maximum_comes_from_binding_not_adapter(self):
+        # Mutation pin: adapter declares max 1 but the HOST binding
+        # guarantees only 3, wider than the reservation bound 1.
+        # The gate must hold (binding wins); reading the adapter's
+        # declaration instead would wrongly admit.
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        fake = BoundedFake(1)
+        outcome = self._execute_with(
+            fake, admitted, plan_id, "cmd-tb03-bounded-source",
+            binding=_bounded_binding(3))
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
+        self.assertEqual(fake.calls, 0)
+
+    def test_tb03_launcher_agent_mismatch_denied(self):
+        # Mutation pin: launcher_agent is compared against the
+        # admission row in isolation (executable/version/adapter
+        # version all match; only the launcher differs).
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        sink = FakeSink()
+        fake = MediatedFake(send_count=1)
+        wrong_launcher = HostAdapterBinding(
+            launcher_agent="evil-agent", adapter_executable="codex-acp",
+            adapter_version="2.13.0", fanout_enforcement="mediated")
+        outcome = self._execute_with(
+            fake, admitted, plan_id, "cmd-tb03-launcher-mismatch",
+            internal_sink=sink, binding=wrong_launcher)
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
+        self.assertEqual(fake.calls, 0)
+        self.assertEqual(sink.count, 0)
+
+    def test_tb03_admission_version_mismatch_isolated(self):
+        # Mutation pin: binding version matches the concrete
+        # adapter's version (9.9.9) but not the admitted catalog
+        # version (2.13.0): held by the admission comparison alone.
+        admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
+        sink = FakeSink()
+        fake = MediatedFake(send_count=1)
+        fake.adapter_version = "9.9.9"
+        drifted_both = HostAdapterBinding(
+            launcher_agent="codex", adapter_executable="codex-acp",
+            adapter_version="9.9.9", fanout_enforcement="mediated")
+        outcome = self._execute_with(
+            fake, admitted, plan_id, "cmd-tb03-adm-version-mismatch",
+            internal_sink=sink, binding=drifted_both)
+        self.assertEqual(outcome["state"], "held", outcome)
+        self.assertIn("fanout_unenforceable", outcome["hold_reasons"])
+        self.assertEqual(fake.calls, 0)
+        self.assertEqual(sink.count, 0)
+
+    def test_tb03_unauthenticated_fanout_capability_ignored(self):
+        # Sender-level: a caller-supplied fanout_capability without
+        # the gate token must not grant mediated mode.
+        fake = MediatedFake(send_count=1)
+        sender = CountingSender(fake, bound=1, fanout_capability=("mediated", None))
+        self.assertEqual(sender.fanout_mode, "opaque")
+        self.assertIsNone(sender.cap_max)
+
+    def test_tb03_bounded_cap_max_enforced_at_sender(self):
+        # Sender-level: bounded host guarantee (1) is enforced even
+        # when the reservation bound (3) would allow more sends.
+        from factorist.execution import FanoutExceeded
+
+        fake = MediatedFake(send_count=2)
+        sender = CountingSender(fake, bound=3, host_binding=_bounded_binding(1))
+        self.assertEqual(sender.fanout_mode, "bounded")
+        self.assertEqual(sender.cap_max, 1)
+        with self.assertRaises(FanoutExceeded):
+            sender.run_once([], {})

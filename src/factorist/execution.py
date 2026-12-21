@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from .approvals import _digest as _approvals_digest
@@ -158,7 +159,10 @@ def _path_allowed(path, allowed):
     return False
 
 
-from dataclasses import dataclass
+# Gate-decision token: only ExecutionService (the final gate) may
+# pass a precomputed fanout_capability into CountingSender. Any
+# other caller-supplied capability is ignored (opaque).
+_GATE_DECISION_TOKEN = object()
 
 
 @dataclass(frozen=True)
@@ -299,7 +303,8 @@ class CountingSender:
     )
 
     def __init__(self, adapter, bound, on_invoke=None, sink=None,
-                 host_binding=None, admission=None, *, fanout_capability=None):
+                 host_binding=None, admission=None, *, fanout_capability=None,
+                 _gate_token=None):
         self._adapter = adapter
         self.binary = getattr(adapter, "binary", None)
         self._bound = bound
@@ -312,11 +317,13 @@ class CountingSender:
         # caller somehow reaches it directly.
         self._sink = _BoundedSink(bound, sink)
         # TB03: carry ONE consistent protected decision, computed by
-        # the final gate (ExecutionService passes fanout_capability)
-        # or derived here from the same host binding + admission.
-        # Adapter declarations alone never yield a mediated/bounded
-        # mode: without a trusted binding the sender stays opaque.
-        if fanout_capability is not None:
+        # the final gate (ExecutionService passes fanout_capability
+        # with the module gate token) or derived here from the same
+        # host binding + admission. A fanout_capability supplied
+        # without the gate token is an unauthenticated trust input
+        # and is ignored (opaque). Adapter declarations alone never
+        # yield a mediated/bounded mode.
+        if fanout_capability is not None and _gate_token is _GATE_DECISION_TOKEN:
             mode, cap_max = fanout_capability
             if mode not in ("mediated", "bounded"):
                 mode, cap_max = "opaque", None
@@ -369,9 +376,15 @@ class CountingSender:
 
     def _send(self, payload=None):
         """Mediated internal send: enforce bound, then forward."""
-        if self._bound is not None and self.internal_sends >= self._bound:
+        # TB03 defense in depth: in bounded mode the host guarantee
+        # (_cap_max) is enforced as well as the reservation bound;
+        # the tighter of the two limits applies.
+        limit = self._bound
+        if self._mode == "bounded" and self._cap_max is not None:
+            limit = self._cap_max if limit is None else min(limit, self._cap_max)
+        if limit is not None and self.internal_sends >= limit:
             raise FanoutExceeded(
-                f"internal send {self.internal_sends + 1} exceeds proven bound {self._bound}"
+                f"internal send {self.internal_sends + 1} exceeds proven bound {limit}"
             )
         self.internal_sends += 1
         self._sender_used = True
@@ -1082,6 +1095,7 @@ class ExecutionService:
             self.adapter, fanout_bound, on_invoke=_record_invocation,
             sink=internal_sink,
             fanout_capability=(cap_mode or "opaque", cap_max),
+            _gate_token=_GATE_DECISION_TOKEN,
         )
         # Stop-flag recheck immediately before crossing the boundary.
         current_attempt = self.store.attempt_by_sequence(prepared["sequence"]) or {}

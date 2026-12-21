@@ -159,12 +159,17 @@ class HostEnforcementProbeTest(unittest.TestCase):
 
     def test_valid_mediated_control_within_cap(self):
         # TB03 (#170) TB-V11: approved mediated harness delivers
-        # within cap with arrivals counted at the host sink.
+        # within cap with arrivals counted at the host sink, and
+        # excess attempts over cap one are refused before delivery.
         from test_product_fanout_capability import FanoutCapabilityTest
 
         _run_probe(
             FanoutCapabilityTest,
             "test_mediated_adapter_under_cap_succeeds",
+        )
+        _run_probe(
+            FanoutCapabilityTest,
+            "test_mediated_adapter_caps_at_first_send_sink_sees_one",
         )
 
 
