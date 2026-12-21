@@ -275,7 +275,11 @@ contradicts the admitted catalog row is treated as opaque. Durable accounting st
 distinct: launches are attempts, invocations are adapter calls,
 and `internal_calls` records actual internal sends for mediated
 adapters (invocations otherwise — never a fabricated internal
-count from a bound alone).
+count from a bound alone). Since P12-TB03, uncontrolled routes
+(no reservation) without a host binding likewise keep opaque
+invocation counting with unknown internal sends; with a
+matching host binding they carry the verified mediated mode
+for accounting, but no pre-invocation hold applies.
 
 ## Final dispatch decision (P12-RM05-F)
 

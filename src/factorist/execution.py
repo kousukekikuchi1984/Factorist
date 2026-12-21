@@ -48,7 +48,8 @@ class DelegistAdapter:
     one invocation may contain many provider requests and no
     per-request count is observable here. Controlled (allowance-
     reserved) routes therefore refuse before launch unless a
-    future adapter version declares enforceable evidence.
+    host binding verifies enforceable egress for a
+    host-controlled implementation (P12-TB03 below).
 
     P12-TB03: the real pinned Delegist CLI remains an unsupported
     route for controlled dispatch. It exposes no mediated sender
@@ -1059,12 +1060,16 @@ class ExecutionService:
         # row — never an adapter declaration. Opaque bindings and
         # bounded guarantees wider than the proven bound hold here
         # with zero invocations and zero arrivals.
-        cap_mode = None
-        cap_max = None
-        if reservation_row is not None:
+        # Capability is derived whenever a host binding is present
+        # (even on uncontrolled routes, preserving mediated send
+        # accounting); the pre-invocation hold below applies only
+        # to controlled (reserved) routes.
+        cap_mode, cap_max = "opaque", None
+        if reservation_row is not None or self.host_adapter_binding is not None:
             cap_mode, cap_max = adapter_fanout_capability(
                 self.adapter, self.host_adapter_binding, admission=admission
             )
+        if reservation_row is not None:
             if cap_mode == "opaque" or (cap_mode == "bounded" and fanout_bound is not None and fanout_bound < cap_max):
                 after = tree_snapshot(worker)
                 classified = self.store.classify_attempt(
@@ -1105,7 +1110,9 @@ class ExecutionService:
         # TB03: the sender carries the gate's single protected
         # decision (cap_mode/cap_max above); it never re-derives
         # trust from adapter attributes. Uncontrolled routes
-        # (no reservation) keep opaque invocation counting.
+        # without a binding keep opaque invocation counting; with
+        # a binding they carry the same verified mode for
+        # accounting, but no pre-invocation hold is applied.
         sender = CountingSender(
             self.adapter, fanout_bound, on_invoke=_record_invocation,
             sink=internal_sink,

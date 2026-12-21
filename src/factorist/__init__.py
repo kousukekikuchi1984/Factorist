@@ -13,7 +13,7 @@ from .oracle import VerificationService
 from .context import ContextService
 from .contextist_adapter import ContextistAdapter, ContextistAdapterError
 from .conversation import ConversationService, ScriptedParticipant
-from .execution import DelegistAdapter, ExecutionService
+from .execution import DelegistAdapter, ExecutionService, HostAdapterBinding
 from .measurements import MeasurementService
 from .store import (
     AdmissionDenied,

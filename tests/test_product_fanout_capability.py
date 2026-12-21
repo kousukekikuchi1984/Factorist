@@ -481,6 +481,25 @@ class FanoutCapabilityTest(InternalFanoutTest):
         self.assertIsNone(unbound.cap_max)
         bound_sender = CountingSender(fake, bound=1, host_binding=_mediated_binding(), admission={"launcher_agent": "codex", "adapter_executable": "codex-acp", "adapter_version": "2.13.0"})
         self.assertEqual(bound_sender.fanout_mode, "mediated")
+        # A valid binding without the protected admission row must
+        # not yield a non-opaque mode at sender level either.
+        admissionless = CountingSender(fake, bound=1, host_binding=_mediated_binding())
+        self.assertEqual(admissionless.fanout_mode, "opaque")
+        self.assertIsNone(admissionless.cap_max)
+
+    def test_tb03_binding_validation_rejects_malformed_records(self):
+        with self.assertRaises(ValueError):
+            HostAdapterBinding(
+                launcher_agent="codex", adapter_executable="codex-acp",
+                adapter_version="2.13.0", fanout_enforcement="declared")
+        with self.assertRaises(ValueError):
+            HostAdapterBinding(
+                launcher_agent="codex", adapter_executable="codex-acp",
+                adapter_version="2.13.0", fanout_enforcement="bounded")
+        with self.assertRaises(ValueError):
+            HostAdapterBinding(
+                launcher_agent="", adapter_executable="codex-acp",
+                adapter_version="2.13.0", fanout_enforcement="mediated")
 
     def test_tb03_concurrent_mediated_claims_cap_one_single_arrival(self):
         # TB03 AC3: two concurrent mediated dispatch claims on the
