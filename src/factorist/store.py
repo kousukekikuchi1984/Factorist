@@ -147,6 +147,10 @@ def format_time(value):
     return parse_time(value).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 @dataclass(frozen=True)
 class ResolvedPrincipal:
     external_id: str
@@ -918,6 +922,25 @@ CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
 BEGIN SELECT RAISE(ABORT, 'audit is immutable'); END;
 CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
 BEGIN SELECT RAISE(ABORT, 'audit is immutable'); END;
+CREATE TABLE IF NOT EXISTS resolved_facts (
+    fact_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    subject_json TEXT NOT NULL,
+    scope_json TEXT NOT NULL,
+    source_authority TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL,
+    source_content_digest TEXT NOT NULL,
+    row_locator TEXT NOT NULL,
+    normalized_row_digest TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    fields_json TEXT NOT NULL,
+    resolver_id TEXT NOT NULL,
+    resolved_at TEXT NOT NULL,
+    captured_by TEXT NOT NULL,
+    captured_at TEXT NOT NULL,
+    UNIQUE(kind, source_authority, source_id, source_revision, source_content_digest, row_locator, normalized_row_digest)
+);
 """
 
 PAYLOAD_FIELDS = {"request_id", "product_id", "title"}
@@ -971,16 +994,20 @@ def attempt_has_activity_evidence(row):
 class RequestStore:
     """SQLite-backed command boundary (see module docstring)."""
 
-    def __init__(self, path, fault_hook=None):
+    def __init__(self, path, fault_hook=None, evidence_resolver=None):
         self.path = str(path)
         self._fault_hook = fault_hook or (lambda point: None)
+        if evidence_resolver is None:
+            from .evidence_resolver import UnavailableResolver
+            evidence_resolver = UnavailableResolver()
+        self._evidence_resolver = evidence_resolver
         self._conn = sqlite3.connect(self.path, isolation_level=None, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 20:
+        if existing_version > 21:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 20"
+                f"store schema version {existing_version} is newer than supported version 21"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -997,10 +1024,11 @@ class RequestStore:
         self._migrate_allowance_reservations_columns()
         self._migrate_reconciliation_evidence_columns()
         self._migrate_reconciliation_correction_columns()
+        self._migrate_resolved_facts_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 20:
-            self._conn.execute("PRAGMA user_version=20")
+        if version < 21:
+            self._conn.execute("PRAGMA user_version=21")
 
 
 
@@ -1169,6 +1197,11 @@ class RequestStore:
                 except sqlite3.OperationalError as exc:
                     if "duplicate column" not in str(exc).lower():
                         raise
+
+    def _migrate_resolved_facts_columns(self):
+        # v21: resolved_facts table (P12-TB02). Table is created in
+        # _init_schema; this migration exists for forward-compat pattern.
+        return
 
     def _migrate_reconciliation_correction_columns(self):
         columns = {
@@ -5399,6 +5432,156 @@ class RequestStore:
         "currency", "usage_scope", "status", "unit", "claimed_attempt_id",
         "source",
     )
+
+    def resolve_evidence_fact(self, *, kind, scope, reference, now):
+        """Read-only host-resolver lookup. Default unavailable."""
+        from .evidence_resolver import resolve_fact
+        if not isinstance(kind, str) or not kind:
+            return {"status": "unresolved", "reason": "kind_mismatch", "kind": kind}
+        if not isinstance(scope, dict) or not isinstance(reference, dict):
+            return {"status": "unresolved", "reason": "scope_mismatch", "kind": kind}
+        return resolve_fact(kind=kind, scope=scope, reference=reference, now=now, resolver=self._evidence_resolver)
+
+    def capture_resolved_fact(self, actor, command_id, payload, now, reason=None):
+        """Capture an immutable fact resolved by the host resolver.
+
+        Caller supplies only reference/scope/kind; fact content is
+        resolved independently. Self-issued content is never trusted.
+        """
+        try:
+            self._validate_command_id(command_id)
+            self._validate_reason(reason)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("resolved fact payload must be an object")
+            kind = payload.get("kind")
+            scope = payload.get("scope")
+            reference = payload.get("reference")
+            subject = payload.get("subject")
+            if not isinstance(kind, str) or kind not in self._EVIDENCE_KINDS:
+                raise AdmissionDenied("unknown evidence kind", reason="evidence_kind_invalid")
+            if not isinstance(scope, dict):
+                raise AdmissionDenied("scope must be an object", reason="scope_mismatch")
+            if not isinstance(reference, dict):
+                raise AdmissionDenied("reference must be an object", reason="source_not_found")
+            if subject is not None and not isinstance(subject, dict):
+                raise AdmissionDenied("subject must be an object", reason="field_mismatch")
+            allowed = {"kind", "scope", "reference", "subject"}
+            unknown = sorted(set(payload.keys()) - allowed)
+            if unknown:
+                raise AdmissionDenied("unknown resolved fact payload fields", reason="field_mismatch")
+            # Caller must not supply trusted fact content.
+            forbidden = {"source_content_digest", "normalized_row_digest", "row_locator", "fields", "observed_at", "source_authority", "source_revision"}
+            leaked = sorted(forbidden.intersection(payload.keys()))
+            if leaked:
+                raise AdmissionDenied("fact content must come from host resolver, not caller", reason="field_mismatch")
+            for k in reference:
+                if not isinstance(k, str):
+                    raise AdmissionDenied("reference keys must be strings", reason="field_mismatch")
+            if not isinstance(reference.get("source_id"), str) or not reference["source_id"].strip():
+                raise AdmissionDenied("reference.source_id is required", reason="source_not_found")
+            if not isinstance(reference.get("source_revision"), str) or not reference["source_revision"].strip():
+                raise AdmissionDenied("reference.source_revision is required", reason="version_drift")
+            if not isinstance(reference.get("source_content_digest"), str) or not reference["source_content_digest"].strip():
+                raise AdmissionDenied("reference.source_content_digest is required", reason="source_digest_mismatch")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+
+        # Resolve outside write lock.
+        resolved = self.resolve_evidence_fact(kind=kind, scope=scope, reference=reference, now=now)
+        if resolved.get("status") != "resolved":
+            raise self._deny(
+                actor, command_id, now,
+                AdmissionDenied("evidence fact unresolved", reason=resolved.get("reason", "resolver_unavailable")),
+            )
+        required = ("kind","scope","subject","source_authority","source_id","source_revision","source_content_digest","row_locator","normalized_row_digest","observed_at","fields")
+        for req in required:
+            if req not in resolved:
+                raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact missing required field", reason="field_mismatch"))
+        if resolved["kind"] != kind:
+            raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact kind mismatch", reason="kind_mismatch"))
+        for text_field in ("source_authority","source_id","source_revision","source_content_digest","row_locator","normalized_row_digest"):
+            if not isinstance(resolved.get(text_field), str) or not resolved[text_field].strip():
+                raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact field invalid", reason="field_mismatch"))
+        if not isinstance(resolved.get("fields"), dict) or not isinstance(resolved.get("scope"), dict) or not isinstance(resolved.get("subject"), dict):
+            raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact shape invalid", reason="field_mismatch"))
+        # Bind declared subject/scope: caller-supplied subject must match if provided.
+        if subject is not None:
+            for k, v in subject.items():
+                if resolved.get("subject", {}).get(k) != v:
+                    raise self._deny(actor, command_id, now, AdmissionDenied("subject mismatch", reason="field_mismatch"))
+        for k, v in scope.items():
+            if resolved.get("scope", {}).get(k) != v:
+                raise self._deny(actor, command_id, now, AdmissionDenied("scope mismatch", reason="scope_mismatch"))
+
+        now_s = format_time(now)
+        normalized_digest = hashlib.sha256(canonical_json(resolved["fields"]).encode("utf-8")).hexdigest()
+        if resolved.get("normalized_row_digest") != normalized_digest:
+            raise self._deny(actor, command_id, now, AdmissionDenied("normalized row digest mismatch", reason="source_digest_mismatch"))
+
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            # Verify pinned revision again at commit.
+            resolved2 = self.resolve_evidence_fact(kind=kind, scope=scope, reference=reference, now=now)
+            if resolved2.get("status") != "resolved":
+                conn.execute("ROLLBACK")
+                raise self._deny(actor, command_id, now, AdmissionDenied("evidence fact unresolved at commit", reason=resolved2.get("reason", "resolver_unavailable")))
+            for field in ("kind", "source_authority", "source_id", "source_revision", "source_content_digest", "row_locator", "normalized_row_digest", "observed_at"):
+                if resolved2.get(field) != resolved.get(field):
+                    conn.execute("ROLLBACK")
+                    raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact changed before commit", reason="version_drift"))
+            if resolved2.get("fields") != resolved.get("fields") or resolved2.get("scope") != resolved.get("scope") or resolved2.get("subject") != resolved.get("subject"):
+                conn.execute("ROLLBACK")
+                raise self._deny(actor, command_id, now, AdmissionDenied("resolved fact changed before commit", reason="version_drift"))
+
+            existing = conn.execute(
+                """SELECT * FROM resolved_facts
+                   WHERE kind=? AND source_authority=? AND source_id=? AND source_revision=?
+                     AND source_content_digest=? AND row_locator=? AND normalized_row_digest=?""",
+                (resolved["kind"], resolved["source_authority"], resolved["source_id"], resolved["source_revision"],
+                 resolved["source_content_digest"], resolved["row_locator"], resolved["normalized_row_digest"]),
+            ).fetchone()
+            if existing is not None:
+                # Same immutable fact: idempotent replay. Different subject/scope would have a different row locator/digest by contract.
+                conn.execute("COMMIT")
+                return {**dict(existing), "subject": json.loads(existing["subject_json"]), "scope": json.loads(existing["scope_json"]), "fields": json.loads(existing["fields_json"]), "replayed": True}
+
+            next_id = conn.execute(
+                "SELECT COALESCE(MAX(CAST(substr(fact_id, 6) AS INTEGER)), 0) + 1 FROM resolved_facts"
+            ).fetchone()[0]
+            fact_id = f"fact-{next_id}"
+            row = {
+                "fact_id": fact_id,
+                "kind": resolved["kind"],
+                "subject_json": canonical_json(resolved.get("subject", {})),
+                "scope_json": canonical_json(resolved.get("scope", {})),
+                "source_authority": resolved["source_authority"],
+                "source_id": resolved["source_id"],
+                "source_revision": resolved["source_revision"],
+                "source_content_digest": resolved["source_content_digest"],
+                "row_locator": resolved["row_locator"],
+                "normalized_row_digest": resolved["normalized_row_digest"],
+                "observed_at": format_time(resolved["observed_at"]),
+                "fields_json": canonical_json(resolved.get("fields", {})),
+                "resolver_id": resolved.get("resolver_id", ""),
+                "resolved_at": format_time(resolved.get("resolved_at", now_s)),
+                "captured_by": actor.principal_id,
+                "captured_at": now_s,
+            }
+            conn.execute(
+                f"INSERT INTO resolved_facts ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                tuple(row.values()),
+            )
+            conn.execute("COMMIT")
+            return {**row, "subject": resolved.get("subject", {}), "scope": resolved.get("scope", {}), "fields": resolved.get("fields", {}), "replayed": False}
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+            raise
 
     def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
         try:
