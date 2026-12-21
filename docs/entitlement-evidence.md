@@ -63,18 +63,17 @@ usage (`value` and, for shared allowances, `other_consumption`), and cutoff
 
 Evidence may provide this as `per_window` observations keyed by window key (or
 list entries with `window_key`). A shared aggregate may be used only when it
-explicitly proves coverage for each affected window (`covers_all_windows: true`
-or `covers_windows` listing every applicable window key) and the same
-observation is valid inside each window.
+carries explicit `coverage_proof` binding the exact applicable period set,
+pool (`allowance_key`), scope (`scope_id`), unit, usage (`value` and, for
+shared allowances, `other_consumption`), validity (`expires_at`) and cutoff
+(`observed_at`), and the same observation is valid inside each window.
+`covers_all_windows` or caller-supplied `covers_windows` key lists alone are
+not proof.
 
-> **P12-TB05 amendment (design, #172):** `docs/trust-boundaries.md` §4
-> supersedes this Boolean acceptance for the TB chain: a `covers_all_windows`
-> flag alone is insufficient; independently verified per-window
-> enumeration/proof is required. Until #172 lands, the product behavior remains
-> as described above; the frozen vector TB-V04 marks the expected change.
-
-Single-window legacy evidence remains accepted when its attribution is
-self-contained (the existing single-observation shape).
+> **P12-TB05 (#172):** implemented. The product rejects flag/list-only
+> aggregate coverage and requires the explicit proof fields above; TB-V04 is
+> current. Single-window legacy evidence (no aggregate claim, no proof) remains
+> accepted when self-contained (the existing single-observation shape).
 
 Dispatch rechecks stored per-window coverage/expiry/cutoff before
 launch/reconciliation transitions that rely on the reservation.

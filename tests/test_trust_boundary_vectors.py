@@ -189,7 +189,6 @@ class ResolverProbeTest(unittest.TestCase):
 
 
 class CoversAllFlagProbeTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_shared_aggregate_flag_alone_denied(self):
         # TB05 (#172): a Boolean covers_all_windows flag must not
         # substitute for independently verified per-window proof.

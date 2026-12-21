@@ -146,7 +146,10 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
             self._admit(evidence=ev)
         self.assertIn(ctx.exception.fields["reason"], ("ambiguous_sharing", "partial_coverage"))
 
-    def test_shared_aggregate_with_covers_all_windows_accepted(self):
+    def test_shared_aggregate_with_covers_all_windows_rejected(self):
+        # TB05: covers_all_windows flag alone is insufficient; a valid
+        # explicit proof binding exact period set/pool/scope/unit/usage/
+        # validity/cutoff is required.
         self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
         ev = {
             "status": "measured", "value": 0, "unit": "request",
@@ -155,8 +158,76 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
             "expires_at": "2027-01-01T00:00:00Z", "other_consumption": 20,
             "covers_all_windows": True,
         }
-        admitted = self._admit(max_bound=10, evidence=ev)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._admit(max_bound=10, evidence=ev)
+        self.assertIn(ctx.exception.fields["reason"], ("ambiguous_sharing", "partial_coverage"))
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
+        self.assertEqual(rows, 0)
+
+    def _aggregate_evidence(self, fixed_total=20, rolling_total=90, *, observed_at="2025-12-31T00:00:00Z", expires_at="2027-01-01T00:00:00Z", proof=None, omit_proof=False):
+        # For aggregate proof tests the shared usage is the maximum
+        # consumption across both periods (conservative common aggregate).
+        from factorist.entitlement import applicable_windows, normalize_allowance_policy
+        from factorist.freshness import to_epoch
+        policy = self._policy(self._two_windows(), denominator=100)
+        normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
+        ws = applicable_windows(normalized, to_epoch(NOW))
+        keys = [w["key"] for w in ws]
+        other = max(fixed_total, rolling_total)
+        ev = {
+            "status": "measured", "value": 0, "unit": "request",
+            "coverage": "whole_attempt", "source_kind": "provider_entitlement",
+            "identity": "obs-synth-1", "observed_at": observed_at,
+            "expires_at": expires_at, "other_consumption": other,
+        }
+        if not omit_proof:
+            ev["coverage_proof"] = proof or {
+                "window_keys": keys,
+                "allowance_key": policy["allowance_key"],
+                "scope_id": policy["scope_id"],
+                "unit": "request",
+                "value": 0,
+                "other_consumption": other,
+                "observed_at": observed_at,
+                "expires_at": expires_at,
+            }
+        return ev
+
+    def test_tb05_aggregate_proof_accepted_at_20_and_90(self):
+        self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
+        admitted = self._admit(max_bound=10, evidence=self._aggregate_evidence(fixed_total=20, rolling_total=90))
         self.assertTrue(admitted["admitted"], admitted)
+
+    def test_tb05_aggregate_proof_rejected_missing_incomplete_mismatched(self):
+        from factorist.entitlement import applicable_windows, normalize_allowance_policy
+        from factorist.freshness import to_epoch
+        policy = self._policy(self._two_windows(), denominator=100)
+        normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
+        ws = applicable_windows(normalized, to_epoch(NOW))
+        keys = [w["key"] for w in ws]
+        base = {"window_keys": keys, "allowance_key": policy["allowance_key"], "scope_id": policy["scope_id"], "unit": "request", "value": 0, "other_consumption": 20, "observed_at": "2025-12-31T00:00:00Z", "expires_at": "2027-01-01T00:00:00Z"}
+        cases = [
+            ("missing", self._aggregate_evidence(omit_proof=True), ("partial_coverage", "ambiguous_sharing")),
+            ("incomplete", self._aggregate_evidence(proof={"window_keys": keys, "allowance_key": policy["allowance_key"]}), ("partial_coverage",)),
+            ("mismatched_pool", self._aggregate_evidence(proof={**base, "allowance_key": "allowance:wrong"}), ("ambiguous_sharing",)),
+            ("mismatched_scope", self._aggregate_evidence(proof={**base, "scope_id": "scope:other"}), ("ambiguous_sharing",)),
+            ("mismatched_unit", self._aggregate_evidence(proof={**base, "unit": "usd"}), ("incompatible_unit", "ambiguous_sharing")),
+            ("mismatched_period_set", self._aggregate_evidence(proof={**base, "window_keys": [keys[0]]}), ("partial_coverage",)),
+            ("mismatched_value", self._aggregate_evidence(proof={**base, "value": 99}), ("ambiguous_sharing",)),
+            ("covers_windows_only", {**self._aggregate_evidence(omit_proof=True), "covers_windows": keys}, ("partial_coverage",)),
+            ("unhashable_window_keys", self._aggregate_evidence(proof={**base, "window_keys": [{}]}), ("partial_coverage",)),
+            ("contradictory_covers_windows", {**self._aggregate_evidence(proof=base), "covers_windows": ["bogus:1:2"]}, ("partial_coverage",)),
+        ]
+        for name, ev, expected in cases:
+            with self.subTest(name=name):
+                self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
+                before = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
+                with self.assertRaises(AdmissionDenied) as ctx:
+                    self._admit(command_id=f"cmd-tb05-{name}", operation_id=f"op-tb05-{name}", evidence=ev)
+                self.assertIn(ctx.exception.fields["reason"], expected)
+                after = self.store._conn.execute("SELECT COUNT(*) FROM allowance_reservations").fetchone()[0]
+                self.assertEqual(before, after)
 
     def test_dispatch_rechecks_expiry_per_window(self):
         self._amend_and_approve(self._policy(self._two_windows(), denominator=100))
@@ -241,19 +312,31 @@ class AllowanceWindowAttributionTest(CapacityWindowsTest):
 
     def test_dispatch_denies_missing_observation_after_rolling_rollover(self):
         # Blocking 2 regression: rolling rollover cannot reuse old-window attribution.
+        # TB05: use explicit per-window proof (covers_all_windows flag is insufficient).
         rolling_only = [{"kind": "rolling", "anchor_at": "2025-12-01T00:00:00Z", "duration_seconds": 2592000}]
         self._amend_and_approve(self._policy(rolling_only, denominator=100))
+        from factorist.entitlement import applicable_windows, normalize_allowance_policy
+        from factorist.freshness import to_epoch
+        policy = self._policy(rolling_only, denominator=100)
+        normalized = normalize_allowance_policy(policy, approved_budget_digest=policy["budget_revision_digest"], approved_currency="USD")
+        windows = applicable_windows(normalized, to_epoch(NOW))
+        self.assertEqual(len(windows), 1)
+        wk = windows[0]["key"]
         ev = {
             "status": "measured",
-            "value": 0,
-            "unit": "request",
-            "coverage": "whole_attempt",
             "source_kind": "provider_entitlement",
-            "identity": "obs-synth-1",
-            "observed_at": "2025-12-31T00:00:00Z",
-            "expires_at": "2027-03-01T00:00:00Z",
-            "other_consumption": 0,
-            "covers_all_windows": True,
+            "per_window": {
+                wk: {
+                    "window_key": wk,
+                    "identity": "obs-synth-1",
+                    "coverage": "whole_attempt",
+                    "unit": "request",
+                    "value": 0,
+                    "other_consumption": 0,
+                    "observed_at": "2025-12-31T00:00:00Z",
+                    "expires_at": "2027-03-01T00:00:00Z",
+                }
+            },
         }
         admitted = self._admit(max_bound=1, evidence=ev)
         self.assertTrue(admitted["admitted"], admitted)

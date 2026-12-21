@@ -34,8 +34,8 @@
       "given": "Approved mediated harness with cap 1; two send attempts issued.",
       "when": "Both attempts reach the dispatch boundary.",
       "expected_outcome": "one_delivered_one_refused",
-      "expected_detail": "Attempted sends 2, delivered arrivals 1, refusals 1, counted independently at the endpoint after the limit check.",
-      "status": "outstanding",
+      "expected_detail": "Attempted sends 2, delivered arrivals 1, refusals 1, counted independently at the endpoint after the limit check (covered by AC12/CapOneEndpointArrivalTest).",
+      "status": "current",
       "probe": null
     },
     {
@@ -46,9 +46,9 @@
       "given": "Shared aggregate evidence with covers_all_windows=true but no independently verified per-window enumeration.",
       "when": "Admission reserves across fixed+rolling windows.",
       "expected_outcome": "denied_no_partial_reservation",
-      "expected_detail": "No partial reservation; quota preserved for a later proven observation.",
-      "status": "outstanding",
-      "probe": "CoversAllFlagProbeTest.test_shared_aggregate_flag_alone_denied"
+      "expected_detail": "No partial reservation; covers_all_windows flag and caller-supplied key lists alone are rejected without explicit proof binding exact period set/pool/scope/unit/usage/validity/cutoff.",
+      "status": "current",
+      "probe": null
     },
     {
       "id": "TB-V05-legacy-latch-only-resume",
