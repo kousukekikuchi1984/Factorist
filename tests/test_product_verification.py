@@ -677,7 +677,7 @@ class MigrationV10Test(VerificationTestCase):
         raw.close()
         reopened = RequestStore(self.db)
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         # Pre-migration requests/context survive intact.
         request = reopened.get_request(self.actor("os:carol"), "R1", NOW)
         self.assertEqual(request["title"], "Manifest summary feature")

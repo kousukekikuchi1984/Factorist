@@ -370,7 +370,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(admissions)")
@@ -390,7 +390,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -426,7 +426,7 @@ class SchemaGuardTest(StoreTestCase):
         }
         self.assertIn("overrun", columns)
         self.assertEqual(
-            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 20
+            reopened._conn.execute("PRAGMA user_version").fetchone()[0], 21
         )
         self.assertEqual(len(reopened.list_facts()), 1)
         row = reopened._conn.execute(
@@ -464,7 +464,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         row = reopened._conn.execute(
             "SELECT state, confirmed_amount, overrun, warning_threshold,"
             " allowance_warning FROM allowance_reservations"
@@ -486,7 +486,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -509,7 +509,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -531,7 +531,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -553,7 +553,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         tables = {
             row[0]
             for row in reopened._conn.execute(
@@ -585,7 +585,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(plans)").fetchall()
@@ -622,7 +622,7 @@ class SchemaGuardTest(StoreTestCase):
         raw.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         columns = {
             row[1]
             for row in reopened._conn.execute("PRAGMA table_info(plans)").fetchall()
@@ -661,7 +661,7 @@ class SchemaGuardTest(StoreTestCase):
         store.close()
         reopened = self.open_store()
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 20)
+        self.assertEqual(version, 21)
         reservation = reopened.get_allowance_reservation(
             "allowance:synthetic-shared-001", "op-held"
         )

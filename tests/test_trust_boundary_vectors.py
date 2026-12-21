@@ -145,7 +145,6 @@ class VectorFixtureStructureTest(unittest.TestCase):
 
 
 class ResolverProbeTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_resolver_interface_available(self):
         # TB02 (#169): unavailable-by-default host resolver.
         # Frozen expected outcome: unresolved with resolver_unavailable reason.

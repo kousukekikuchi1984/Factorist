@@ -11,7 +11,7 @@
       "when": "A billing fact is submitted for resolution.",
       "expected_outcome": "unresolved",
       "expected_detail": "Resolver returns unresolved with reason resolver_unavailable; join never matched, nothing settles.",
-      "status": "outstanding",
+      "status": "current",
       "probe": "ResolverProbeTest.test_resolver_interface_available"
     },
     {
