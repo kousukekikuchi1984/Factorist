@@ -220,6 +220,7 @@ class P12WRehearsalTest(VerificationTestCase):
                 },
             },
             NOW,
+            internal_sink=getattr(self, "_endpoint", None),
         )
         self.assertEqual(outcome["state"], "completed", outcome)
         verification = self.verify(outcome["attempt_id"])

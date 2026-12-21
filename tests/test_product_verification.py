@@ -292,7 +292,7 @@ class VerificationTestCase(unittest.TestCase):
             NOW,
         )
 
-    def execute(self, modifies, command_id="cmd-exec-1", allowed=None):
+    def execute(self, modifies, command_id="cmd-exec-1", allowed=None, internal_sink=None):
         self.fake.modifies = modifies
         payload = {
             "admission_id": self.admitted["admission_id"],
@@ -309,7 +309,7 @@ class VerificationTestCase(unittest.TestCase):
                 "discovery": FIXTURE["state"]["resources"]["A"]["discovery"],
             },
         }
-        return self.execution.execute(self.actor("os:olga"), command_id, payload, NOW)
+        return self.execution.execute(self.actor("os:olga"), command_id, payload, NOW, internal_sink=internal_sink)
 
     def verify(self, attempt_id, command_id="cmd-verify-1"):
         return self.verifier.verify_attempt(

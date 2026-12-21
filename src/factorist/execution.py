@@ -309,7 +309,7 @@ class CountingSender:
     __slots__ = (
         "_adapter", "binary", "_bound", "count", "internal_sends",
         "_sender_used", "_sender_wired", "_on_invoke", "_sink", "_mode",
-        "_cap_max", "_send_capability",
+        "_cap_max", "_send_capability", "_attempted", "_delivered", "_refused",
     )
 
     def __init__(self, adapter, bound, on_invoke=None, sink=None,
@@ -322,6 +322,9 @@ class CountingSender:
         self.internal_sends = 0
         self._sender_used = False
         self._sender_wired = False
+        self._attempted = 0
+        self._delivered = 0
+        self._refused = 0
         self._on_invoke = on_invoke
         # TB03: carry ONE consistent protected decision, computed by
         # the final gate (ExecutionService passes fanout_capability
@@ -379,10 +382,33 @@ class CountingSender:
 
     @property
     def known_internal_sends(self):
-        """Known internal send count, or None when unknown."""
+        """Known internal send count, or None when unknown.
+
+        TB04: for mediated adapters this is the count of sends
+        admitted past the limit check and recorded before crossing
+        to the sink (attempted-known; crash-conservative). It is
+        never derived from, and must not be treated as, endpoint
+        arrivals — arrivals are counted only at the independent
+        sink (``delivered_sends`` here counts returns from it).
+        """
         if self._mode == "mediated":
             return self.internal_sends
         return None
+
+    @property
+    def attempted_sends(self):
+        """Send-capability entries, including refused attempts (TB04)."""
+        return self._attempted
+
+    @property
+    def delivered_sends(self):
+        """Sends whose sink call returned successfully (TB04)."""
+        return self._delivered
+
+    @property
+    def refused_sends(self):
+        """Attempts refused by the limit/sink guard before delivery (TB04)."""
+        return self._refused
 
     def _make_send_capability(self):
         # Narrow closure: no access to sender internals/sink object.
@@ -391,7 +417,18 @@ class CountingSender:
         return send
 
     def _send(self, payload=None):
-        """Mediated internal send: enforce bound, then forward."""
+        """Mediated internal send: enforce bound, then forward.
+
+        TB04 counters: ``attempted`` counts every capability entry;
+        ``refused`` counts limit/guard refusals before delivery;
+        ``delivered`` counts only sink calls that return (an
+        interrupted response after the endpoint recorded arrival
+        therefore leaves delivered unchanged while the independent
+        endpoint count advances — the divergence is observable,
+        never silently reconciled). The durable marker records the
+        admitted-send count before crossing (crash-conservative).
+        """
+        self._attempted += 1
         # TB03 defense in depth: in bounded mode the host guarantee
         # (_cap_max) is enforced as well as the reservation bound;
         # the tighter of the two limits applies.
@@ -399,17 +436,29 @@ class CountingSender:
         if self._mode == "bounded" and self._cap_max is not None:
             limit = self._cap_max if limit is None else min(limit, self._cap_max)
         if limit is not None and self.internal_sends >= limit:
+            self._refused += 1
             raise FanoutExceeded(
                 f"internal send {self.internal_sends + 1} exceeds proven bound {limit}"
             )
         self.internal_sends += 1
         self._sender_used = True
         if self._on_invoke is not None:
+            # Only mediated mode provides per-send known evidence in
+            # the durable record; bounded/opaque remain unknown.
+            known = self._mode == "mediated"
             try:
-                self._on_invoke(self.internal_sends, internal_sends_known=True)
+                self._on_invoke(self.internal_sends, internal_sends_known=known)
             except TypeError:
-                self._on_invoke(self.internal_sends)
-        return self._sink(payload)
+                # Old 1-arg hook: only report the mediated (known) case.
+                if known:
+                    self._on_invoke(self.internal_sends)
+        try:
+            result = self._sink(payload)
+        except FanoutExceeded:
+            self._refused += 1
+            raise
+        self._delivered += 1
+        return result
 
     # Compatibility for direct unit tests only.
     def send(self, payload=None):
