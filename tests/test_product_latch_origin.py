@@ -132,6 +132,29 @@ class LatchOriginTB06Test(AllowancePauseTest):
         self.assertEqual(self.store.latched_windows(KEY), set())
         self.assertEqual(self.fake.calls, before)
 
+    def test_repair_null_product_legacy_latch_then_resume_clears(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        # migrated legacy latch shape: product_id NULL, no binding row
+        raw = sqlite3.connect(self.db)
+        raw.execute("INSERT INTO allowance_latches (allowance_key, window_key, product_id, latched_at, latched_by) VALUES (?, ?, NULL, ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.commit(); raw.close()
+        before = self.fake.calls
+        out = self.store.repair_allowance_latch(
+            self.actor("os:owner"), "cmd-tb06-repair-null-product",
+            {"allowance_key": KEY, "window_key": WINDOW_KEY},
+            NOW, reason="manual audit")
+        self.assertTrue(out["repaired"])
+        self.assertEqual(out["binding"], "bound_v1")
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        self.assertEqual(self.fake.calls, before)
+        resumed = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-resume-null-product", KEY, NOW, reason="reviewed")
+        self.assertEqual(resumed["cleared"], [WINDOW_KEY])
+        self.assertEqual(resumed["preserved"], [])
+        self.assertEqual(self.store.latched_windows(KEY), set())
+        self.assertEqual(self.fake.calls, before)
+
     def test_cli_repair_allowance_latch_binds_legacy_latch(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)

@@ -6610,6 +6610,13 @@ class RequestStore:
                     (allowance_key,),
                 ).fetchall()
             }
+            scoped_products |= {
+                row["product_id"]
+                for row in conn.execute(
+                    "SELECT DISTINCT product_id FROM allowance_latch_bindings WHERE allowance_key = ? AND product_id IS NOT NULL",
+                    (allowance_key,),
+                ).fetchall()
+            }
             for scoped in scoped_products:
                 if scoped not in actor.products:
                     conn.execute("ROLLBACK")
@@ -6633,6 +6640,18 @@ class RequestStore:
             scope_id = payload.get("scope_id") or resolved["scope_id"]
             period_key = payload.get("period_key") or window_key
             product_id = row["product_id"] or resolved["product_id"]
+            if product_id and row["product_id"] is None:
+                # migrated legacy latch: fill missing product for scope/audit
+                if product_id not in actor.products:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
+                conn.execute(
+                    "UPDATE allowance_latches SET product_id=? WHERE allowance_key=? AND window_key=? AND product_id IS NULL",
+                    (product_id, allowance_key, window_key),
+                )
+            elif product_id and product_id not in actor.products:
+                conn.execute("ROLLBACK")
+                raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
             # Fallback: latest approved plan for same product+allowance key.
             if (not isinstance(policy_revision_digest, str) or not policy_revision_digest.strip() or not isinstance(scope_id, str) or not scope_id.strip()) and product_id:
                 plan_rows = conn.execute(
@@ -6804,7 +6823,8 @@ class RequestStore:
             from .freshness import to_epoch as _to_epoch
             rows = conn.execute(
                 "SELECT l.window_key, b.binding, b.policy_revision_digest, b.scope_id,"
-                " b.period_key, b.generation, l.product_id"
+                " b.period_key, b.generation, l.product_id AS latch_product_id, b.product_id AS binding_product_id,"
+                " COALESCE(l.product_id, b.product_id) AS product_id"
                 " FROM allowance_latches l"
                 " LEFT JOIN allowance_latch_bindings b"
                 "   ON b.allowance_key = l.allowance_key AND b.window_key = l.window_key"
