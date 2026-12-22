@@ -59,8 +59,18 @@ class LatchOriginTB06Test(AllowancePauseTest):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)
         self.assertTrue(admitted["admitted"], admitted)
-        # latch for same window but with a different policy revision
-        self._bound_latch(policy_digest="digest:old", scope_id="scope:factorist")
+        # real policy replacement: amend+approve a different allowance policy
+        real_old_digest = None
+        raw = sqlite3.connect(self.db)
+        raw.row_factory = sqlite3.Row
+        row = raw.execute("SELECT allowance_policy_digest FROM plans WHERE plan_id=?", (admitted["plan_id"],)).fetchone()
+        if row:
+            real_old_digest = row["allowance_policy_digest"]
+        raw.close()
+        self.assertTrue(real_old_digest)
+        self._bound_latch(policy_digest=real_old_digest, scope_id="scope:factorist")
+        # replace with a materially different policy (different warning threshold)
+        self._amend_and_approve(self._policy(pause=True, warning=50))
         out = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-policy", KEY, NOW, reason="reviewed")
         self.assertEqual(out["cleared"], [])
         self.assertEqual(out["preserved"][0]["reason"], "policy_replaced")
@@ -71,11 +81,31 @@ class LatchOriginTB06Test(AllowancePauseTest):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)
         self.assertTrue(admitted["admitted"], admitted)
-        # bind latch but with mismatched policy digest against reservation
-        self._bound_latch(policy_digest="digest:mismatch", scope_id="scope:factorist")
+        # two outstanding reservations for same allowance/window with different
+        # policy digests (ambiguous historical context) => preserve.
+        raw = sqlite3.connect(self.db)
+        raw.row_factory = sqlite3.Row
+        base = dict(raw.execute("SELECT * FROM allowance_reservations WHERE admission_id=?", (admitted["admission_id"],)).fetchone())
+        raw.close()
+        # insert a conflicting outstanding reservation row (different operation/digest)
+        raw = sqlite3.connect(self.db)
+        raw.execute(
+            """INSERT INTO allowance_reservations
+            (reservation_id, admission_id, operation_id, allowance_key, actor_id, grant_id, budget_digest, unit, denominator,
+             windows_json, window_key, max_bound, state, confirmed_amount, settled_window_key, overrun, request_bound,
+             warning_threshold, hard_limit, pause_on_threshold, allowance_warning, external_consumption, external_observed_at,
+             window_observations_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outstanding', NULL, NULL, 0, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?)""",
+            ("res-conflict", "adm-conflict", "op-conflict", base["allowance_key"], base["actor_id"], base["grant_id"],
+             "digest:conflicting-policy", base["unit"], base["denominator"], base["windows_json"], base["window_key"], base["max_bound"],
+             base["request_bound"], base["warning_threshold"], base["hard_limit"], base["pause_on_threshold"],
+             base["window_observations_json"], base["created_at"], base["updated_at"]),
+        )
+        raw.commit(); raw.close()
+        self._bound_latch(policy_digest=base["budget_digest"], scope_id="scope:factorist")
         out = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-ambiguous", KEY, NOW, reason="reviewed")
         self.assertEqual(out["cleared"], [])
-        self.assertIn(out["preserved"][0]["reason"], ("policy_replaced", "ambiguous_historical_latch"))
+        self.assertEqual(out["preserved"][0]["reason"], "ambiguous_historical_latch")
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
 
     def test_repair_path_records_history_no_clear_no_launch(self):
@@ -85,14 +115,19 @@ class LatchOriginTB06Test(AllowancePauseTest):
         before = self.fake.calls
         out = self.store.repair_allowance_latch(
             self.actor("os:owner"), "cmd-tb06-repair",
-            {"allowance_key": KEY, "window_key": WINDOW_KEY},
+            {"allowance_key": KEY, "window_key": WINDOW_KEY,
+             "policy_revision_digest": "digest:manual-verified", "scope_id": "scope:factorist", "period_key": WINDOW_KEY},
             NOW, reason="manual audit")
         self.assertTrue(out["repaired"])
+        self.assertEqual(out["binding"], "bound_v1")
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
         self.assertEqual(self.fake.calls, before)
-        # still preserved on resume (no auto-reauthorization)
+        # repair binds origin metadata but does not clear/reauthorize/launch;
+        # a subsequent authorized resume clears it.
         resumed = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-resume-after-repair", KEY, NOW, reason="reviewed")
-        self.assertEqual(resumed["cleared"], [])
+        self.assertEqual(resumed["cleared"], [WINDOW_KEY])
+        self.assertEqual(resumed["preserved"], [])
+        self.assertEqual(self.fake.calls, before)
 
     def test_replay_resume_does_not_clear_newer_state(self):
         self._bound_latch()

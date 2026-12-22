@@ -68,10 +68,19 @@ class ResumeDispatchTest(AllowancePauseTest):
         raw = sqlite3.connect(self.db)
         raw.row_factory = sqlite3.Row
         row = raw.execute("SELECT budget_digest FROM allowance_reservations WHERE allowance_key=? ORDER BY created_at DESC LIMIT 1", (KEY,)).fetchone()
-        digest = row["budget_digest"] if row and row["budget_digest"] else "digest:test"
+        plan = raw.execute("SELECT allowance_policy_digest, allowance_policy_json FROM plans WHERE product_id='factorist' ORDER BY revision DESC LIMIT 1").fetchone()
+        digest = (plan["allowance_policy_digest"] if plan and plan["allowance_policy_digest"] else (row["budget_digest"] if row and row["budget_digest"] else "digest:test"))
+        scope_id = "scope:factorist"
+        if plan and plan["allowance_policy_json"]:
+            try:
+                pol = json.loads(plan["allowance_policy_json"])
+                if isinstance(pol, dict) and pol.get("scope_id"):
+                    scope_id = pol["scope_id"]
+            except Exception:
+                pass
         raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
         raw.execute("CREATE TABLE IF NOT EXISTS allowance_latch_bindings (allowance_key TEXT NOT NULL, window_key TEXT NOT NULL, product_id TEXT, policy_revision_digest TEXT, scope_id TEXT, period_key TEXT, generation INTEGER, binding TEXT, latched_at TEXT NOT NULL, latched_by TEXT NOT NULL, PRIMARY KEY (allowance_key, window_key))")
-        raw.execute("INSERT OR IGNORE INTO allowance_latch_bindings VALUES (?, ?, 'factorist', ?, 'scope:factorist', ?, 0, 'bound_v1', ?, 'olga')", (KEY, WINDOW_KEY, digest, WINDOW_KEY, NOW))
+        raw.execute("INSERT OR REPLACE INTO allowance_latch_bindings VALUES (?, ?, 'factorist', ?, ?, ?, 0, 'bound_v1', ?, 'olga')", (KEY, WINDOW_KEY, digest, scope_id, WINDOW_KEY, NOW))
         raw.commit()
         raw.close()
 

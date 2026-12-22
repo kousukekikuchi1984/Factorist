@@ -630,6 +630,9 @@ class AdmissionService:
                     self.store.latch_allowance_window(
                         policy["allowance_key"], window["key"], actor, now,
                         product_id=product_id,
+                        policy_revision_digest=plan.get("allowance_policy_digest"),
+                        scope_id=policy.get("scope_id"),
+                        period_key=window["key"],
                     )
                     raise _deny(
                         self.store, actor, command_id, now,
@@ -649,6 +652,9 @@ class AdmissionService:
                 "operation_id": operation_id,
                 "allowance_key": policy["allowance_key"],
                 "budget_digest": plan["budget_digest"],
+                "allowance_policy_digest": plan.get("allowance_policy_digest"),
+                "policy_revision_digest": plan.get("allowance_policy_digest"),
+                "scope_id": policy.get("scope_id"),
                 "unit": policy["unit"],
                 "denominator": policy["denominator"],
                 "windows": windows,
