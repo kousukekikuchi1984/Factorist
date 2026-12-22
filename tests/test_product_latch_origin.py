@@ -1,7 +1,9 @@
 """P12-TB06: latch origin binding / legacy-latch preservation / resume revalidation."""
 
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -107,6 +109,67 @@ class LatchOriginTB06Test(AllowancePauseTest):
         self.assertEqual(out["cleared"], [])
         self.assertEqual(out["preserved"][0]["reason"], "ambiguous_historical_latch")
         self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+
+    def test_repair_path_binds_legacy_latch_from_approved_plan_without_explicit_metadata(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        # legacy latch: no binding row, no reservation context needed for repair lookup
+        raw = sqlite3.connect(self.db)
+        raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.commit(); raw.close()
+        before = self.fake.calls
+        out = self.store.repair_allowance_latch(
+            self.actor("os:owner"), "cmd-tb06-repair-cli-shape",
+            {"allowance_key": KEY, "window_key": WINDOW_KEY},
+            NOW, reason="manual audit")
+        self.assertTrue(out["repaired"])
+        self.assertEqual(out["binding"], "bound_v1")
+        self.assertEqual(self.store.latched_windows(KEY), {WINDOW_KEY})
+        self.assertEqual(self.fake.calls, before)
+        resumed = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-resume-after-repair-cli", KEY, NOW, reason="reviewed")
+        self.assertEqual(resumed["cleared"], [WINDOW_KEY])
+        self.assertEqual(self.store.latched_windows(KEY), set())
+        self.assertEqual(self.fake.calls, before)
+
+    def test_cli_repair_allowance_latch_binds_legacy_latch(self):
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        admitted = self._admit(max_bound=70)
+        self.assertTrue(admitted["admitted"], admitted)
+        raw = sqlite3.connect(self.db)
+        raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.commit(); raw.close()
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT / "src")
+        cmd = [sys.executable, "-m", "factorist.cli",
+               "--db", str(self.db),
+               "--mapping", str(self.mapping_path),
+               "--external-id", "os:owner",
+               "repair-allowance-latch",
+               "--command-id", "cmd-tb06-cli-repair",
+               "--allowance-key", KEY,
+               "--window-key", WINDOW_KEY,
+               "--reason", "manual audit"]
+        proc = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["repaired"])
+        self.assertEqual(payload["binding"], "bound_v1")
+        # subsequent authorized resume clears
+        cmd2 = [sys.executable, "-m", "factorist.cli",
+               "--db", str(self.db),
+               "--mapping", str(self.mapping_path),
+               "--external-id", "os:owner",
+               "resume-allowance",
+               "--command-id", "cmd-tb06-cli-resume",
+               "--allowance-key", KEY,
+               "--reason", "reviewed"]
+        proc2 = subprocess.run(cmd2, cwd=str(ROOT), env=env, capture_output=True, text=True)
+        self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+        payload2 = json.loads(proc2.stdout)
+        self.assertTrue(payload2["ok"])
+        self.assertEqual(payload2["cleared"], [WINDOW_KEY])
 
     def test_repair_path_records_history_no_clear_no_launch(self):
         raw = sqlite3.connect(self.db)

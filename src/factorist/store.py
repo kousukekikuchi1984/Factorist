@@ -6633,14 +6633,55 @@ class RequestStore:
             scope_id = payload.get("scope_id") or resolved["scope_id"]
             period_key = payload.get("period_key") or window_key
             product_id = row["product_id"] or resolved["product_id"]
+            # Fallback: latest approved plan for same product+allowance key.
+            if (not isinstance(policy_revision_digest, str) or not policy_revision_digest.strip() or not isinstance(scope_id, str) or not scope_id.strip()) and product_id:
+                plan_rows = conn.execute(
+                    "SELECT * FROM plans WHERE product_id = ? AND allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
+                    (product_id,),
+                ).fetchall()
+                for pr in plan_rows:
+                    try:
+                        status = self._plan_status(conn, pr)
+                    except Exception:
+                        status = None
+                    if status != "approved":
+                        continue
+                    pj = pr["allowance_policy_json"] if "allowance_policy_json" in pr.keys() else None
+                    if not isinstance(pj, str) or not pj.strip():
+                        continue
+                    try:
+                        pol = json.loads(pj)
+                    except Exception:
+                        continue
+                    if not isinstance(pol, dict) or pol.get("allowance_key") != allowance_key:
+                        continue
+                    if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()):
+                        policy_revision_digest = pr["allowance_policy_digest"]
+                    if not (isinstance(scope_id, str) and scope_id.strip()):
+                        scope_id = pol.get("scope_id")
+                    break
             binding = "bound_v1"
-            if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()):
+            if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()) or policy_revision_digest == "unresolved":
                 binding = None
                 policy_revision_digest = None
             if not (isinstance(scope_id, str) and scope_id.strip()):
                 binding = None
                 scope_id = None
             generation = 0 if binding == "bound_v1" else None
+            sequence = self._next_fact_seq(conn)
+            if binding != "bound_v1":
+                # Do not overwrite/misreport: record audit but report not repaired.
+                fact_sequence = self._append_fact(
+                    conn, request_id=allowance_key, kind="allowance_latch_repair_recorded",
+                    actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                    reason=reason, now_s=now_s, entity_id=window_key,
+                )
+                if fact_sequence != sequence:
+                    raise StoreError("internal latch repair sequence mismatch")
+                self._ledger_insert(conn, actor, command_id, digest, allowance_key, 0, sequence)
+                self._fault_hook("before_commit")
+                conn.execute("COMMIT")
+                return {"allowance_key": allowance_key, "window_key": window_key, "repaired": False, "replayed": False, "sequence": sequence, "binding": None, "reason": "unverifiable_origin"}
             conn.execute(
                 "INSERT INTO allowance_latch_bindings (allowance_key, window_key, product_id, policy_revision_digest, scope_id, period_key, generation, binding, latched_at, latched_by) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -6650,7 +6691,6 @@ class RequestStore:
                 "latched_at=excluded.latched_at, latched_by=excluded.latched_by",
                 (allowance_key, window_key, product_id, policy_revision_digest, scope_id, period_key, generation, binding, now_s, actor.principal_id),
             )
-            sequence = self._next_fact_seq(conn)
             fact_sequence = self._append_fact(
                 conn, request_id=allowance_key, kind="allowance_latch_repair_recorded",
                 actor=actor, command_id=command_id, digest=digest, before=0, after=0,
@@ -6863,12 +6903,19 @@ class RequestStore:
                 # Revalidate against current approved policy revision for this
                 # pool/scope when it can be determined from plans.
                 plan_rows = conn.execute(
-                    "SELECT allowance_policy_digest, allowance_policy_json FROM plans WHERE product_id = ? AND allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
+                    "SELECT * FROM plans WHERE product_id = ? AND allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
                     (row["product_id"],),
                 ).fetchall()
                 current_digest = None
+                current_scope = None
                 for pr in plan_rows:
-                    pj = pr["allowance_policy_json"]
+                    try:
+                        status = self._plan_status(conn, pr)
+                    except Exception:
+                        status = None
+                    if status != "approved":
+                        continue
+                    pj = pr["allowance_policy_json"] if "allowance_policy_json" in pr.keys() else None
                     if not isinstance(pj, str) or not pj.strip():
                         continue
                     try:
@@ -6879,11 +6926,12 @@ class RequestStore:
                         continue
                     if pol.get("allowance_key") != allowance_key:
                         continue
-                    if row["scope_id"] and pol.get("scope_id") not in (None, row["scope_id"]):
-                        continue
+                    current_scope = pol.get("scope_id")
                     current_digest = pr["allowance_policy_digest"]
                     break
                 if current_digest and row["policy_revision_digest"] and current_digest != row["policy_revision_digest"]:
+                    return "policy_replaced"
+                if current_scope and row["scope_id"] and current_scope != row["scope_id"]:
                     return "policy_replaced"
                 # Independent stop remains (product pause) - do not clear it; but
                 # latch resume itself should still be able to clear the latch?

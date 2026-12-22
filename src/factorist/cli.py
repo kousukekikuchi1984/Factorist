@@ -200,6 +200,9 @@ def main(argv=None):
     repair_latch_parser.add_argument("--allowance-key", required=True)
     repair_latch_parser.add_argument("--window-key", required=True)
     repair_latch_parser.add_argument("--reason", required=True)
+    repair_latch_parser.add_argument("--policy-revision-digest", default=None)
+    repair_latch_parser.add_argument("--scope-id", default=None)
+    repair_latch_parser.add_argument("--period-key", default=None)
     for name in ("pause-product", "resume-product"):
         pause_parser = sub.add_parser(name, help=f"{name.split('-')[0]} admission for a product")
         pause_parser.add_argument("--command-id", required=True)
@@ -524,9 +527,16 @@ def main(argv=None):
                 actor, args.command_id, args.allowance_key, now, reason=args.reason
             )
         elif args.command == "repair-allowance-latch":
+            repair_payload = {"allowance_key": args.allowance_key, "window_key": args.window_key}
+            if getattr(args, "policy_revision_digest", None):
+                repair_payload["policy_revision_digest"] = args.policy_revision_digest
+            if getattr(args, "scope_id", None):
+                repair_payload["scope_id"] = args.scope_id
+            if getattr(args, "period_key", None):
+                repair_payload["period_key"] = args.period_key
             outcome = store.repair_allowance_latch(
                 actor, args.command_id,
-                {"allowance_key": args.allowance_key, "window_key": args.window_key},
+                repair_payload,
                 now, reason=args.reason,
             )
         elif args.command == "show-attempt":
