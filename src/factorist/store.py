@@ -6640,21 +6640,12 @@ class RequestStore:
             scope_id = payload.get("scope_id") or resolved["scope_id"]
             period_key = payload.get("period_key") or window_key
             product_id = row["product_id"] or resolved["product_id"]
-            if product_id and row["product_id"] is None:
-                # migrated legacy latch: fill missing product for scope/audit
-                if product_id not in actor.products:
-                    conn.execute("ROLLBACK")
-                    raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
-                conn.execute(
-                    "UPDATE allowance_latches SET product_id=? WHERE allowance_key=? AND window_key=? AND product_id IS NULL",
-                    (product_id, allowance_key, window_key),
-                )
-            elif product_id and product_id not in actor.products:
+            if isinstance(product_id, str) and product_id.strip() and product_id not in actor.products:
                 conn.execute("ROLLBACK")
                 raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
             # Fallback: latest approved plan for same product+allowance key.
             # If product is unknown (migrated NULL-product latch), search by
-            # allowance key across approved plans.
+            # allowance key across approved plans scoped to actor products.
             if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()) or not (isinstance(scope_id, str) and scope_id.strip()) or not (isinstance(product_id, str) and product_id.strip()):
                 if product_id:
                     plan_rows = conn.execute(
@@ -6665,6 +6656,7 @@ class RequestStore:
                     plan_rows = conn.execute(
                         "SELECT * FROM plans WHERE allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
                     ).fetchall()
+                candidates = []
                 for pr in plan_rows:
                     try:
                         status = self._plan_status(conn, pr)
@@ -6681,13 +6673,34 @@ class RequestStore:
                         continue
                     if not isinstance(pol, dict) or pol.get("allowance_key") != allowance_key:
                         continue
+                    plan_product = pr["product_id"] if "product_id" in pr.keys() else None
+                    if not (isinstance(plan_product, str) and plan_product.strip()):
+                        continue
+                    if plan_product not in actor.products:
+                        continue
+                    candidates.append((pr, pol, plan_product))
+                if len(candidates) > 1:
+                    candidate_products = {c[2] for c in candidates}
+                    candidate_digests = {c[0]["allowance_policy_digest"] for c in candidates}
+                    candidate_scopes = {c[1].get("scope_id") for c in candidates}
+                    if len(candidate_products) > 1 or len(candidate_digests) > 1 or len(candidate_scopes) > 1:
+                        conn.execute("ROLLBACK")
+                        raise _deny_now(AdmissionDenied(
+                            "latch repair origin is ambiguous across approved plans",
+                            reason="ambiguous_historical_latch",
+                        ))
+                if candidates:
+                    pr, pol, plan_product = candidates[0]
                     if not (isinstance(product_id, str) and product_id.strip()):
-                        product_id = pr["product_id"] if "product_id" in pr.keys() else product_id
+                        product_id = plan_product
                     if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()):
                         policy_revision_digest = pr["allowance_policy_digest"]
                     if not (isinstance(scope_id, str) and scope_id.strip()):
                         scope_id = pol.get("scope_id")
-                    break
+            # Enforce scope before writing any binding/latch mutation.
+            if isinstance(product_id, str) and product_id.strip() and product_id not in actor.products:
+                conn.execute("ROLLBACK")
+                raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
             binding = "bound_v1"
             if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()) or policy_revision_digest == "unresolved":
                 binding = None
@@ -6713,6 +6726,11 @@ class RequestStore:
                 self._fault_hook("before_commit")
                 conn.execute("COMMIT")
                 return {"allowance_key": allowance_key, "window_key": window_key, "repaired": False, "replayed": False, "sequence": sequence, "binding": None, "reason": "unverifiable_origin"}
+            if row["product_id"] is None:
+                conn.execute(
+                    "UPDATE allowance_latches SET product_id=? WHERE allowance_key=? AND window_key=? AND product_id IS NULL",
+                    (product_id, allowance_key, window_key),
+                )
             conn.execute(
                 "INSERT INTO allowance_latch_bindings (allowance_key, window_key, product_id, policy_revision_digest, scope_id, period_key, generation, binding, latched_at, latched_by) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "

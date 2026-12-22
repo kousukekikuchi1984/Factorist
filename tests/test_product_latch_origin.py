@@ -176,6 +176,38 @@ class LatchOriginTB06Test(AllowancePauseTest):
         self.assertEqual(self.store.latched_windows(KEY), set())
         self.assertEqual(self.fake.calls, before)
 
+    def test_repair_null_product_legacy_latch_does_not_bind_out_of_scope_plan(self):
+        # approved plan exists for a different product with same allowance key
+        self._amend_and_approve(self._policy(pause=True, warning=80))
+        # retarget the approved plan/policy to another product by direct synthetic setup
+        raw = sqlite3.connect(self.db)
+        raw.row_factory = sqlite3.Row
+        plan = dict(raw.execute("SELECT * FROM plans ORDER BY revision DESC LIMIT 1").fetchone())
+        pol = json.loads(plan["allowance_policy_json"])
+        pol["allowance_key"] = KEY
+        raw.execute("DROP TRIGGER IF EXISTS plans_no_update")
+        raw.execute("UPDATE plans SET product_id='other-product', allowance_policy_json=? WHERE plan_id=?", (json.dumps(pol), plan["plan_id"]))
+        raw.execute("INSERT INTO allowance_latches (allowance_key, window_key, product_id, latched_at, latched_by) VALUES (?, ?, NULL, ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.commit(); raw.close()
+        before = self.fake.calls
+        out = self.store.repair_allowance_latch(
+            self.actor("os:owner"), "cmd-tb06-repair-out-of-scope",
+            {"allowance_key": KEY, "window_key": WINDOW_KEY},
+            NOW, reason="manual audit")
+        # must not bind out-of-scope product; latch remains unbound legacy
+        self.assertFalse(out["repaired"])
+        self.assertEqual(out.get("binding"), None)
+        raw = sqlite3.connect(self.db)
+        raw.row_factory = sqlite3.Row
+        latch = dict(raw.execute("SELECT * FROM allowance_latches WHERE allowance_key=? AND window_key=?", (KEY, WINDOW_KEY)).fetchone())
+        binding = raw.execute("SELECT * FROM allowance_latch_bindings WHERE allowance_key=? AND window_key=?", (KEY, WINDOW_KEY)).fetchone()
+        raw.close()
+        self.assertIsNone(latch["product_id"])
+        self.assertTrue(binding is None or binding["binding"] is None)
+        self.assertEqual(self.fake.calls, before)
+        resumed = self.store.resume_allowance(self.actor("os:owner"), "cmd-tb06-resume-out-of-scope", KEY, NOW, reason="reviewed")
+        self.assertEqual(resumed["cleared"], [])
+
     def test_cli_repair_allowance_latch_binds_legacy_latch(self):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(max_bound=70)
