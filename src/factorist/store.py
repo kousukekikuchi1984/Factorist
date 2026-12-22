@@ -1023,6 +1023,7 @@ class RequestStore:
         self._migrate_plans_creator_column()
         self._migrate_plans_allowance_columns()
         self._migrate_allowance_latches_columns()
+        self._migrate_allowance_latch_bindings_table()
         self._migrate_plans_route_columns()
         self._migrate_attempts_columns()
         self._migrate_attempts_internal_calls()
@@ -1181,7 +1182,9 @@ class RequestStore:
             row[1]
             for row in self._conn.execute("PRAGMA table_info(allowance_latches)")
         }
-        if columns and "product_id" not in columns:
+        if not columns:
+            return
+        if "product_id" not in columns:
             try:
                 self._conn.execute(
                     "ALTER TABLE allowance_latches ADD COLUMN product_id TEXT"
@@ -1189,6 +1192,9 @@ class RequestStore:
             except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
+
+    def _migrate_allowance_latch_bindings_table(self):
+        self._ensure_latch_bindings_table()
 
     def _migrate_reconciliation_evidence_columns(self):
         columns = {
@@ -4619,6 +4625,11 @@ class RequestStore:
                         self._set_latch(
                             conn, latch_key, latch_window, actor, now_s,
                             product_id=payload.get("product_id"),
+                            policy_revision_digest=(reservation_spec.get("budget_digest") or reservation_spec.get("budget_revision_digest") or reservation_spec.get("policy_revision_digest")),
+                            scope_id=reservation_spec.get("scope_id"),
+                            period_key=latch_window,
+                            generation=0,
+                            binding="bound_v1",
                         )
                         conn.execute("COMMIT")
                         raise self._deny(
@@ -5354,6 +5365,11 @@ class RequestStore:
                             conn, latch_key, latch_window, actor,
                             format_time(now) if now is not None else row["updated_at"],
                             product_id=admission_row["product_id"] if admission_row else None,
+                            policy_revision_digest=(row["budget_digest"] if "budget_digest" in row.keys() else (row["policy_revision_digest"] if "policy_revision_digest" in row.keys() else None)),
+                            scope_id=(row["scope_id"] if "scope_id" in row.keys() else None),
+                            period_key=key,
+                            generation=0,
+                            binding="bound_v1",
                         )
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": window_projected}
@@ -5394,6 +5410,11 @@ class RequestStore:
                             conn, row["allowance_key"], row["window_key"], actor,
                             format_time(now) if now is not None else row["updated_at"],
                             product_id=admission_row["product_id"] if admission_row else None,
+                            policy_revision_digest=(row["budget_digest"] if "budget_digest" in row.keys() else (row["policy_revision_digest"] if "policy_revision_digest" in row.keys() else None)),
+                            scope_id=(row["scope_id"] if "scope_id" in row.keys() else None),
+                            period_key=row["window_key"],
+                            generation=0,
+                            binding="bound_v1",
                         )
                     conn.execute("COMMIT")
                     return {"outcome": "deny", "reason": "threshold_pause", "projected": projected}
@@ -6389,20 +6410,71 @@ class RequestStore:
         ).fetchone()
         return row is not None
 
-    def _set_latch(self, conn, allowance_key, window_key, actor, now_s, product_id=None):
+    def _ensure_latch_bindings_table(self, conn=None):
+        c = conn or self._conn
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS allowance_latch_bindings ("
+            " allowance_key TEXT NOT NULL,"
+            " window_key TEXT NOT NULL,"
+            " product_id TEXT,"
+            " policy_revision_digest TEXT,"
+            " scope_id TEXT,"
+            " period_key TEXT,"
+            " generation INTEGER,"
+            " binding TEXT,"
+            " latched_at TEXT NOT NULL,"
+            " latched_by TEXT NOT NULL,"
+            " PRIMARY KEY (allowance_key, window_key))"
+        )
+
+    def _set_latch(self, conn, allowance_key, window_key, actor, now_s, product_id=None,
+                   *, policy_revision_digest=None, scope_id=None, period_key=None,
+                   generation=None, binding=None):
         conn.execute(
             "INSERT INTO allowance_latches (allowance_key, window_key, product_id, latched_at, latched_by)"
             " VALUES (?, ?, ?, ?, ?) ON CONFLICT(allowance_key, window_key) DO NOTHING",
             (allowance_key, window_key, product_id, now_s, actor.principal_id),
         )
+        # TB06: record protected origin metadata in side table so legacy
+        # 5-column latch rows remain schema-compatible.
+        self._ensure_latch_bindings_table(conn)
+        if binding is None:
+            binding = "bound_v1"
+        if period_key is None:
+            period_key = window_key
+        if generation is None:
+            generation = 0
+        if policy_revision_digest is None:
+            # best-effort fallback: prefer an existing reservation's budget digest.
+            r = conn.execute(
+                "SELECT budget_digest FROM allowance_reservations WHERE allowance_key=? ORDER BY created_at DESC LIMIT 1",
+                (allowance_key,),
+            ).fetchone()
+            if r and r["budget_digest"]:
+                policy_revision_digest = r["budget_digest"]
+            else:
+                policy_revision_digest = "unresolved"
+        conn.execute(
+            "INSERT INTO allowance_latch_bindings ("
+            "allowance_key, window_key, product_id, policy_revision_digest, scope_id,"
+            " period_key, generation, binding, latched_at, latched_by)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(allowance_key, window_key) DO NOTHING",
+            (allowance_key, window_key, product_id, policy_revision_digest, scope_id,
+             period_key, generation, binding, now_s, actor.principal_id),
+        )
 
-    def latch_allowance_window(self, allowance_key, window_key, actor, now, product_id=None):
+    def latch_allowance_window(self, allowance_key, window_key, actor, now, product_id=None,
+                               *, policy_revision_digest=None, scope_id=None, period_key=None,
+                               generation=0, binding="bound_v1"):
         """Durably latch one (key, window) in its own transaction."""
         now_s = format_time(now)
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
-            self._set_latch(conn, allowance_key, window_key, actor, now_s, product_id=product_id)
+            self._set_latch(conn, allowance_key, window_key, actor, now_s, product_id=product_id,
+                            policy_revision_digest=policy_revision_digest, scope_id=scope_id,
+                            period_key=period_key, generation=generation, binding=binding)
             conn.execute("COMMIT")
         except BaseException:
             if conn.in_transaction:
@@ -6429,6 +6501,78 @@ class RequestStore:
                 (allowance_key,),
             ).fetchall()
         ]
+
+    def repair_allowance_latch(self, actor, command_id, payload, now, reason=None):
+        """Explicit audited repair path for legacy/unbound latch rows.
+
+        Records repair metadata in history. Never clears the latch,
+        never reauthorizes automatically, and never starts work.
+        A subsequent authorized resume is still required.
+        """
+        def _deny_now(exc):
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            return self._deny(actor, audit_id, now, exc)
+        try:
+            self._validate_command_id(command_id)
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            allowance_key = payload.get("allowance_key")
+            window_key = payload.get("window_key")
+            for name, value in (("allowance_key", allowance_key), ("window_key", window_key)):
+                if not isinstance(value, str) or not value.strip():
+                    raise InvalidPayload(f"{name} is required")
+            if not (isinstance(reason, str) and reason.strip()):
+                raise AdmissionDenied("latch repair requires an auditable reason", reason="latch_repair_reason_missing")
+            authorize(actor, "set_pause", None, now)
+        except StoreError as exc:
+            raise _deny_now(exc) from exc
+        digest = payload_digest(payload, 0)
+        now_s = format_time(now)
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            scoped_products = {
+                row["product_id"]
+                for row in conn.execute(
+                    "SELECT DISTINCT product_id FROM allowance_latches WHERE allowance_key = ? AND product_id IS NOT NULL",
+                    (allowance_key,),
+                ).fetchall()
+            }
+            for scoped in scoped_products:
+                if scoped not in actor.products:
+                    conn.execute("ROLLBACK")
+                    raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {scoped!r}"))
+            seen = self._command_replay(conn, actor, command_id, digest, now)
+            if seen is not None:
+                conn.execute("COMMIT")
+                return {"allowance_key": allowance_key, "window_key": window_key, "repaired": False, "replayed": True, "sequence": seen["outcome_sequence"]}
+            row = conn.execute(
+                "SELECT * FROM allowance_latches WHERE allowance_key=? AND window_key=?",
+                (allowance_key, window_key),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                raise _deny_now(NotFound("latch not found"))
+            # Record repair as audit/fact only; do not clear latch, do not resume, do not launch.
+            sequence = self._next_fact_seq(conn)
+            fact_sequence = self._append_fact(
+                conn, request_id=allowance_key, kind="allowance_latch_repair_recorded",
+                actor=actor, command_id=command_id, digest=digest, before=0, after=0,
+                reason=reason, now_s=now_s, entity_id=window_key,
+            )
+            if fact_sequence != sequence:
+                raise StoreError("internal latch repair sequence mismatch")
+            self._ledger_insert(conn, actor, command_id, digest, allowance_key, 0, sequence)
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"allowance_key": allowance_key, "window_key": window_key, "repaired": True, "replayed": False, "sequence": sequence}
+        except BaseException:
+            if conn.in_transaction:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+            raise
 
     def resume_allowance(self, actor, command_id, allowance_key, now, reason=None):
         """Clear latched pauses for one allowance key (owner-authorized).
@@ -6520,16 +6664,117 @@ class RequestStore:
                     reason=blocking,
                 ))
 
-            cleared = [
-                row["window_key"]
-                for row in conn.execute(
-                    "SELECT window_key FROM allowance_latches WHERE allowance_key = ? ORDER BY window_key",
-                    (allowance_key,),
+            self._ensure_latch_bindings_table(conn)
+            from .freshness import to_epoch as _to_epoch
+            rows = conn.execute(
+                "SELECT l.window_key, b.binding, b.policy_revision_digest, b.scope_id,"
+                " b.period_key, b.generation, l.product_id"
+                " FROM allowance_latches l"
+                " LEFT JOIN allowance_latch_bindings b"
+                "   ON b.allowance_key = l.allowance_key AND b.window_key = l.window_key"
+                " WHERE l.allowance_key = ? ORDER BY l.window_key",
+                (allowance_key,),
+            ).fetchall()
+            # TB06: unbound/legacy latches (missing origin binding metadata)
+            # are preserved and never auto-cleared/re-authorized.
+            def _bound(row):
+                b = row["binding"]
+                if b is None:
+                    return False
+                # Verifiable only when required origin metadata is present.
+                if b != "bound_v1":
+                    return False
+                for field in ("period_key", "product_id"):
+                    v = row[field]
+                    if not isinstance(v, str) or not v.strip():
+                        return False
+                # policy revision/pool-scope metadata must be present when recorded;
+                # legacy/unrecorded metadata is treated as unbound.
+                pr = row["policy_revision_digest"]
+                if not isinstance(pr, str) or not pr.strip():
+                    return False
+                gen = row["generation"]
+                if not isinstance(gen, int) or isinstance(gen, bool) or gen < 0:
+                    return False
+                return True
+
+            def _latch_origin_problem(row):
+                # Returns stable reason when a bound-looking row cannot be
+                # safely cleared under current authoritative state.
+                if row["binding"] is None:
+                    return "unbound_legacy_latch"
+                if not _bound(row):
+                    return "unbound_legacy_latch"
+                # Period/window must still be current for this latch origin.
+                period = row["period_key"]
+                if period != row["window_key"]:
+                    return "ambiguous_historical_latch"
+                # Parse start:end window keys (fixed/rolling). Other keys
+                # (e.g. fixed_request_count) have no time bounds here.
+                if isinstance(period, str) and ":" in period:
+                    parts = period.split(":")
+                    if len(parts) == 2:
+                        try:
+                            start, end = int(parts[0]), int(parts[1])
+                        except ValueError:
+                            start = end = None
+                        if start is not None and end is not None:
+                            epoch_now = _to_epoch(now)
+                            if epoch_now is not None and not (start <= epoch_now < end):
+                                return "window_expired"
+                # Stale/replayed generation: keep only the latest bound generation
+                # for this allowance/window.
+                latest = conn.execute(
+                    "SELECT MAX(generation) AS g FROM allowance_latch_bindings"
+                    " WHERE allowance_key=? AND window_key=? AND binding IS NOT NULL",
+                    (allowance_key, row["window_key"]),
+                ).fetchone()
+                if latest and latest["g"] is not None and row["generation"] != latest["g"]:
+                    return "stale_latch_generation"
+                # Policy replacement / ambiguity: any outstanding/retained
+                # reservation for same allowance+window must agree on origin.
+                res_rows = conn.execute(
+                    "SELECT budget_digest FROM allowance_reservations"
+                    " WHERE allowance_key=? AND window_key=? AND state IN ('outstanding','retained_unknown')",
+                    (allowance_key, row["window_key"]),
                 ).fetchall()
-            ]
-            conn.execute(
-                "DELETE FROM allowance_latches WHERE allowance_key = ?", (allowance_key,)
-            )
+                if res_rows:
+                    digests = {r["budget_digest"] for r in res_rows if r["budget_digest"] is not None}
+                    if len(digests) > 1:
+                        return "ambiguous_historical_latch"
+                    if digests:
+                        digest = next(iter(digests))
+                        # If binding recorded a budget/policy revision, it must match.
+                        if row["policy_revision_digest"] and digest != row["policy_revision_digest"]:
+                            return "policy_replaced"
+                # Independent stop remains (product pause) - do not clear it; but
+                # latch resume itself should still be able to clear the latch?
+                # AC3 says "independent stops... Preserve history"; independent
+                # product pauses are preserved because resume never touches pauses.
+                return None
+
+            cleared = []
+            preserved = []
+            for row in rows:
+                if not _bound(row):
+                    preserved.append({"window_key": row["window_key"], "reason": "unbound_legacy_latch"})
+                    continue
+                problem = _latch_origin_problem(row)
+                if problem is None:
+                    cleared.append(row["window_key"])
+                else:
+                    preserved.append({"window_key": row["window_key"], "reason": problem})
+            if cleared:
+                marks = ",".join("?" for _ in cleared)
+                params = [allowance_key, *cleared]
+                conn.execute(
+                    f"DELETE FROM allowance_latch_bindings WHERE allowance_key = ? AND window_key IN ({marks})",
+                    params,
+                )
+                conn.execute(
+                    f"DELETE FROM allowance_latches WHERE allowance_key = ? AND window_key IN ({marks})",
+                    params,
+                )
             sequence = self._next_fact_seq(conn)
             fact_sequence = self._append_fact(
                 conn, request_id=allowance_key, kind="allowance_resumed",
@@ -6544,6 +6789,7 @@ class RequestStore:
             return {
                 "allowance_key": allowance_key,
                 "cleared": cleared,
+                "preserved": preserved,
                 "sequence": sequence,
                 "replayed": False,
             }

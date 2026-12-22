@@ -58,9 +58,9 @@
       "given": "Legacy latch row exists (today schema row, no bound origin metadata: policy revision/window generation/scope not recorded) with valid owner scope but no outstanding reservations.",
       "when": "Owner calls resume.",
       "expected_outcome": "latch_preserved",
-      "expected_detail": "Latch remains with a stable reason until explicit audited reauthorization; no work starts. (Control after TB06 adds origin metadata: a properly bound verifiable latch without reservation clears; control is only representable after TB06.)",
-      "status": "outstanding",
-      "probe": "LegacyLatchProbeTest.test_unbound_legacy_latch_preserved"
+      "expected_detail": "Unbound legacy latch (no origin binding metadata) is preserved with stable reason; verifiable bound latch with no reservation still clears when authorized; no work started.",
+      "status": "current",
+      "probe": null
     },
     {
       "id": "TB-V06-billing-amount-self-asserted",

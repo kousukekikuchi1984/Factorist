@@ -66,7 +66,12 @@ class ResumeDispatchTest(AllowancePauseTest):
 
     def _insert_latch(self):
         raw = sqlite3.connect(self.db)
+        raw.row_factory = sqlite3.Row
+        row = raw.execute("SELECT budget_digest FROM allowance_reservations WHERE allowance_key=? ORDER BY created_at DESC LIMIT 1", (KEY,)).fetchone()
+        digest = row["budget_digest"] if row and row["budget_digest"] else "digest:test"
         raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'olga')", (KEY, WINDOW_KEY, NOW))
+        raw.execute("CREATE TABLE IF NOT EXISTS allowance_latch_bindings (allowance_key TEXT NOT NULL, window_key TEXT NOT NULL, product_id TEXT, policy_revision_digest TEXT, scope_id TEXT, period_key TEXT, generation INTEGER, binding TEXT, latched_at TEXT NOT NULL, latched_by TEXT NOT NULL, PRIMARY KEY (allowance_key, window_key))")
+        raw.execute("INSERT OR IGNORE INTO allowance_latch_bindings VALUES (?, ?, 'factorist', ?, 'scope:factorist', ?, 0, 'bound_v1', ?, 'olga')", (KEY, WINDOW_KEY, digest, WINDOW_KEY, NOW))
         raw.commit()
         raw.close()
 
@@ -251,14 +256,18 @@ class ResumeDispatchTest(AllowancePauseTest):
         self.assertEqual(reopened.latched_windows(KEY), set())
 
     def test_resume_allowed_without_outstanding_reservation_but_no_work_started(self):
-        # latch exists, valid authority/scope, no outstanding reservation
+        # TB06: verifiable (bound) latch exists, valid authority/scope,
+        # no outstanding reservation -> clears; no work started.
         raw = sqlite3.connect(self.db)
         raw.execute("INSERT INTO allowance_latches VALUES (?, ?, 'factorist', ?, 'owner')", (KEY, WINDOW_KEY, NOW))
+        raw.execute("CREATE TABLE IF NOT EXISTS allowance_latch_bindings (allowance_key TEXT NOT NULL, window_key TEXT NOT NULL, product_id TEXT, policy_revision_digest TEXT, scope_id TEXT, period_key TEXT, generation INTEGER, binding TEXT, latched_at TEXT NOT NULL, latched_by TEXT NOT NULL, PRIMARY KEY (allowance_key, window_key))")
+        raw.execute("INSERT OR IGNORE INTO allowance_latch_bindings VALUES (?, ?, 'factorist', 'digest:test', 'scope:factorist', ?, 0, 'bound_v1', ?, 'owner')", (KEY, WINDOW_KEY, WINDOW_KEY, NOW))
         raw.commit(); raw.close()
         before = self.fake.calls
         out = self.store.resume_allowance(self.actor("os:owner"), "cmd-ac06-no-outstanding", KEY, NOW, reason="reviewed")
         self.assertFalse(out["replayed"])
         self.assertEqual(out["cleared"], [WINDOW_KEY])
+        self.assertEqual(out.get("preserved", []), [])
         self.assertEqual(self.store.latched_windows(KEY), set())
         self.assertEqual(self.fake.calls, before)
 

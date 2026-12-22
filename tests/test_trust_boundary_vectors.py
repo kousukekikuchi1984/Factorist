@@ -217,17 +217,11 @@ class CoversAllFlagProbeTest(unittest.TestCase):
 
 
 class LegacyLatchProbeTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_unbound_legacy_latch_preserved(self):
         # TB06 (#173): a legacy latch row (present in today's schema,
-        # no bound origin metadata such as policy revision/window
-        # generation/scope because TB06 has not added them yet) must be
-        # preserved by resume, not cleared. Today resume clears it.
-        # Note: existing product test
-        # test_resume_allowed_without_outstanding_reservation_but_no_work_started
-        # passes today (clears a latch row with no outstanding reservation);
-        # TB06 will distinguish bound-vs-unbound origin metadata so that a
-        # bound latch still clears but an unbound/legacy latch is preserved.
+        # no bound origin metadata) must be preserved by resume, not
+        # cleared. A verifiable (bound) latch with no reservation
+        # still clears when authorized (see resume dispatch tests).
         from test_product_resume_dispatch import ResumeDispatchTest
         t = ResumeDispatchTest("test_resume_allowed_without_outstanding_reservation_but_no_work_started")
         t.setUp()
