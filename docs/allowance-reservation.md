@@ -80,6 +80,27 @@ dispatch boundary, and the hard cap always applies. Latches survive
 restart and serialize against competing admissions through the same
 transactions.
 
+**TB06 (#173) origin binding and legacy-latch handling:** new latches
+record protected origin metadata in `allowance_latch_bindings`
+(binding marker, allowance-policy revision digest, scope/pool context,
+product, period key, generation) while keeping the legacy
+`allowance_latches` 5-column row shape compatible. Latches without
+verifiable policy revision/scope origin metadata are not marked bound.
+Resume clears only bound latches whose origin metadata is present and
+consistent with current authoritative state (period still valid, no
+stale generation, no allowance-policy replacement or ambiguous
+outstanding reservation context). Unbound legacy latch rows (no
+verifiable origin binding) are preserved with stable reason
+`unbound_legacy_latch` and are never auto-cleared or
+auto-reauthorized. A verifiable bound latch with no outstanding
+reservation may still clear when authorized; resume never starts work
+and preserves independent stops. An explicit audited repair path
+(`repair-allowance-latch` / `repair_allowance_latch`, `set_pause`
+authority + reason) records repair history/fact and may bind verified
+origin metadata for a subsequent authorized resume; it does not clear
+the latch, does not reauthorize automatically, and does not launch
+work.
+
 ## Thresholds (configurable, exact boundaries)
 
 Policy: warning threshold `W` and hard limit `H`, integers with
