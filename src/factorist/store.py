@@ -6653,11 +6653,18 @@ class RequestStore:
                 conn.execute("ROLLBACK")
                 raise _deny_now(Forbidden(f"grant {actor.grant_id} is not scoped to product {product_id!r}"))
             # Fallback: latest approved plan for same product+allowance key.
-            if (not isinstance(policy_revision_digest, str) or not policy_revision_digest.strip() or not isinstance(scope_id, str) or not scope_id.strip()) and product_id:
-                plan_rows = conn.execute(
-                    "SELECT * FROM plans WHERE product_id = ? AND allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
-                    (product_id,),
-                ).fetchall()
+            # If product is unknown (migrated NULL-product latch), search by
+            # allowance key across approved plans.
+            if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()) or not (isinstance(scope_id, str) and scope_id.strip()) or not (isinstance(product_id, str) and product_id.strip()):
+                if product_id:
+                    plan_rows = conn.execute(
+                        "SELECT * FROM plans WHERE product_id = ? AND allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
+                        (product_id,),
+                    ).fetchall()
+                else:
+                    plan_rows = conn.execute(
+                        "SELECT * FROM plans WHERE allowance_policy_digest IS NOT NULL ORDER BY revision DESC",
+                    ).fetchall()
                 for pr in plan_rows:
                     try:
                         status = self._plan_status(conn, pr)
@@ -6674,6 +6681,8 @@ class RequestStore:
                         continue
                     if not isinstance(pol, dict) or pol.get("allowance_key") != allowance_key:
                         continue
+                    if not (isinstance(product_id, str) and product_id.strip()):
+                        product_id = pr["product_id"] if "product_id" in pr.keys() else product_id
                     if not (isinstance(policy_revision_digest, str) and policy_revision_digest.strip()):
                         policy_revision_digest = pr["allowance_policy_digest"]
                     if not (isinstance(scope_id, str) and scope_id.strip()):
@@ -6686,6 +6695,9 @@ class RequestStore:
             if not (isinstance(scope_id, str) and scope_id.strip()):
                 binding = None
                 scope_id = None
+            if not (isinstance(product_id, str) and product_id.strip()):
+                binding = None
+                product_id = None
             generation = 0 if binding == "bound_v1" else None
             sequence = self._next_fact_seq(conn)
             if binding != "bound_v1":
@@ -6780,6 +6792,13 @@ class RequestStore:
                     "SELECT DISTINCT a.product_id FROM allowance_reservations r"
                     " JOIN admissions a ON a.admission_id = r.admission_id"
                     " WHERE r.allowance_key = ?",
+                    (allowance_key,),
+                ).fetchall()
+            } | {
+                row["product_id"]
+                for row in conn.execute(
+                    "SELECT DISTINCT product_id FROM allowance_latch_bindings"
+                    " WHERE allowance_key = ? AND product_id IS NOT NULL",
                     (allowance_key,),
                 ).fetchall()
             }
