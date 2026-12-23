@@ -223,6 +223,24 @@ posts a second charge. Pre-AC09 corrections without registered
 proof fail closed at evaluation until superseded by a proven
 correction.
 
+**P12-TB09 (#176) replacement-row binding:** for externally sourced
+kinds the corrected effective fields must additionally match an
+independently captured replacement row (host resolver, captured at
+correction record time into `resolved_facts` alongside the
+registered-source proof). The registered document digest alone is
+never sufficient for a corrected amount: with identical original
+and source digests in fresh stores, a replacement row supporting
+amount 1 accepts a correction to 1 and rejects a correction to 7
+(`external_source_mismatch:billing_line`), as it does changed
+time/unit/model corrections; with no replacement row the corrected
+record stays `external_source_unresolved:<kind>`. Legacy
+corrections without registered proof, and corrections whose
+replacement row is absent, fail closed at evaluation and before
+settlement; post-settlement corrections surface as
+`settled_correction_pending_disposition` with the original settled
+amount preserved (no second charge, no implicit acceptance).
+History remains append-only across restart and stale replay.
+
 ## Observed-consumption settlement (P12-RM09)
 
 Failed or held work can still carry trustworthy measured billing

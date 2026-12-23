@@ -5982,6 +5982,33 @@ class RequestStore:
             raise self._deny(actor, audit_id, now, exc) from exc
         digest = payload_digest(payload, 0)
         now_s = format_time(now)
+        # P12-TB09: for external kinds, resolve the independent
+        # replacement row before the write lock. The registered-source
+        # proof (checked in-tx) attests the document; the resolver row
+        # attests the corrected field values themselves. A correction
+        # whose fields disagree with the replacement row stays
+        # unresolved at evaluation (external_source_mismatch).
+        _corr_resolved = None
+        _corr_original = self._conn.execute(
+            "SELECT * FROM reconciliation_evidence WHERE evidence_id = ?", (evidence_id,)
+        ).fetchone()
+        if _corr_original is not None and _corr_original["kind"] in self._EXTERNAL_EVIDENCE_KINDS:
+            _corr_attempt = self._conn.execute(
+                "SELECT product_id FROM attempts WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if _corr_attempt is not None:
+                try:
+                    authorize(actor, "record_observation", _corr_attempt["product_id"], now)
+                except StoreError as exc:
+                    raise self._deny(actor, command_id, now, exc) from exc
+                _candidate = self.resolve_evidence_fact(
+                    kind=_corr_original["kind"],
+                    scope={"product_id": _corr_attempt["product_id"], "attempt_id": attempt_id},
+                    reference={"source_id": _corr_original["record_id"]}, now=now)
+                if _candidate.get("status") == "resolved" and isinstance(_candidate.get("fields"), dict):
+                    if _candidate.get("normalized_row_digest") == hashlib.sha256(
+                            canonical_json(_candidate["fields"]).encode("utf-8")).hexdigest():
+                        _corr_resolved = _candidate
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -6140,6 +6167,9 @@ class RequestStore:
                 entity_id=correction_id,
             )
             self._ledger_insert(conn, actor, command_id, digest, attempt_row["request_id"], new_version, sequence)
+            self._capture_external_fact(
+                conn, actor, attempt_id, _product_id, original["kind"],
+                _corr_resolved, now_s)
             self._fault_hook("before_commit")
             conn.execute("COMMIT")
             return {**values, "replayed": False}
@@ -6356,17 +6386,15 @@ class RequestStore:
         # and claimed IDs alone never match; a missing capture is
         # unresolved and a field disagreement is a mismatch. Either
         # way nothing settles and the reservation is preserved.
-        _corrected_chains = {c.get("evidence_id") for c in _corrections}
         for kind in self._EXTERNAL_EVIDENCE_KINDS:
             rec = first(kind)
             if rec is None:
                 continue
-            if rec.get("evidence_id") in _corrected_chains:
-                # Audited correction supersedes the original row; its
-                # registered-source proof is evaluated separately
-                # (correction_proof_invalid) and TB09 binds the
-                # replacement row. Never settle on the stale capture.
-                continue
+            # P12-TB09: corrected external records are compared
+            # exactly against a captured replacement row for their
+            # effective fields; the registered-source proof alone
+            # (correction_proof_invalid evaluated below) is never
+            # sufficient to settle a corrected amount/field.
             captures = conn.execute(
                 "SELECT * FROM resolved_facts WHERE kind = ? AND source_authority = ? AND source_id = ?",
                 (kind, self._EVIDENCE_SOURCES.get(kind), rec.get("record_id")),

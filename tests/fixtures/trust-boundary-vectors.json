@@ -82,8 +82,8 @@
       "given": "Billing evidence corrected to amount 7 with a registered-source label but no independently verified replacement row supporting 7 (original row supports 3).",
       "when": "Evaluation runs on the corrected chain.",
       "expected_outcome": "unresolved",
-      "expected_detail": "Accept 3 (row-supported) and reject 7; no independent replacement-row proof for 7 means no match.",
-      "status": "outstanding",
+      "expected_detail": "Only the independently captured replacement row value may match; a correction to an unsupported amount stays unresolved (external_source_unresolved:billing_line) with the reservation outstanding. Verified by the non-circular CorrectionAmountProbeTest (TB09, #176).",
+      "status": "current",
       "probe": "CorrectionAmountProbeTest.test_unverified_correction_amount_unresolved"
     },
     {
