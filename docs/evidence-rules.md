@@ -201,7 +201,8 @@ tests):
   account observation fields. See
   [model identity verdicts](model-identity-verdict.md).
 - **D5 — No external launch/billing keys in the schema (closed
-  by P12-R; tightened by P12-RM08).** Reconciliation to provider
+  by P12-R; tightened by P12-RM08; source contents verified by
+  P12-TB08).** Reconciliation to provider
   records was procedural (operator-kept mapping outside Git). The
   one-to-one join across all seven records — join keys, orphan/
   duplicate/window/scope/delay handling, reservation preservation,

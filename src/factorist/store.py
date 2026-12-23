@@ -5469,6 +5469,18 @@ class RequestStore:
         "currency", "usage_scope", "status", "unit", "claimed_attempt_id",
         "source",
     )
+    # P12-TB08: externally-sourced kinds whose decision-bearing
+    # fields must additionally agree with an independently captured
+    # host-resolver row (resolved_facts). Caller-supplied source
+    # tokens/claimed IDs alone can never match for these kinds.
+    _EXTERNAL_EVIDENCE_KINDS = ("external_launch", "billing_line")
+    _EXTERNAL_DECISION_FIELDS = {
+        "external_launch": ("selector", "account", "started_at", "ended_at"),
+        "billing_line": (
+            "amount", "currency", "unit", "account", "model", "status",
+            "usage_scope", "window_start", "window_end", "reported_at",
+        ),
+    }
 
     def resolve_evidence_fact(self, *, kind, scope, reference, now):
         """Read-only host-resolver lookup. Default unavailable."""
@@ -5669,6 +5681,42 @@ class RequestStore:
                     pass
             raise
 
+    def _capture_external_fact(self, conn, actor, attempt_id, product_id, kind, resolved, now_s):
+        """Durably capture one resolved external fact (idempotent by identity)."""
+        if resolved is None:
+            return
+        try:
+            observed_s = format_time(resolved["observed_at"])
+        except Exception:
+            return
+        existing = conn.execute(
+            """SELECT * FROM resolved_facts
+               WHERE product_id=? AND kind=? AND source_authority=? AND source_id=? AND source_revision=?
+                 AND source_content_digest=? AND row_locator=? AND normalized_row_digest=?""",
+            (product_id, kind, resolved["source_authority"], resolved["source_id"],
+             resolved["source_revision"], resolved["source_content_digest"],
+             resolved["row_locator"], resolved["normalized_row_digest"]),
+        ).fetchone()
+        if existing is not None:
+            return
+        next_id = conn.execute(
+            "SELECT COALESCE(MAX(CAST(substr(fact_id, 6) AS INTEGER)), 0) + 1 FROM resolved_facts"
+        ).fetchone()[0]
+        subject = {"attempt_id": attempt_id, "product_id": product_id}
+        scope = {"product_id": product_id, "attempt_id": attempt_id}
+        conn.execute(
+            "INSERT INTO resolved_facts (fact_id, product_id, kind, subject_json, scope_json, "
+            "source_authority, source_id, source_revision, source_content_digest, row_locator, "
+            "normalized_row_digest, observed_at, fields_json, resolver_id, resolved_at, "
+            "captured_by, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (f"fact-{next_id}", product_id, kind, canonical_json(subject),
+             canonical_json(scope), resolved["source_authority"], resolved["source_id"],
+             resolved["source_revision"], resolved["source_content_digest"],
+             resolved["row_locator"], resolved["normalized_row_digest"], observed_s,
+             canonical_json(resolved["fields"]), resolved.get("resolver_id", ""),
+             format_time(resolved.get("resolved_at", now_s)), actor.principal_id, now_s),
+        )
+
     def record_reconciliation_evidence(self, actor, command_id, payload, now, reason=None):
         try:
             self._validate_command_id(command_id)
@@ -5717,6 +5765,30 @@ class RequestStore:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
         now_s = format_time(now)
+        # P12-TB08: resolve external kinds against the host resolver
+        # BEFORE taking the write lock (in-memory host lookup here;
+        # production resolvers must stay read-only lookups). Failure
+        # to resolve never blocks evidence collection: the record is
+        # stored, but evaluation stays unresolved without a capture.
+        _external_resolved = None
+        _external_product = None
+        if kind in self._EXTERNAL_EVIDENCE_KINDS:
+            _pre = self._conn.execute(
+                "SELECT product_id FROM attempts WHERE attempt_id = ?", (attempt_id,)
+            ).fetchone()
+            if _pre is not None:
+                _external_product = _pre["product_id"]
+                _scope = {"product_id": _external_product, "attempt_id": attempt_id}
+                _candidate = self.resolve_evidence_fact(
+                    kind=kind, scope=_scope,
+                    reference={"source_id": record_id}, now=now)
+                if _candidate.get("status") == "resolved" and isinstance(_candidate.get("fields"), dict):
+                    _digest_ok = (
+                        _candidate.get("normalized_row_digest")
+                        == hashlib.sha256(canonical_json(_candidate["fields"]).encode("utf-8")).hexdigest()
+                    )
+                    if _digest_ok:
+                        _external_resolved = _candidate
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -5762,6 +5834,9 @@ class RequestStore:
                             reason="evidence_conflict",
                         ),
                     )
+                self._capture_external_fact(
+                    conn, actor, attempt_id, attempt["product_id"], kind,
+                    _external_resolved, now_s)
                 conn.execute("COMMIT")
                 return {**dict(existing), "replayed": True}
             next_ev = conn.execute(
@@ -5786,6 +5861,9 @@ class RequestStore:
                 f"INSERT INTO reconciliation_evidence ({columns}) VALUES ({placeholders})",
                 tuple(values.values()),
             )
+            self._capture_external_fact(
+                conn, actor, attempt_id, attempt["product_id"], kind,
+                _external_resolved, now_s)
             conn.execute("COMMIT")
             return {**values, "replayed": False}
         except BaseException:
@@ -6250,6 +6328,51 @@ class RequestStore:
                 "SELECT unit, state, updated_at FROM allowance_reservations WHERE admission_id = ?",
                 (attempt["admission_id"],),
             ).fetchone()
+        # P12-TB08: external kinds must agree with an independently
+        # captured host-resolver row for this attempt. Source text
+        # and claimed IDs alone never match; a missing capture is
+        # unresolved and a field disagreement is a mismatch. Either
+        # way nothing settles and the reservation is preserved.
+        _corrected_chains = {c.get("evidence_id") for c in _corrections}
+        for kind in self._EXTERNAL_EVIDENCE_KINDS:
+            rec = first(kind)
+            if rec is None:
+                continue
+            if rec.get("evidence_id") in _corrected_chains:
+                # Audited correction supersedes the original row; its
+                # registered-source proof is evaluated separately
+                # (correction_proof_invalid) and TB09 binds the
+                # replacement row. Never settle on the stale capture.
+                continue
+            captures = conn.execute(
+                "SELECT * FROM resolved_facts WHERE kind = ? AND source_authority = ? AND source_id = ?",
+                (kind, self._EVIDENCE_SOURCES.get(kind), rec.get("record_id")),
+            ).fetchall()
+            attempt_captures = []
+            for cap in captures:
+                try:
+                    subject = json.loads(cap["subject_json"] or "{}")
+                except Exception:
+                    subject = {}
+                if subject.get("attempt_id") == attempt_id:
+                    attempt_captures.append(cap)
+            if not attempt_captures:
+                reasons.append(f"external_source_unresolved:{kind}")
+                continue
+            decision_fields = self._EXTERNAL_DECISION_FIELDS[kind]
+            matched = False
+            for cap in attempt_captures:
+                try:
+                    fields = json.loads(cap["fields_json"] or "{}")
+                except Exception:
+                    fields = {}
+                if not isinstance(fields, dict):
+                    continue
+                if all(f in fields and fields.get(f) == rec.get(f) for f in decision_fields):
+                    matched = True
+                    break
+            if not matched:
+                reasons.append(f"external_source_mismatch:{kind}")
         # P12-AC09: a corrected chain is eligible only when its
         # latest correction carries a verified registered-source
         # proof (pinned revision re-checked against the registry).
