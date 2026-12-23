@@ -59,11 +59,12 @@ def _cells(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+from tb_audit import run_case_strict
+
+
 def _run_case(cls, method):
-    case = cls(method)
-    result = unittest.TestResult()
-    case.run(result)
-    assert result.wasSuccessful(), (result.failures, result.errors)
+    # TB13 (AST-TB-03): strict execution required (no skip/xfail/zero-run).
+    return run_case_strict(cls, method)
 
 
 class TB11AuditTest(unittest.TestCase):
@@ -196,16 +197,31 @@ class TB11AuditTest(unittest.TestCase):
             HandoffScopedEvidenceTest,
             "test_fresh_reader_answers_both_questions_from_mcp_only")
 
-    def test_authority_separation_suites_present(self):
-        loader = unittest.TestLoader()
-        for module_name, minimum in (
-            ("test_product_handoff_evaluation", 1),
-            ("test_product_handoff_grants", 1),
-            ("test_product_handoff_approval", 1),
-        ):
-            module = importlib.import_module(module_name)
-            suite = loader.loadTestsFromModule(module)
-            self.assertGreaterEqual(suite.countTestCases(), minimum, module_name)
+    def test_authority_separation_behavioral_evidence(self):
+        # TB13 (AST-TB-05): suite-size is insufficient; execute specific
+        # behavioral cases proving separated authorities.
+        from test_product_handoff_approval import HandoffApprovalTest
+        from test_product_handoff_evaluation import HandoffEvaluationExpiryTest
+        from test_product_handoff_grants import HandoffGrantTest
+        from test_product_handoff_mcp import HandoffMcpTest
+
+        # separate owner approval (bound to snapshot) and denial before grant
+        _run_case(HandoffApprovalTest, "test_owner_preview_and_approve_binds_exact_snapshot")
+        _run_case(HandoffGrantTest, "test_timeline_approval_alone_denies_then_grant_allows")
+        # scoped read allowed only with grant; wrong-scope denied
+        _run_case(HandoffMcpTest, "test_cross_work_snapshot_denied")
+        # expiry / revocation / evaluation completion
+        _run_case(HandoffGrantTest, "test_exact_expiry_denies")
+        _run_case(HandoffGrantTest, "test_revocation_and_fresh_authorization_for_regrant")
+        _run_case(HandoffGrantTest, "test_evaluation_completion_ends_access")
+        # implementation authority expiry/revocation separate from read; artifact
+        # acceptance alone neither grants read nor terminates valid read
+        _run_case(
+            HandoffEvaluationExpiryTest,
+            "test_accepted_artifact_and_expired_implementation_rights_still_readable_until_evaluation_ends",
+        )
+        # replay / wrong-scope controls
+        _run_case(HandoffApprovalTest, "test_replay_and_conflicting_replay")
 
 
 if __name__ == "__main__":
