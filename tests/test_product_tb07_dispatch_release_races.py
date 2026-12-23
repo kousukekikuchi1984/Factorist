@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.execution import ExecutionService  # noqa: E402
 from factorist.store import (  # noqa: E402
-    AdmissionDenied,
+    GrantExpired,
     PrerequisiteMissing,
     RequestStore,
     load_mapping,
@@ -123,9 +123,11 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             if attempt_id:
                 r = conn.execute(
                     "SELECT state, disposition, launch_state, invocation_state, "
-                    "internal_calls, internal_sends FROM attempts WHERE attempt_id=?",
+                    "internal_calls, internal_sends, hold_reasons_json FROM attempts WHERE attempt_id=?",
                     (attempt_id,)).fetchone()
                 attempt = dict(r) if r else None
+                if attempt is not None:
+                    attempt["hold_reasons"] = json.loads(attempt.pop("hold_reasons_json") or "[]")
             reservation = None
             if admission_id:
                 r = conn.execute(
@@ -153,7 +155,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
 
     def _assert_final_state(self, attempt_id, admission_id, *, attempt=None,
                             reservation_state=None, latched=None, generation="skip",
-                            slot_admission_id="skip", fake_calls=None):
+                            slot_admission_id="skip", fake_calls=None,
+                            hold_reasons="skip", expected_balances=None):
         first = self._snapshot(attempt_id, admission_id)
         second = self._snapshot(attempt_id, admission_id)
         self.assertEqual(first, second, "state must be stable after a second reopen")
@@ -171,6 +174,10 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             self.assertEqual(first["slot_admission_id"], slot_admission_id)
         if fake_calls is not None:
             self.assertEqual(self.fake.calls, fake_calls)
+        if hold_reasons != "skip":
+            self.assertEqual(first["attempt"]["hold_reasons"], hold_reasons)
+        if expected_balances is not None:
+            self.assertEqual(first["balances"], expected_balances)
         return first
 
     @staticmethod
@@ -192,6 +199,12 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         self.assertFalse(thread.is_alive(), "worker thread did not finish")
         return box
 
+    @staticmethod
+    def _released_balances(before, max_bound):
+        expected = dict(before)
+        expected["outstanding"] = before["outstanding"] - max_bound
+        return expected
+
     def _admit_pause(self, command_id="cmd-tb07-admit", operation_id="op-tb07-1", max_bound=70):
         self._amend_and_approve(self._policy(pause=True, warning=80))
         admitted = self._admit(command_id=command_id, operation_id=operation_id, max_bound=max_bound)
@@ -204,6 +217,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         admitted = self._admit_pause()
         self._insert_latch()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_commit")
 
         def do_resume():
@@ -241,11 +255,13 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "confirmed", "invocation_state": "confirmed",
                      "internal_calls": 1, "internal_sends": 1},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before + 1)
+            slot_admission_id=admitted["admission_id"], fake_calls=before + 1,
+            hold_reasons=[], expected_balances=balances_before)
 
     def test_ac1_dispatch_decides_before_resume(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_dispatch_decision")
 
         def do_dispatch():
@@ -276,11 +292,13 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before)
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=["threshold_pause_latched"], expected_balances=balances_before)
 
     def test_ac1_pause_during_preparation_barrier(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_dispatch_decision")
 
         def do_dispatch():
@@ -305,7 +323,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "held", "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[WINDOW_KEY], generation=0,
-            fake_calls=before)
+            fake_calls=before, hold_reasons=["threshold_pause_latched"],
+            expected_balances=balances_before)
 
     def test_ac1_overrun_during_preparation_barrier(self):
         admitted = self._admit_pause()
@@ -353,7 +372,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "held", "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            fake_calls=before)
+            fake_calls=before, hold_reasons=["insufficient_capacity"],
+            expected_balances=balances_after_overrun)
         self.assertEqual(snap["balances"], balances_after_overrun)
 
     # --- AC1/AC2: no-start release races (competing releases, expiry, late marker) ---
@@ -401,6 +421,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         admitted, attempt = self._prepare_no_launch_candidate()
         self._candidate_attempt_id = attempt["attempt_id"]
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_commit")
         t_a, box_a = self._reconcile_thread("cmd-tb07-release-a", hook=hook)
         hook.arrived.wait(timeout=10)  # release A inside its tx, before commit
@@ -411,14 +432,17 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         self.assertNotIn("error", box_a, box_a)
         self.assertEqual(box_a["value"]["disposition"], "never_started")
         self.assertIn("error", box_b, box_b)
-        self.assertEqual(type(box_b["error"]).__name__, "PrerequisiteMissing", box_b)
+        self.assertIn(type(box_b["error"]).__name__,
+                      ("PrerequisiteMissing", "InvalidPayload"), box_b)
+        self.assertIn("already_reconciled", str(box_b["error"]) + str(getattr(box_b["error"], "fields", {})), box_b)
         snap = self._assert_final_state(
             attempt["attempt_id"], admitted["admission_id"],
             attempt={"state": "reconciled", "disposition": "never_started",
                      "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="released", latched=[], generation=None,
-            slot_admission_id=None, fake_calls=before)
+            slot_admission_id=None, fake_calls=before, hold_reasons=[],
+            expected_balances=self._released_balances(balances_before, 70))
         # released exactly once: balances already exclude the reservation and stay stable
         self.assertEqual(snap["reservation"]["state"], "released")
 
@@ -441,7 +465,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"disposition": None, "internal_calls": 1, "internal_sends": 1,
                      "launch_state": "confirmed", "invocation_state": "confirmed"},
             reservation_state="outstanding", latched=[], generation=None,
-            fake_calls=before)
+            fake_calls=before, hold_reasons=[], expected_balances=balances_before)
         self.assertEqual(snap["balances"], balances_before)
 
     def test_ac1_release_before_late_marker_rejects_marker(self):
@@ -449,6 +473,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         attempt_id = attempt["attempt_id"]
         self._candidate_attempt_id = attempt_id
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_commit")
         t_rel, box_rel = self._reconcile_thread("cmd-tb07-release-first", hook=hook)
         hook.arrived.wait(timeout=10)  # release tx open; marker must serialize behind it
@@ -474,7 +499,11 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="released", latched=[], generation=None,
-            slot_admission_id=None, fake_calls=before)
+            slot_admission_id=None, fake_calls=before, hold_reasons=[],
+            expected_balances=self._released_balances(balances_before, 70))
+        with self.assertRaises(PrerequisiteMissing):
+            self.store.mark_attempt_boundary(
+                self.actor("os:olga"), attempt_id, "launch", "intent", NOW)
 
     def test_ac1_authority_expiry_vs_release_both_orderings(self):
         # expired principal cloned from olga
@@ -490,6 +519,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         attempt_id = attempt["attempt_id"]
         self._candidate_attempt_id = attempt_id
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         hook = _PauseHook("before_commit")
         t_valid, box_valid = self._reconcile_thread("cmd-tb07-valid-release", hook=hook)
         hook.arrived.wait(timeout=10)
@@ -500,30 +530,31 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         self._join(t_exp, box_exp)
         self.assertNotIn("error", box_valid, box_valid)
         self.assertIn("error", box_exp, box_exp)
-        self.assertIn(type(box_exp["error"]).__name__,
-                      ("GrantExpired", "Forbidden", "PrerequisiteMissing", "InvalidPayload"),
-                      box_exp)
+        self.assertIsInstance(box_exp["error"], GrantExpired, box_exp)
+        self.assertEqual(box_exp["error"].fields.get("grant_id"), "grant-expired", box_exp)
         self._assert_final_state(
             attempt_id, admitted["admission_id"],
             attempt={"state": "reconciled", "disposition": "never_started",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="released", latched=[], generation=None,
-            slot_admission_id=None, fake_calls=before)
+            slot_admission_id=None, fake_calls=before, hold_reasons=[],
+            expected_balances=self._released_balances(balances_before, 70))
 
         # ordering 2: expired first (fresh candidate), valid second
         admitted2, attempt2 = self._prepare_no_launch_candidate("cmd-tb07-prep2", suffix="prep2")
-        with self.assertRaises(Exception) as ctx:
+        balances_before2 = self.store.allowance_balances(KEY, WINDOW_KEY)
+        with self.assertRaises(GrantExpired) as ctx:
             self._service(self.store, tag="tb07-exp-first").reconcile(
                 self.actor("os:expired"), "cmd-tb07-expired-first",
                 attempt2["attempt_id"], "never_started", NOW)
-        self.assertIn(type(ctx.exception).__name__,
-                      ("GrantExpired", "Forbidden", "PrerequisiteMissing", "InvalidPayload"))
+        self.assertEqual(ctx.exception.fields.get("grant_id"), "grant-expired")
         snap = self._assert_final_state(
             attempt2["attempt_id"], admitted2["admission_id"],
             attempt={"disposition": None, "internal_calls": 0, "internal_sends": 0,
                      "launch_state": "none", "invocation_state": "none"},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted2["admission_id"], fake_calls=before)
+            slot_admission_id=admitted2["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before2)
         self.assertIs(snap["attempt"]["disposition"], None)
         out = self._service(self.store, tag="tb07-valid2").reconcile(
             self.actor("os:olga"), "cmd-tb07-valid-second",
@@ -534,7 +565,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "reconciled", "disposition": "never_started",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="released", latched=[], generation=None,
-            slot_admission_id=None, fake_calls=before)
+            slot_admission_id=None, fake_calls=before, hold_reasons=[],
+            expected_balances=self._released_balances(balances_before2, 70))
 
     # --- AC2: named faults before/after dispatch decision and at sender boundary ---
 
@@ -556,6 +588,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
     def test_ac2_fault_before_dispatch_decision_then_replay_no_send(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         svc = self._faulty_service(self.store, "before_dispatch_decision", "tb07-f-before")
         with self.assertRaises(Boom):
             self._execute_w2(svc, admitted, "cmd-tb07-fault-before")
@@ -567,7 +600,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before)
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
         replay = self._replay_execute(admitted, "cmd-tb07-fault-before")
         self.assertEqual(replay.get("launches"), 0, replay)
         self.assertEqual(self.fake.calls, before)
@@ -576,11 +610,13 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "prepared", "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before)
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
 
     def test_ac2_fault_after_dispatch_decision_then_replay_no_send(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         svc = self._faulty_service(self.store, "after_dispatch_decision", "tb07-f-after")
         with self.assertRaises(Boom):
             self._execute_w2(svc, admitted, "cmd-tb07-fault-after")
@@ -592,14 +628,24 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "none", "invocation_state": "none",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before)
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
         replay = self._replay_execute(admitted, "cmd-tb07-fault-after")
         self.assertEqual(replay.get("launches"), 0, replay)
+        self.assertTrue(replay.get("replayed"), replay)
         self.assertEqual(self.fake.calls, before)
+        self._assert_final_state(
+            attempt["attempt_id"], admitted["admission_id"],
+            attempt={"state": "prepared", "launch_state": "none", "invocation_state": "none",
+                     "internal_calls": 0, "internal_sends": 0},
+            reservation_state="outstanding", latched=[], generation=None,
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
 
     def test_ac2_fault_at_sender_boundary_preserves_unknown_no_retry(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         svc = self._faulty_service(self.store, "sender_boundary", "tb07-f-sender")
         with self.assertRaises(Boom):
             self._execute_w2(svc, admitted, "cmd-tb07-fault-sender")
@@ -612,7 +658,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "intent", "invocation_state": "intent",
                      "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before)
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
         self.assertEqual(snap["reservation"]["state"], "outstanding")
         # uncertain exposure preserved: no-start release must refuse (activity evidence)
         svc2 = self._service(self.store, tag="tb07-sender-contain")
@@ -630,16 +677,25 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"disposition": None, "launch_state": "intent",
                      "invocation_state": "intent", "internal_calls": 0, "internal_sends": 0},
             reservation_state="outstanding", latched=[], generation=None,
-            fake_calls=before)
+            fake_calls=before, hold_reasons=[], expected_balances=balances_before)
         # replay same operation after reopen: no implicit retry / duplicate send
         replay = self._replay_execute(admitted, "cmd-tb07-fault-sender")
         self.assertTrue(replay.get("replayed"), replay)
         self.assertEqual(replay.get("internal_sends"), 0, replay)
         self.assertEqual(self.fake.calls, before)
+        self._assert_final_state(
+            attempt_id, admitted["admission_id"],
+            attempt={"state": "prepared", "disposition": None,
+                     "launch_state": "intent", "invocation_state": "intent",
+                     "internal_calls": 0, "internal_sends": 0},
+            reservation_state="outstanding", latched=[], generation=None,
+            slot_admission_id=admitted["admission_id"], fake_calls=before,
+            hold_reasons=[], expected_balances=balances_before)
 
     def test_ac2_fault_after_send_before_classification_then_replay(self):
         admitted = self._admit_pause()
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         orig = self.store.classify_attempt
 
         def boom_classify(*a, **k):
@@ -661,7 +717,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
                      "launch_state": "confirmed", "invocation_state": "confirmed",
                      "internal_calls": 1, "internal_sends": 1},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before + 1)
+            slot_admission_id=admitted["admission_id"], fake_calls=before + 1,
+            hold_reasons=[], expected_balances=balances_before)
         replay = self._replay_execute(admitted, "cmd-tb07-fault-classify")
         self.assertTrue(replay.get("replayed"), replay)
         self.assertEqual(self.fake.calls, before + 1)
@@ -670,7 +727,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "prepared", "disposition": None,
                      "internal_calls": 1, "internal_sends": 1},
             reservation_state="outstanding", latched=[], generation=None,
-            fake_calls=before + 1)
+            fake_calls=before + 1, hold_reasons=[], expected_balances=balances_before)
 
     # --- AC3 controls preserved ---
 
@@ -680,6 +737,7 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
         self.assertTrue(admitted["admitted"], admitted)
         self.assertTrue(admitted.get("allowance_warning"), admitted)
         before = self.fake.calls
+        balances_before = self.store.allowance_balances(KEY, WINDOW_KEY)
         outcome = self._execute_w2(self._service(self.store, tag="tb07-warn"),
                                    admitted, "cmd-tb07-warn")
         self.assertEqual(outcome["state"], "completed", outcome)
@@ -688,7 +746,8 @@ class TB07DispatchReleaseRacesTest(AllowancePauseTest):
             attempt={"state": "completed", "launch_state": "confirmed",
                      "invocation_state": "confirmed", "internal_calls": 1, "internal_sends": 1},
             reservation_state="outstanding", latched=[], generation=None,
-            slot_admission_id=admitted["admission_id"], fake_calls=before + 1)
+            slot_admission_id=admitted["admission_id"], fake_calls=before + 1,
+            hold_reasons=[], expected_balances=balances_before)
 
 
 if __name__ == "__main__":

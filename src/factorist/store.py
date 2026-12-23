@@ -7247,13 +7247,13 @@ class RequestStore:
             ).fetchone()
             if row is None:
                 raise NotFound(f"attempt {attempt_id} not found")
+            authorize(actor, "execute", row["product_id"], now)
             if row["disposition"] is not None:
                 conn.execute("ROLLBACK")
                 raise PrerequisiteMissing(
                     "attempt already reconciled; late boundary marker rejected",
                     missing="attempt_already_reconciled",
                 )
-            authorize(actor, "execute", row["product_id"], now)
             current = row[col]
             rank = {"unknown": 0, "none": 0, None: 0, "intent": 1, "confirmed": 2}
             if rank.get(phase, 0) >= rank.get(current, 0):
@@ -7288,13 +7288,13 @@ class RequestStore:
             ).fetchone()
             if row is None:
                 raise NotFound(f"attempt {attempt_id} not found")
+            authorize(actor, "execute", row["product_id"], now)
             if row["disposition"] is not None:
                 conn.execute("ROLLBACK")
                 raise PrerequisiteMissing(
                     "attempt already reconciled; late sender marker rejected",
                     missing="attempt_already_reconciled",
                 )
-            authorize(actor, "execute", row["product_id"], now)
             current = row["internal_calls"]
             new_count = count if (current is None or count > int(current)) else int(current)
             sends = row["internal_sends"]
