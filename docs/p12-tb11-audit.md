@@ -89,36 +89,36 @@ Positions are one-based within their own matrix
 (`docs/p12-rm13-coverage-matrix.md`): 8 from the original 40,
 11 from the remediation 45, and 14 from AC01–AC12 (36 positions).
 Each row links the prior reference in the TB chain, the owning
-TB issue, CI-discovered evidence, the expected observation, and
+TB issue (the TB issue whose prior-acceptance list names the position), CI-discovered evidence, the expected observation, and
 the residual limit. Synthetic success below is never counted as
 real provider proof.
 
 | Position | Prior ref | TB issue | Linked tests | Expected observation | Residual limit |
 | --- | --- | --- | --- | --- | --- |
-| ORIG-02 | #73 item 2 | #168, #169 | `tests/test_product_trust_boundary_resolver_tb02.py; tests/test_trust_boundary_vectors.py` | Unavailable resolver yields durable unresolved, never a match | No real resolver/provider source |
-| ORIG-10 | #76 item 1 | #171 | `tests/test_product_negative_traces_ac12.py; tests/test_trust_boundary_vectors.py` | Cap-one: 2 attempts, 1 delivered arrival, 1 refusal; balances exact | Synthetic endpoint only |
-| ORIG-14 | #77 item 2 | #172, #173 | `tests/test_product_resume_dispatch.py; tests/test_product_latch_origin.py` | Resume revalidates in-tx; unbound legacy latch preserved | No live pool/policy source |
-| ORIG-15 | #77 item 3 | #169 | `tests/test_product_internal_fanout.py; tests/test_product_fanout_capability.py` | Unbounded/opaque fan-out refused before sender | Synthetic adapter only |
-| ORIG-16 | #77 item 4 | #170 | `tests/test_product_route_binding_dispatch.py; tests/test_trust_boundary_vectors.py` | Binding violations hold with zero sends; mediated control delivers | Real adapter enforcement unproven |
+| ORIG-02 | #73 item 2 | #169 | `tests/test_product_trust_boundary_resolver_tb02.py; tests/test_trust_boundary_vectors.py` | Unavailable resolver yields durable unresolved, never a match | No real resolver/provider source |
+| ORIG-10 | #76 item 1 | #172 | `tests/test_product_allowance_reservations.py; tests/test_product_allowance_cutoff.py` | Slot+budget reservations commit atomically bound to operation/actor grant/budget digest/allowance key/all windows; confirmed/outstanding/safe-remaining exact without double counting | Synthetic policies only; no live pool |
+| ORIG-14 | #77 item 2 | #173 | `tests/test_product_resume_dispatch.py; tests/test_product_latch_origin.py` | Resume revalidates grants/policy/windows/stops/exposure/limits in-tx; stale replay cannot clear a newer latch | No live pool/policy source |
+| ORIG-15 | #77 item 3 | #170 | `tests/test_product_internal_fanout.py; tests/test_product_fanout_capability.py` | Unbounded/opaque fan-out refused before sender; per-request cap enforced at the sender boundary | Synthetic adapter only |
+| ORIG-16 | #77 item 4 | #171 | `tests/test_product_allowance_pauses.py; tests/test_product_allowance_cutoff.py` | Warning-only vs pause-on-threshold: below/equal/above, concurrent and restart cases exact; blocking reason surfaced without raw evidence | Synthetic policies only |
 | ORIG-20 | #79 item 1 | #175 | `tests/test_product_tb08_source_contents.py; tests/test_product_reconciliation.py` | All seven kinds source/digest/identity checked; external kinds need captured rows | Real provider rows unavailable |
 | ORIG-22 | #79 item 3 | #177 | `tests/test_product_tb10_settlement_boundaries.py; tests/test_product_settlement_recovery.py` | Exactly-once settlement, drift holds, exposure preserved | Synthetic billing rows only |
-| ORIG-38 | #84 item 2 | #170 | `tests/test_product_negative_traces_ac12.py; tests/test_product_route_binding_dispatch.py` | Seven traces deny/hold with exact sender counts after reopen | Synthetic traces only |
-| REM-10 | #121 item 1 | #171 | `tests/test_product_negative_traces_ac12.py; tests/test_product_capacity_windows.py` | Per-window cutoff/provenance exact; ambiguous attribution holds | Synthetic observations only |
-| REM-13 | #122 item 1 | #172 | `tests/test_product_final_dispatch.py; tests/test_product_resume_dispatch.py` | Resume bound to pool scope; stale replay cannot clear newer latch | No live owner pool |
+| ORIG-38 | #84 item 2 | #171 | `tests/test_product_negative_traces_ac12.py; tests/test_product_tb07_dispatch_release_races.py` | Seven traces deny/hold with exact sender counts after reopen | Synthetic traces only |
+| REM-10 | #121 item 1 | #172 | `tests/test_product_capacity_windows.py; tests/test_product_allowance_window_attribution.py` | Per-window cutoff/provenance exact; ambiguous attribution holds | Synthetic observations only |
+| REM-13 | #122 item 1 | #173 | `tests/test_product_final_dispatch.py; tests/test_product_resume_dispatch.py` | Resume bound to pool scope; stale replay cannot clear newer latch | No live owner pool |
 | REM-15 | #122 item 3 | #174 | `tests/test_product_tb07_dispatch_release_races.py; tests/test_product_final_dispatch.py` | Both race orderings serialize to exactly one decision | In-process SQLite only |
-| REM-16 | #123 item 1 | #169 | `tests/test_product_fanout_capability.py; tests/test_product_internal_fanout.py` | Version-bound send capability required; observer-only insufficient | Real transport unproven |
+| REM-16 | #123 item 1 | #170 | `tests/test_product_fanout_capability.py; tests/test_product_internal_fanout.py` | Version-bound send capability required; observer-only insufficient | Real transport unproven |
 | REM-21 | #124 item 3 | #174 | `tests/test_product_tb07_dispatch_release_races.py; tests/test_product_no_start_recovery.py` | Exactly-once no-start release; competing releases settle once | Synthetic inspection only |
 | REM-25 | #126 item 1 | #175 | `tests/test_product_tb08_source_contents.py; tests/test_product_reconciliation_provenance.py` | Seven-kind attribution/identity/scope/timing/digest fail closed | Real records unavailable |
 | REM-28 | #127 item 1 | #176 | `tests/test_product_tb09_correction_replacement.py; tests/test_product_correction_proof.py` | Correction needs original digest + chain version + replacement row | Synthetic replacement rows only |
 | REM-29 | #127 item 2 | #176 | `tests/test_product_tb09_correction_replacement.py; tests/test_product_reconciliation_corrections.py` | Effective chain revalidated; settled discrepancies hold, no double charge | Explicit disposition still required live |
 | REM-31 | #105 item 1 | #177 | `tests/test_product_tb10_settlement_boundaries.py; tests/test_product_observed_settlement.py` | Observed consumption settles financials only; acceptance separate | Synthetic failed-work records |
 | REM-32 | #105 item 2 | #177 | `tests/test_product_tb10_settlement_boundaries.py; tests/test_product_settlement_recovery.py` | Recovery at every write boundary, at most one posting | In-process faults only |
-| REM-44 | #109 item 2 | #170 | `tests/test_product_negative_traces_ac12.py; tests/test_product_tb07_dispatch_release_races.py` | Seven traces with exact counts and reopen state | Synthetic traces only |
-| AC01-1 | #143 item 1 | #169 | `tests/test_product_fanout_capability.py; tests/test_product_internal_fanout.py` | Controlled routes need protected send capability or bound | Live adapter transport unproven |
-| AC01-3 | #143 item 3 | #169 | `tests/test_product_no_start_evidence.py; tests/test_product_fanout_capability.py` | Unknown sends stay unknown, never fabricated counts | Opaque routes remain held live |
+| REM-44 | #109 item 2 | #171 | `tests/test_product_negative_traces_ac12.py; tests/test_product_tb07_dispatch_release_races.py` | Seven traces with exact counts and reopen state | Synthetic traces only |
+| AC01-1 | #143 item 1 | #170 | `tests/test_product_fanout_capability.py; tests/test_product_internal_fanout.py` | Controlled routes need protected send capability or bound | Live adapter transport unproven |
+| AC01-3 | #143 item 3 | #170 | `tests/test_product_fanout_capability.py; tests/test_trust_boundary_vectors.py` | Positive controls preserved (opaque denial, trusted bounded/mediated adapters) and concurrent capacity claims / false caller estimates cannot relax the cap | Synthetic endpoint only |
 | AC03-2 | #145 item 2 | #174 | `tests/test_product_no_start_recovery.py; tests/test_product_tb07_dispatch_release_races.py` | Interruption/race recovery retains uncertainty, no premature release | Synthetic markers only |
-| AC04-1 | #146 item 1 | #171 | `tests/test_product_allowance_window_attribution.py; tests/test_product_negative_traces_ac12.py` | Per-window identity/coverage/unit/usage/cutoff proof required | Synthetic observations only |
-| AC06-1 | #148 item 1 | #172 | `tests/test_product_resume_dispatch.py; tests/test_product_latch_origin.py` | Resume revalidates authority/policy/window/exposure in-tx | No live policy source |
+| AC04-1 | #146 item 1 | #172 | `tests/test_product_allowance_window_attribution.py; tests/test_product_capacity_windows.py` | Per-window identity/coverage/unit/usage/cutoff proof required | Synthetic observations only |
+| AC06-1 | #148 item 1 | #173 | `tests/test_product_resume_dispatch.py; tests/test_product_latch_origin.py` | Resume revalidates authority/policy/window/exposure in-tx | No live policy source |
 | AC06-2 | #148 item 2 | #174 | `tests/test_product_tb07_dispatch_release_races.py; tests/test_product_final_dispatch.py` | Resume vs dispatch serialized in both orders | In-process only |
 | AC06-3 | #148 item 3 | #174 | `tests/test_product_tb07_dispatch_release_races.py; tests/test_product_resume_dispatch.py` | Crash/replay around decision preserves latch and balances | Synthetic crashes only |
 | AC08-1 | #150 item 1 | #175 | `tests/test_product_tb08_source_contents.py; tests/test_product_reconciliation_provenance.py` | Authoritative source per kind enforced; external rows captured | Real sources unavailable |
@@ -127,7 +127,7 @@ real provider proof.
 | AC09-2 | #151 item 2 | #176 | `tests/test_product_tb09_correction_replacement.py; tests/test_product_reconciliation_corrections.py` | Amount 1 accepted, 7 rejected under identical digests | Synthetic replacement rows |
 | AC10-1 | #152 item 1 | #177 | `tests/test_product_tb10_settlement_boundaries.py; tests/test_product_settlement_recovery.py` | Disposition bound to effective version; drift holds | In-process races only |
 | AC10-2 | #152 item 2 | #177 | `tests/test_product_tb10_settlement_boundaries.py; tests/test_product_settlement_recovery.py` | Faults before/after selection, settle, publication recover once | Named fault points only |
-| AC12-2 | #154 item 2 | #170 | `tests/test_product_negative_traces_ac12.py; tests/test_product_coverage_matrix_ac12.py` | Seven reopen traces + matrix audit automation green | Synthetic traces only |
+| AC12-2 | #154 item 2 | #171 | `tests/test_product_negative_traces_ac12.py; tests/test_product_coverage_matrix_ac12.py` | Seven reopen traces + matrix audit automation green | Synthetic traces only |
 
 ## D1–D7 reassessment
 
