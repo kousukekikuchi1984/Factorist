@@ -1723,8 +1723,8 @@
       "test_refs": [
         "tests/test_product_no_start_recovery.py"
       ],
-      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_verified_zero_stale_auth_duplicate_conflict_second_reopen",
-      "expected_observation": "Verified no-start with stale auth, duplicate/conflict handling, and second reopen remains stable/fail-closed.",
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_two_no_start_resolutions_race_one_outcome",
+      "expected_observation": "Two authorized no-start resolutions race on separate connections; one durable outcome wins with no double release (late-marker race covered by sibling test).",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1739,8 +1739,8 @@
       "test_refs": [
         "tests/test_product_no_start_recovery.py"
       ],
-      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
-      "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_verified_zero_stale_auth_duplicate_conflict_second_reopen",
+      "expected_observation": "Verified no-start with stale auth, duplicate/conflict handling, and second reopen remains stable/fail-closed.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1918,8 +1918,8 @@
       "test_refs": [
         "tests/test_product_observation_policy_matrix.py"
       ],
-      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
-      "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationEvaluationMatrixTest.test_evaluator_cases",
+      "expected_observation": "Observation evaluator covers pinned unavailable, supported synthetic, overrides/namespaces, missing proof, and substitution outcomes.",
       "residual_limit": "Covered offline (D4).",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1934,8 +1934,8 @@
       "test_refs": [
         "tests/test_product_observation_policy_matrix.py"
       ],
-      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
-      "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyExecutionHoldTest.test_no_unauthorized_launch_no_auto_accept_retry_durable_hold",
+      "expected_observation": "No unauthorized launch, no auto accept/retry, and durable hold persists after restart when required observations are missing.",
       "residual_limit": "Covered offline (D4).",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },

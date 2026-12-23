@@ -82,7 +82,7 @@ An independent read-only SubQ Savant 1.4 Max review assessed all 121
 positions on the frozen PR head and found semantic mismatches where
 some index `test_id` values named tests that did not prove the claimed
 criterion (26 not-proved, 87 partial, 8 fully proved under a strict
-single-test rubric). TB14 remapped the 26 not-proved positions to
+single-test rubric). TB14 remapped 25 not-proved positions to better existing discovered tests (and updated one observation) and
 better existing discovered tests and updated `expected_observation` to
 state what the named test proves and what remains residual. Partial
 positions remain evidenced by the named representative test plus
