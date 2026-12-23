@@ -169,6 +169,81 @@ def discover_test_id(test_id: str):
     return False, f"not discoverable: {test_id}"
 
 
+def validate_mandatory_ids(actual: list[str], expected: list[str]) -> list[str]:
+    """Validate mandatory test IDs against an independently derived expected list.
+
+    Returns a list of problems (empty means valid). Rejects count-preserving
+    substitution, removal, addition, reordering, and duplicates.
+    """
+    problems = []
+    if list(actual) != list(expected):
+        problems.append("identity_mismatch")
+    if len(actual) != len(expected):
+        problems.append("count_mismatch")
+    if len(actual) != len(set(actual)):
+        problems.append("duplicates")
+    if set(actual) != set(expected):
+        missing = [x for x in expected if x not in set(actual)]
+        extra = [x for x in actual if x not in set(expected)]
+        if missing:
+            problems.append(f"missing={missing}")
+        if extra:
+            problems.append(f"extra={extra}")
+        if not missing and not extra:
+            problems.append("set_mismatch")
+    return problems
+
+
+def run_case_strict(cls, method_name: str):
+    """Run one unittest test method and require actual execution + success.
+
+    Explicit checks (no assert-only) so optimized Python (-O) does not
+    weaken enforcement. Fails on zero executions, skips (including
+    subtests), expected failures, unexpected successes, failures, errors.
+    Returns the TestResult on success.
+    """
+    case = cls(method_name)
+    result = unittest.TestResult()
+    case.run(result)
+
+    failures = list(getattr(result, "failures", []))
+    errors = list(getattr(result, "errors", []))
+    skipped = list(getattr(result, "skipped", []))
+    expected_failures = list(getattr(result, "expectedFailures", []))
+    unexpected_successes = list(getattr(result, "unexpectedSuccesses", []))
+    tests_run = int(getattr(result, "testsRun", 0))
+
+    problems = []
+    if tests_run != 1:
+        problems.append(f"testsRun={tests_run} (expected 1)")
+    if failures:
+        problems.append(f"failures={len(failures)}")
+    if errors:
+        problems.append(f"errors={len(errors)}")
+    if skipped:
+        problems.append(f"skipped={len(skipped)}")
+    if expected_failures:
+        problems.append(f"expectedFailures={len(expected_failures)}")
+    if unexpected_successes:
+        problems.append(f"unexpectedSuccesses={len(unexpected_successes)}")
+    # wasSuccessful() can be True for skips/xfail in some cases; keep explicit.
+    if problems:
+        detail = {
+            "case": f"{cls.__name__}.{method_name}",
+            "problems": problems,
+            "failures": failures,
+            "errors": errors,
+            "skipped": skipped,
+            "expectedFailures": expected_failures,
+            "unexpectedSuccesses": unexpected_successes,
+            "testsRun": tests_run,
+        }
+        raise RuntimeError(f"mandatory case did not execute/pass: {detail}")
+    if not result.wasSuccessful():
+        raise RuntimeError(f"mandatory case not successful: {cls.__name__}.{method_name}")
+    return result
+
+
 def is_test_method(obj) -> bool:
     return callable(obj)
 
