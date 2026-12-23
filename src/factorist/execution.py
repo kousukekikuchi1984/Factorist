@@ -507,6 +507,7 @@ class ExecutionService:
         trusted_now_fn=None,
         synthetic_clock=False,
         host_adapter_binding=None,
+        fault_hook=None,
     ):
         # P12-N: optional freshness policy for the pre-dispatch
         # revalidation. When configured (or when the payload
@@ -528,6 +529,7 @@ class ExecutionService:
         self._trusted_now_fn = trusted_now_fn
         self._synthetic_clock = bool(synthetic_clock)
         self.host_adapter_binding = host_adapter_binding
+        self._fault_hook = fault_hook or (lambda point: None)
         # delegist_adapter: object with .run_once(argv, env, timeout) and
         # optionally .binary. Real CLI in production; fake in unit tests.
         # Roots are resolved absolute: HOME/PATH handed to the adapter
@@ -1238,9 +1240,11 @@ class ExecutionService:
         # sender work) immediately before crossing to the adapter,
         # so pauses, resumes, and overrun settlements that landed
         # during preparation are honored at the last decision.
+        self._fault_hook("before_dispatch_decision")
         final_gate = self.store.allowance_dispatch_gate(
             actor, admission["admission_id"], now=self._launch_now(now),
         )
+        self._fault_hook("after_dispatch_decision")
         if final_gate["outcome"] == "deny":
             after = tree_snapshot(worker)
             classified = self.store.classify_attempt(
@@ -1292,6 +1296,7 @@ class ExecutionService:
             # Fail closed: do not cross if intent cannot be durably recorded.
             self.store.mark_attempt_boundary(actor, attempt_id, "launch", "intent", now)
             self.store.mark_attempt_boundary(actor, attempt_id, "invocation", "intent", now)
+            self._fault_hook("sender_boundary")
             completed = sender.run_once(argv, env, timeout=timeout)
             # P12-AC02: adapter invocation returned (boundary crossed).
             try:
