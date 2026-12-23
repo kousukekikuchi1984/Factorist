@@ -744,7 +744,7 @@
         "tests/test_*.py",
         "tests/run_*.py"
       ],
-      "test_id": "test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
       "expected_observation": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests.",
       "residual_limit": "Updated in this issue; canonical D1-D7 remain external-blocked for live trial.",
       "note": "Code/artifact refs include docs and CI-discovered test patterns; semantic mapping reviewed in TB14."
@@ -763,7 +763,7 @@
       "test_refs": [
         "n/a (documentation/governance)"
       ],
-      "test_id": "test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
       "expected_observation": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open.",
       "residual_limit": "NO-GO retained; #39 remains OPEN/BLOCKED/NO-GO.",
       "note": "Governance/documentation position; non-code artifacts are the NO-GO matrix/doc record. Semantic reconciliation reserved for TB14."
@@ -1613,7 +1613,8 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
-      "residual_limit": "Covered offline; live adapter transport unproven."
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC01-2",
@@ -1628,7 +1629,8 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
-      "residual_limit": "Covered offline; live adapter transport unproven."
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC01-3",
@@ -1643,7 +1645,8 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
-      "residual_limit": "Covered offline; live adapter transport unproven."
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC02-1",
@@ -1658,7 +1661,8 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC02-2",
@@ -1673,7 +1677,8 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC02-3",
@@ -1688,7 +1693,8 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC03-1",
@@ -1703,7 +1709,8 @@
       ],
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
       "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC03-2",
@@ -1718,7 +1725,8 @@
       ],
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
       "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC03-3",
@@ -1733,7 +1741,8 @@
       ],
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
       "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC04-1",
@@ -1748,7 +1757,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
       "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC04-2",
@@ -1763,7 +1773,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
       "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC04-3",
@@ -1778,7 +1789,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
       "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC05-1",
@@ -1793,7 +1805,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
       "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC05-2",
@@ -1808,7 +1821,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
       "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC05-3",
@@ -1823,7 +1837,8 @@
       ],
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
       "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC06-1",
@@ -1839,7 +1854,8 @@
       ],
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
       "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC06-2",
@@ -1855,7 +1871,8 @@
       ],
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
       "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC06-3",
@@ -1871,7 +1888,8 @@
       ],
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
       "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC07-1",
@@ -1886,7 +1904,8 @@
       ],
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
       "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
-      "residual_limit": "Covered offline (D4)."
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC07-2",
@@ -1901,7 +1920,8 @@
       ],
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
       "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
-      "residual_limit": "Covered offline (D4)."
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC07-3",
@@ -1916,7 +1936,8 @@
       ],
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
       "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
-      "residual_limit": "Covered offline (D4)."
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC08-1",
@@ -1931,7 +1952,8 @@
       ],
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
       "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
-      "residual_limit": "Covered offline (D5)."
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC08-2",
@@ -1946,7 +1968,8 @@
       ],
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
       "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
-      "residual_limit": "Covered offline (D5)."
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC08-3",
@@ -1961,7 +1984,8 @@
       ],
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
       "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
-      "residual_limit": "Covered offline (D5)."
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC09-1",
@@ -1977,7 +2001,8 @@
       ],
       "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
       "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC09-2",
@@ -1993,7 +2018,8 @@
       ],
       "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
       "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC09-3",
@@ -2009,7 +2035,8 @@
       ],
       "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
       "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC10-1",
@@ -2024,7 +2051,8 @@
       ],
       "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
       "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC10-2",
@@ -2039,7 +2067,8 @@
       ],
       "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
       "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC10-3",
@@ -2054,7 +2083,8 @@
       ],
       "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
       "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC11-1",
@@ -2069,7 +2099,8 @@
       ],
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC11-2",
@@ -2084,7 +2115,8 @@
       ],
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC11-3",
@@ -2099,7 +2131,8 @@
       ],
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC12-1",
@@ -2115,7 +2148,8 @@
       ],
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
-      "residual_limit": "Covered offline; NO-GO retained."
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC12-2",
@@ -2131,7 +2165,8 @@
       ],
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
-      "residual_limit": "Covered offline; NO-GO retained."
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
     {
       "position": "AC12-3",
@@ -2147,7 +2182,8 @@
       ],
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
-      "residual_limit": "Covered offline; NO-GO retained."
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     }
   ]
 }

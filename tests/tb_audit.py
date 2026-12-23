@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import importlib
 import re
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +40,13 @@ def section_rows(text: str, heading: str) -> list[str]:
 
 def extract_backtick_tokens(field: str) -> list[str]:
     return re.findall(r"`([^`]+)`", field)
+
+
+def has_unbalanced_backticks(text: str) -> bool:
+    # Ignore fenced code block markers (``` / ```lang). A simple odd-count
+    # check catches malformed inline/table backtick spans.
+    stripped = re.sub(r"```[A-Za-z0-9_-]*", "", text)
+    return stripped.count("`") % 2 != 0
 
 
 def extract_file_refs(field: str) -> list[dict]:
@@ -77,12 +85,20 @@ def extract_file_refs(field: str) -> list[dict]:
                     # has spaces/annotations/other junk => ambiguous
                     refs.append({"token": part, "kind": "invalid", "path": part})
                 continue
+            # path-like but unknown prefix / unmatched reference
+            if "/" in part or re.search(r"\.(py|md|json|yml|yaml|toml|rs|sh|txt)$", part):
+                refs.append({"token": part, "kind": "invalid", "path": part, "reason": "unmatched_path_like"})
+                continue
             # not path-like; ignore plain text backticks
     return refs
 
 
 def collect_invalid_refs(field: str) -> list[dict]:
-    return [r for r in extract_file_refs(field) if r["kind"] == "invalid"]
+    invalids = []
+    if has_unbalanced_backticks(field):
+        invalids.append({"token": field, "kind": "invalid", "path": None, "reason": "unbalanced_backticks"})
+    invalids.extend(r for r in extract_file_refs(field) if r["kind"] == "invalid")
+    return invalids
 
 
 def collect_path_refs(field: str) -> list[str]:
@@ -109,7 +125,12 @@ def validate_paths_exist(paths: list[str], root: Path = ROOT) -> list[str]:
 
 
 def discover_test_id(test_id: str):
-    """Resolve a fully qualified test ID to a callable. Returns (ok, reason)."""
+    """Resolve a fully qualified unittest test method ID. Returns (ok, obj_or_reason).
+
+    Accepts only a bound/callable test method named `test*` on a
+    unittest.TestCase subclass (not setUpClass, not the class itself,
+    not arbitrary callables).
+    """
     parts = test_id.split(".")
     for mod_len in range(len(parts) - 1, 0, -1):
         mod_name = ".".join(parts[:mod_len])
@@ -125,8 +146,26 @@ def discover_test_id(test_id: str):
                 ok = False
                 break
             obj = getattr(obj, attr)
-        if ok and callable(obj):
-            return True, obj
+        if not ok:
+            continue
+        # must be ClassName.test_method
+        if len(rest) != 2:
+            continue
+        cls_name, method_name = rest
+        cls = getattr(mod, cls_name, None)
+        if cls is None or not isinstance(cls, type) or not issubclass(cls, unittest.TestCase):
+            continue
+        if not method_name.startswith("test_"):
+            return False, f"not a test method name: {test_id}"
+        method = getattr(cls, method_name, None)
+        if method is None or not callable(method):
+            continue
+        # ensure it's actually a test discovered by unittest loader
+        loader = unittest.TestLoader()
+        names = loader.getTestCaseNames(cls)
+        if method_name not in names:
+            return False, f"not discovered as unittest test: {test_id}"
+        return True, method
     return False, f"not discoverable: {test_id}"
 
 

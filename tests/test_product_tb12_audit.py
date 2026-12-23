@@ -198,6 +198,21 @@ class TB12AuditStructuralTest(unittest.TestCase):
             paths.extend(collect_path_refs(line))
         self.assertIn("tests/test_product_NOPE.py", validate_paths_exist(paths))
 
+        # B1 regression: unbalanced backtick hides a broken path unless detected.
+        unbalanced = self.audit.replace(
+            "| TB02 | #169 | #180 | `c2f8d64676aeda4b0aca5c01719014e549437984` | TB-V01 | `tests/test_product_trust_boundary_resolver_tb02.py` |",
+            "| TB02 | #169 | #180 | `c2f8d64676aeda4b0aca5c01719014e549437984` | TB-V01 | `tests/test_product_NOPE_missing.py |",
+            1,
+        )
+        bad = []
+        for line in unbalanced.splitlines():
+            bad.extend(collect_invalid_refs(line))
+        self.assertTrue(any(r.get("reason") == "unbalanced_backticks" for r in bad), bad)
+
+        # unmatched path-like token is rejected (not silently ignored)
+        bad2 = collect_invalid_refs("`test_product_NOPE.py`")
+        self.assertTrue(bad2)
+
     def test_matrix_headers_counts_sequence_and_columns(self):
         rows40 = matrix_data_rows(self.matrix, "## 40-criteria mapping", r"\|\s*\d+\s*\|")
         rows45 = matrix_data_rows(self.matrix, "## Remediation mapping", r"\|\s*\d+\s*\|")
@@ -313,9 +328,16 @@ class TB12AuditStructuralTest(unittest.TestCase):
         self.assertEqual([p["position"] for p in by_group["ac"]], expected_ac)
 
         for p in positions:
-            for field in ["position", "group", "source_issue", "source_item", "text", "code_refs", "test_refs", "test_id", "expected_observation", "residual_limit"]:
+            for field in ["position", "group", "source_issue", "source_item", "text", "test_refs", "test_id", "expected_observation", "residual_limit"]:
                 self.assertIn(field, p)
-                self.assertTrue(p[field] is not None and p[field] != "", (p["position"], field))
+                val = p[field]
+                self.assertTrue(val is not None and val != "" and val != [], (p["position"], field))
+            # code binding: relevant code refs or justified non-code artifact
+            has_code = isinstance(p.get("code_refs"), list) and len(p["code_refs"]) > 0
+            has_artifact = isinstance(p.get("non_code_artifact"), str) and p["non_code_artifact"].strip() != ""
+            self.assertTrue(has_code or has_artifact, (p["position"], "missing code_refs/non_code_artifact"))
+            if has_code:
+                self.assertTrue(all(isinstance(x, str) and x.strip() for x in p["code_refs"]), p["position"])
             ok, obj = discover_test_id(p["test_id"])
             self.assertTrue(ok, f"{p['position']}: {obj}")
             self.assertTrue(callable(obj))
@@ -346,6 +368,12 @@ class TB12AuditStructuralTest(unittest.TestCase):
         ok, reason = discover_test_id("test_product_tb11_audit.TB11AuditTest.test_DOES_NOT_EXIST")
         self.assertFalse(ok)
         self.assertIn("not discoverable", reason)
+
+        # B2 regression: callable non-test attributes must not be accepted
+        ok, _ = discover_test_id("test_product_tb11_audit.TB11AuditTest.setUpClass")
+        self.assertFalse(ok)
+        ok, _ = discover_test_id("test_product_tb11_audit.TB11AuditTest")
+        self.assertFalse(ok)
 
     def test_index_consistent_with_published_views(self):
         positions = {p["position"]: p for p in self.index["positions"]}
