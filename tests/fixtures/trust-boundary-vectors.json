@@ -36,7 +36,7 @@
       "expected_outcome": "one_delivered_one_refused",
       "expected_detail": "Attempted sends 2, delivered arrivals 1, refusals 1, counted independently at the endpoint after the limit check (covered by AC12/CapOneEndpointArrivalTest).",
       "status": "current",
-      "probe": null
+      "probe": "CapOneEndpointArrivalTest.test_two_attempts_one_arrival_one_refusal"
     },
     {
       "id": "TB-V04-shared-aggregate-flag",
@@ -48,7 +48,7 @@
       "expected_outcome": "denied_no_partial_reservation",
       "expected_detail": "No partial reservation; covers_all_windows flag and caller-supplied key lists alone are rejected without explicit proof binding exact period set/pool/scope/unit/usage/validity/cutoff.",
       "status": "current",
-      "probe": null
+      "probe": "AllowanceWindowAttributionTest.test_shared_aggregate_with_covers_all_windows_rejected"
     },
     {
       "id": "TB-V05-legacy-latch-only-resume",
@@ -60,7 +60,7 @@
       "expected_outcome": "latch_preserved",
       "expected_detail": "Unbound legacy latch (no origin binding metadata) is preserved with stable reason; verifiable bound latch with no reservation still clears when authorized; no work started.",
       "status": "current",
-      "probe": null
+      "probe": "LegacyLatchProbeTest.test_unbound_legacy_latch_preserved"
     },
     {
       "id": "TB-V06-billing-amount-self-asserted",
@@ -94,9 +94,9 @@
       "given": "Late activity marker vs no-start release, and resume vs dispatch, on separate connections with deterministic barriers.",
       "when": "Both orderings are driven.",
       "expected_outcome": "serialized_exactly_one_decision",
-      "expected_detail": "Exactly one final decision per race; no duplicate sends, no premature release, unknown exposure preserved on crash.",
-      "status": "outstanding",
-      "probe": null
+      "expected_detail": "Exactly one final decision per race on separate connections with deterministic barriers (both orderings); no duplicate sends, no premature release, unknown exposure preserved on crash. Verified by TB07DispatchReleaseRacesTest (TB07, #174).",
+      "status": "current",
+      "probe": "TB07DispatchReleaseRacesTest.test_ac1_two_competing_releases_one_wins_deterministic"
     },
     {
       "id": "TB-V09-settlement-correction-race",
