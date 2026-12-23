@@ -227,8 +227,8 @@
         "tests/test_product_allowance_reservations.py",
         "tests/test_product_allowance_cutoff.py"
       ],
-      "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
-      "expected_observation": "Simultaneous claims on last capacity across connections, multi-window rollback, interruption, restart, rollover; retain unresolved exposure; migration from preceding schema incl held attempt.",
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+      "expected_observation": "Atomic last-slot race across separate stores: exactly one reservation wins, no partial slot/budget commit; rollover/observation accounting remains consistent. Restart/migration/unresolved-exposure aspects are covered by related allowance reservation/pause tests and remain partially evidenced here.",
       "residual_limit": "Covered by SQLite transaction/restart tests."
     },
     {
@@ -265,8 +265,8 @@
         "tests/test_product_allowance_pauses.py",
         "tests/test_product_allowance_reservations.py"
       ],
-      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
-      "expected_observation": "Revalidate grants, pending exposure and hard limits on resume; resume must not create retry or override another stop condition; serialize check against dispatch.",
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+      "expected_observation": "Resume revalidation rejects stale replay and keeps latch/dispatch constraints; dispatch-path recheck serializes against pause/resume.",
       "residual_limit": "Covered."
     },
     {
@@ -285,8 +285,8 @@
         "tests/test_product_internal_fanout.py",
         "tests/test_product_rehearsal_p12w.py"
       ],
-      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
-      "expected_observation": "Exercise synthetic per-request boundary incl multiple internal calls for one attempt; deny first call above cap before fake sender; refuse route if internal fan-out cannot be bounded; Delegist launch count alone insufficient.",
+      "test_id": "tests.test_product_internal_fanout.InternalFanoutTest.test_multi_call_attempt_stops_first_excess_via_sender",
+      "expected_observation": "Multi-call attempt stops at first excess before sender; fanout cap/unknown fanout refusal is enforced (Delegist launch count alone insufficient).",
       "residual_limit": "Covered with synthetic sender boundary checks."
     },
     {
@@ -362,8 +362,8 @@
         "tests/test_product_identity_policy.py",
         "tests/test_product_execution.py"
       ],
-      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
-      "expected_observation": "Replay #65 cases through product; include completed receipt no selection data, contradictory effective identity, valid control; update D4 characterization and dependent offline fixtures honestly; never manufacture fields.",
+      "test_id": "tests.test_product_execution.ExecutionTestCase.test_report_without_model_selection_held_insufficient",
+      "expected_observation": "Completed receipt/report without model selection data is held as insufficient identity proof (no automatic progress).",
       "residual_limit": "Covered. Real adapter fields may remain absent (D4 external)."
     },
     {
@@ -422,8 +422,8 @@
         "tests/test_product_allowance_pauses.py",
         "tests/test_product_rehearsal_p12w.py"
       ],
-      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
-      "expected_observation": "Persist unresolved reasons/exposure on missing/failed/contradictory joins; record observed consumption even on failure without double counting; resolve through explicit authorized disposition; never convert ambiguous attempt into automatic retry.",
+      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_evidence_replay_conflict_and_held_collection",
+      "expected_observation": "Conflicting/missing evidence paths hold reconciliation and preserve exposure; no automatic settlement on ambiguous joins.",
       "residual_limit": "Covered; RM05/RM09 fixes landed (#123/#138)."
     },
     {
@@ -479,8 +479,8 @@
         "tests/test_product_handoff_snapshots.py",
         "tests/test_product_handoff_mcp.py"
       ],
-      "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
-      "expected_observation": "Use explicit field allowlist; exclude chat/private operator records/credentials/raw logs/unrelated work/prompts/unapproved content; fail closed on unresolved refs and cross-product data.",
+      "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_excludes_prompts_chat_and_raw_content",
+      "expected_observation": "Snapshot builder excludes prompts/chat/private/raw content and keeps allowlisted scoped evidence only; unresolved/cross-product refs fail closed (covered by sibling snapshot tests).",
       "residual_limit": "Covered."
     },
     {
@@ -535,8 +535,8 @@
         "tests/test_product_handoff_approval.py",
         "tests/test_product_handoff_revision_binding.py"
       ],
-      "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
-      "expected_observation": "Never inherit approval on regeneration/edits/recipient changes; reject stale previews/conflicting commands/self-approval by participant; record auditable reason and timestamp.",
+      "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_rejection_supersedes_and_requires_fresh_version",
+      "expected_observation": "Rejection/supersession requires fresh version; regenerated/changed decisions do not inherit prior approval (stale/conflicting/self-approval covered by sibling approval tests).",
       "residual_limit": "Covered."
     },
     {
@@ -592,8 +592,8 @@
         "tests/test_product_handoff_grants.py",
         "tests/test_product_handoff_evaluation.py"
       ],
-      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
-      "expected_observation": "Expire at earliest of evaluation completion, configured lifetime, explicit revocation, or loss of required parent authority; no automatic renewal; regrant requires fresh owner authorization and must not revive expired trial authority.",
+      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_revocation_and_fresh_authorization_for_regrant",
+      "expected_observation": "Revocation ends access and fresh owner authorization is required for regrant; no automatic renewal/revival.",
       "residual_limit": "Covered; RM11 (#140)."
     },
     {
@@ -611,8 +611,8 @@
         "tests/test_product_handoff_grants.py",
         "tests/test_product_handoff_evaluation.py"
       ],
-      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
-      "expected_observation": "Test exact expiry/early completion/concurrent revocation/stale replay/restart/reassignment; audit allowed/denied access with minimal metadata/no payloads; do not disclose other work through error details.",
+      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_race_stale_replay_restart_payload_free_audit",
+      "expected_observation": "Concurrent revocation/stale replay/restart paths are denied; audit records minimal metadata and no payloads.",
       "residual_limit": "Covered."
     },
     {
@@ -629,8 +629,8 @@
       "test_refs": [
         "tests/test_product_handoff_mcp.py"
       ],
-      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
-      "expected_observation": "Bind caller through trusted identity interface with synthetic principals in tests; reject missing identity/forged role or scope/expired authorization/anonymous fallback; do not accept authority from MCP arguments.",
+      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_missing_and_unresolvable_identity_denied",
+      "expected_observation": "Missing/unresolvable caller identity is denied; forged/expired authority and MCP-argument authority are rejected by sibling MCP tests.",
       "residual_limit": "Covered; no remote OAuth/app/tunnel."
     },
     {
@@ -684,7 +684,7 @@
         "tests/test_product_handoff_mcp.py"
       ],
       "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
-      "expected_observation": "Document separate future transport and OAuth requirements; do not register app/implement credential issuance/open tunnel.",
+      "expected_observation": "MCP surface exposes only the granted local read tool (no remote transport/app/tunnel implementation). Documentation requirement is recorded as residual.",
       "residual_limit": "Documented; remote transport not implemented."
     },
     {
@@ -1148,8 +1148,8 @@
         "tests/test_product_no_start_evidence.py",
         "tests/test_product_reconcile.py"
       ],
-      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
-      "expected_observation": "Exactly-once verified no-start release incl legacy state, competing reconciliations, replay/reopen; slot/windows/audit/zero sends verified.",
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_verified_no_start_releases_exactly_once",
+      "expected_observation": "Verified no-start releases exactly once with zero sends; replay/reopen/legacy/competing reconciliation stability covered by sibling no-start tests.",
       "residual_limit": "Covered offline; settlement recovery is #105."
     },
     {
@@ -1242,8 +1242,8 @@
         "tests/test_product_reconciliation_ordering.py",
         "tests/test_billing_reconciliation.py"
       ],
-      "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_populated_migration_restores_claimed_column",
-      "expected_observation": "Specification, reference evaluator, and product reason mapping aligned for timing-unknown/before-launch/delayed/join conflicts; exact boundary semantics documented.",
+      "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_reported_before_launch_start_unresolved",
+      "expected_observation": "Reported-before-launch-start timing conflict is mapped to unresolved/held reason (boundary semantics enforced).",
       "residual_limit": "Covered offline."
     },
     {
@@ -1429,8 +1429,8 @@
         "tests/test_product_handoff_revision_binding.py",
         "tests/test_product_handoff_approval.py"
       ],
-      "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
-      "expected_observation": "Owner preview/decision bound to exact snapshot/source set/version/work/recipient; stale/superseded/concurrent/replayed approvals rejected; generation/approval alone disclose nothing.",
+      "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_source_update_distinct_digest_and_regeneration_needs_new_approval",
+      "expected_observation": "Source update produces distinct digest and regeneration needs new approval; stale/concurrent/replay binding checks covered by revision-binding/approval siblings.",
       "residual_limit": "Covered offline."
     },
     {
@@ -1447,8 +1447,8 @@
       "test_refs": [
         "tests/test_product_handoff_evaluation.py"
       ],
-      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
-      "expected_observation": "Evaluation completion represented independently of acceptance and implementation expiry; separate owner decision plus explicit scoped grant required.",
+      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_accepted_artifact_and_expired_implementation_rights_still_readable_until_evaluation_ends",
+      "expected_observation": "Accepted artifact and expired implementation rights do not end separately granted read access until evaluation completion; separate decision/grant required.",
       "residual_limit": "Covered offline."
     },
     {
@@ -1596,8 +1596,8 @@
       "test_refs": [
         "tests/test_product_coverage_matrix_ac12.py"
       ],
-      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_reference_extraction_covers_multi_ref_spans",
-      "expected_observation": "All 40 original criteria mapped in order with D1-D7 reassessment; synthetic vs unsupported vs unperformed distinguished; NO-GO preserved.",
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_original_40_rows_sequential_unique_and_refs_exist",
+      "expected_observation": "Original 40 matrix rows are sequential/unique and referenced paths exist; D1-D7/NO-GO presence is checked by sibling matrix-audit tests.",
       "residual_limit": "Covered offline; NO-GO retained."
     },
     {
@@ -1675,8 +1675,8 @@
       "test_refs": [
         "tests/test_product_no_start_evidence.py"
       ],
-      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
-      "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_replay_preserves_known_launch_and_unknown_sends",
+      "expected_observation": "Known launch/unknown send counts are preserved across replay without fabricated counters; fail-closed no-start handling remains stable.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1723,8 +1723,8 @@
       "test_refs": [
         "tests/test_product_no_start_recovery.py"
       ],
-      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
-      "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_verified_zero_stale_auth_duplicate_conflict_second_reopen",
+      "expected_observation": "Verified no-start with stale auth, duplicate/conflict handling, and second reopen remains stable/fail-closed.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1787,8 +1787,8 @@
       "test_refs": [
         "tests/test_product_allowance_window_attribution.py"
       ],
-      "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
-      "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_dispatch_rechecks_expiry_per_window",
+      "expected_observation": "Dispatch rechecks per-window expiry/cutoff attribution; exhausted/missing window evidence fails closed.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1819,8 +1819,8 @@
       "test_refs": [
         "tests/test_product_allowance_window_rollover_atomicity.py"
       ],
-      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
-      "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_interrupt_reopen_replay_and_rollover_one_period",
+      "expected_observation": "Interrupted writes reopen/replay safely and rollover advances one period with exact per-window balances.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1835,8 +1835,8 @@
       "test_refs": [
         "tests/test_product_allowance_window_rollover_atomicity.py"
       ],
-      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
-      "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_migration_ambiguous_old_aggregate_no_new_rights",
+      "expected_observation": "Populated migration preserves held/settled rows and denies new rights from ambiguous old aggregate without invented allocation.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1869,8 +1869,8 @@
         "tests/test_product_resume_dispatch.py",
         "tests/test_product_final_dispatch.py"
       ],
-      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
-      "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_resume_vs_dispatch_race_and_restart_preserve_decision",
+      "expected_observation": "Resume/dispatch race and restart preserve the authorized decision; latch/dispatch remains serialized.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -1966,8 +1966,8 @@
       "test_refs": [
         "tests/test_product_reconciliation_provenance.py"
       ],
-      "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
-      "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_missing_source_every_kind_fails_closed",
+      "expected_observation": "Missing source evidence fails closed for every reconciliation record kind (all seven kinds covered).",
       "residual_limit": "Covered offline (D5).",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -2033,8 +2033,8 @@
         "tests/test_product_correction_proof.py",
         "tests/test_product_reconciliation_corrections.py"
       ],
-      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
-      "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_conflicting_command_replay_denied",
+      "expected_observation": "Conflicting correction command replay is denied; no duplicate/mutating correction applied.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -2081,8 +2081,8 @@
       "test_refs": [
         "tests/test_product_settlement_recovery.py"
       ],
-      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
-      "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "test_id": "tests.test_product_settlement_recovery.Case66MappingTest.test_every_66_case_maps_to_discovered_product_test",
+      "expected_observation": "Every #66 contract fixture case maps to a discovered product test; balances/outcomes remain correct after reopen.",
       "residual_limit": "Covered offline.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     },
@@ -2180,8 +2180,8 @@
         "tests/test_product_negative_traces_ac12.py",
         "tests/test_product_coverage_matrix_ac12.py"
       ],
-      "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
-      "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+      "expected_observation": "D1-D7 rows are exact and BLOCKED; original/remediation/AC row audits and negative-trace reopen CI coverage are enforced by sibling tests.",
       "residual_limit": "Covered offline; NO-GO retained.",
       "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
     }
