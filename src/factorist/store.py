@@ -4942,7 +4942,7 @@ class RequestStore:
         ).fetchone()
         return dict(row) if row is not None else None
 
-    def _allowance_transition(self, actor, allowance_key, operation_id, now, action, actual=None, window_key=None):
+    def _allowance_transition(self, actor, allowance_key, operation_id, now, action, actual=None, window_key=None, bound_attempt_id=None, bound_fingerprint=None):
         # Amount/window validation runs inside the transaction,
         # after existence and actor checks (documented order:
         # existence -> actor -> state/amount), so a malformed
@@ -5038,6 +5038,21 @@ class RequestStore:
                 if not _valid_window_key(window_key):
                     conn.execute("ROLLBACK")
                     raise self._deny(actor, f"allowance:{operation_id}", now, AdmissionDenied("settlement window key is malformed", reason="invalid_window_key"))
+            if action == "settle" and bound_fingerprint is not None:
+                # P12-TB10: revalidate the verified effective evidence
+                # version inside the settlement transaction itself, so
+                # a correction/evidence change that committed after
+                # the disposition was selected holds instead of
+                # settling a stale disposition.
+                if bound_attempt_id is None or self._effective_fingerprint(bound_attempt_id) != bound_fingerprint:
+                    conn.execute("ROLLBACK")
+                    raise self._deny(
+                        actor, f"allowance:{operation_id}", now,
+                        AdmissionDenied(
+                            "effective evidence changed before settlement commit",
+                            reason="effective_version_drift",
+                        ),
+                    )
             state = row["state"]
             updates = {}
             if action == "settle":
@@ -5094,8 +5109,48 @@ class RequestStore:
             raise
         return self.get_allowance_reservation(allowance_key, operation_id)
 
-    def settle_allowance_reservation(self, actor, allowance_key, operation_id, actual, now, window_key):
-        return self._allowance_transition(actor, allowance_key, operation_id, now, "settle", actual=actual, window_key=window_key)
+    def _effective_fingerprint(self, attempt_id):
+        """Digest of every input that decides a settlement disposition.
+
+        Binds a settlement to the verified effective evidence version:
+        effective evidence rows (corrections applied), correction chain
+        versions/proofs, latest verification, context link revision,
+        and the attempt report/state. Any drift changes the digest.
+        """
+        conn = self._conn
+        attempt = conn.execute(
+            "SELECT report_digest, state, disposition, request_id FROM attempts WHERE attempt_id = ?",
+            (attempt_id,),
+        ).fetchone()
+        verification = conn.execute(
+            "SELECT verification_id, result, tree_digest FROM verifications WHERE attempt_id = ?"
+            " ORDER BY CAST(substr(verification_id, 14) AS INTEGER) DESC LIMIT 1",
+            (attempt_id,),
+        ).fetchone()
+        link = conn.execute(
+            "SELECT head_revision FROM context_links WHERE request_id = ?",
+            (attempt["request_id"] if attempt else None,),
+        ).fetchone() if attempt else None
+        effective, corrections = self._effective_evidence(attempt_id)
+        material = {
+            "attempt": dict(attempt) if attempt else None,
+            "verification": dict(verification) if verification else None,
+            "head_revision": link["head_revision"] if link else None,
+            "effective": sorted(
+                (dict(r) for r in effective), key=lambda r: str(r.get("evidence_id"))),
+            "corrections": sorted(
+                ({"evidence_id": c.get("evidence_id"), "version": c.get("version"),
+                  "registered_source_digest": c.get("registered_source_digest"),
+                  "original_digest": c.get("original_digest")} for c in corrections),
+                key=lambda c: (str(c["evidence_id"]), c["version"] or 0)),
+        }
+        return hashlib.sha256(canonical_json(material).encode("utf-8")).hexdigest()
+
+    def settle_allowance_reservation(self, actor, allowance_key, operation_id, actual, now, window_key, *, bound_attempt_id=None, bound_fingerprint=None):
+        return self._allowance_transition(
+            actor, allowance_key, operation_id, now, "settle", actual=actual,
+            window_key=window_key, bound_attempt_id=bound_attempt_id,
+            bound_fingerprint=bound_fingerprint)
 
     def resolve_allowance_unknown(self, actor, allowance_key, operation_id, actual, now, window_key):
         return self._allowance_transition(actor, allowance_key, operation_id, now, "resolve_unknown", actual=actual, window_key=window_key)

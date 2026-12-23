@@ -275,6 +275,26 @@ alike (`tests/test_product_settlement_recovery.py`, which also
 mechanically maps every #66 reference case to a named
 CI-discovered product test).
 
+**P12-TB10 (#177) effective-version binding:** the disposition is
+bound to the verified effective evidence version selected at
+evaluation time (digest over effective evidence, correction chain,
+latest verification, context revision, and attempt report/state).
+The settle transaction revalidates that fingerprint inside its own
+`BEGIN IMMEDIATE` before posting; a correction or evidence change
+that committed after selection therefore holds the settlement
+(`effective_version_drift`, unresolved persisted, reservation
+preserved, no posting) instead of settling a stale disposition.
+Named fault points enumerate the reachable boundaries for matched,
+observed-only, and unresolved paths — `after_evidence_selection`
+(selection/disposition), the settle transaction `before_commit`,
+`after_settle_commit`, the result transaction `before_commit`, and
+`after_result_publication` — each followed by reopen + same-command
+retry proving at most one posting, exact balances, stable reasons,
+and no implicit release (`tests/test_product_tb10_settlement_boundaries.py`;
+race vector TB-V09 current). Observed-only settlement remains
+financial accounting only: work stays blocked and acceptance/retry
+stay separate.
+
 ## What offline exercise cannot establish
 
 Real provider launch/billing record shapes, id stability,

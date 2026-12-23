@@ -106,9 +106,9 @@
       "given": "A proven correction lands while settlement is in flight.",
       "when": "Settlement commits.",
       "expected_outcome": "hold_on_drift",
-      "expected_detail": "Settlement binds the verified effective fact version; drift holds without a second posting.",
-      "status": "outstanding",
-      "probe": null
+      "expected_detail": "Settlement binds the verified effective fact version (fingerprint revalidated inside the settle transaction); drift holds unresolved with effective_version_drift, reservation outstanding and no posting. Verified by SettlementCorrectionRaceProbeTest (TB10, #177).",
+      "status": "current",
+      "probe": "SettlementCorrectionRaceProbeTest.test_correction_racing_settlement_holds_on_drift"
     },
     {
       "id": "TB-V10-lifecycle-and-negatives",
