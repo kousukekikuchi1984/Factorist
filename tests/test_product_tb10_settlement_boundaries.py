@@ -201,6 +201,36 @@ class TB10SettlementBoundariesTest(ObservedSettlementTest):
         self.assertEqual(self._reservation()["state"], "outstanding")
         self.assertEqual(self._balances(), balances_before)
 
+    def test_drift_correction_between_capture_and_evaluation_holds(self):
+        # B1 window: fingerprint captured, correction commits before
+        # the disposition evaluation reads evidence. The stale
+        # matched disposition must never settle the corrected amount.
+        _admitted, attempt = self._matched_setup()
+        balances_before = self._balances()
+        hook = _PauseHook("after_fingerprint_capture")
+
+        def do_reconcile():
+            store = RequestStore(self.db)
+            try:
+                svc = self._service(store, fault_hook=hook, tag="tb10-drift-b1")
+                return svc.reconcile_billing_evidence(
+                    self.actor("os:olga"), "cmd-tb10-drift-b1",
+                    attempt["attempt_id"], NOW)
+            finally:
+                store.close()
+
+        thread, box = self._run(do_reconcile)
+        hook.arrived.wait(timeout=10)
+        self._correct_billing_amount(attempt, 7, "cmd-tb10-drift-b1-corr")
+        hook.release.wait(timeout=10)
+        self._join(thread, box)
+        self.assertNotIn("error", box, box)
+        result = box["value"]
+        self.assertEqual(result["status"], "unresolved", result)
+        self.assertIn("external_source_mismatch:billing_line", result["reasons"], result)
+        self.assertEqual(self._reservation()["state"], "outstanding")
+        self.assertEqual(self._balances(), balances_before)
+
     # --- AC2: named faults at each reachable boundary (matched path) ---
 
     def test_fault_after_evidence_selection_no_settle_then_retry(self):

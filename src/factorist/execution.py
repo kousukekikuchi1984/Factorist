@@ -1683,10 +1683,15 @@ class ExecutionService:
             authorize(actor, "reconcile_attempt", attempt["product_id"], now)
         except StoreError as exc:
             raise self.store._deny(actor, command_id, now, exc) from exc
-        evaluation = self.store.evaluate_reconciliation(attempt_id, now)
-        # P12-TB10: bind the disposition to this exact effective
-        # evidence version; the settle transaction revalidates it.
+        # P12-TB10/B1: capture the fingerprint BEFORE evaluating, so
+        # the disposition is bound to the exact version it was
+        # derived from. A commit after capture either lands before
+        # evaluation (and is reflected there, with the settle-time
+        # revalidation then holding on fingerprint mismatch) or
+        # after evaluation (caught by the settle transaction).
         _bound_fingerprint = self.store._effective_fingerprint(attempt_id)
+        self._fault_hook("after_fingerprint_capture")
+        evaluation = self.store.evaluate_reconciliation(attempt_id, now)
         self._fault_hook("after_evidence_selection")
         reservation = self.store.get_allowance_reservation_by_admission(
             attempt["admission_id"]

@@ -276,14 +276,17 @@ mechanically maps every #66 reference case to a named
 CI-discovered product test).
 
 **P12-TB10 (#177) effective-version binding:** the disposition is
-bound to the verified effective evidence version selected at
-evaluation time (digest over effective evidence, correction chain,
-latest verification, context revision, and attempt report/state).
-The settle transaction revalidates that fingerprint inside its own
-`BEGIN IMMEDIATE` before posting; a correction or evidence change
-that committed after selection therefore holds the settlement
-(`effective_version_drift`, unresolved persisted, reservation
-preserved, no posting) instead of settling a stale disposition.
+bound to the verified effective evidence version captured
+immediately before evaluation (digest over effective evidence,
+correction chain, latest verification, context revision, and
+attempt report/state). The settle transaction revalidates that
+fingerprint inside its own `BEGIN IMMEDIATE` before posting; a
+correction or evidence change that committed after capture either
+is reflected in the evaluation itself (and then held at settle by
+fingerprint mismatch) or lands after evaluation and is caught by
+the same revalidation — `effective_version_drift`, unresolved
+persisted, reservation preserved, no posting — instead of settling
+a stale disposition.
 Named fault points enumerate the reachable boundaries for matched,
 observed-only, and unresolved paths — `after_evidence_selection`
 (selection/disposition), the settle transaction `before_commit`,
