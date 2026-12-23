@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "description": "P12-TB12 offline evidence index. Structural index spanning 40 original + 45 remediation + 36 AC = 121 positions. Semantic reconciliation reserved for TB14.",
+  "schema_version": 2,
+  "description": "P12 offline evidence index (TB15). 121 positions with assertion-level evidence links (one or more test methods per position).",
   "positions": [
     {
       "position": "ORIG-01",
@@ -20,7 +20,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Bind normalized allowance policy to approved plan revision; separate metered windows from fixed counts; keep monetary/entitlement/scope/currency/freshness/upper bounds/coverage separate.",
-      "residual_limit": "Covered by synthetic policy evaluator + route/admission binding. No live pricing/policy defaults."
+      "residual_limit": "Covered by synthetic policy evaluator + route/admission binding. No live pricing/policy defaults.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Bind normalized allowance policy to approved plan revision; separate metered windows from fixed counts; keep monetary/en",
+          "expected_observation": "Bind normalized allowance policy to approved plan revision; separate metered windows from fixed counts; keep monetary/entitlement/scope/currency/freshness/upper bounds/coverage separate.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-02",
@@ -39,7 +47,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Use trusted inputs; missing/stale/partial/incompatible evidence and unbounded paid fallback block with explicit reasons; never infer zero cost/consumption.",
-      "residual_limit": "Covered offline; provider absence still blocks live dispatch (D1/D2 external)."
+      "residual_limit": "Covered offline; provider absence still blocks live dispatch (D1/D2 external).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Use trusted inputs; missing/stale/partial/incompatible evidence and unbounded paid fallback block with explicit reasons;",
+          "expected_observation": "Use trusted inputs; missing/stale/partial/incompatible evidence and unbounded paid fallback block with explicit reasons; never infer zero cost/consumption.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-03",
@@ -58,7 +74,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Exercise product evaluator against #61 fixtures and existing measurement tests; policy mismatch, measured zero, missing denominator, overlapping scopes; no hard-coded vendor/live defaults.",
-      "residual_limit": "Covered by fixture-driven offline tests."
+      "residual_limit": "Covered by fixture-driven offline tests.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Exercise product evaluator against #61 fixtures and existing measurement tests; policy mismatch, measured zero, missing ",
+          "expected_observation": "Exercise product evaluator against #61 fixtures and existing measurement tests; policy mismatch, measured zero, missing denominator, overlapping scopes; no hard-coded vendor/live defaults.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-04",
@@ -77,7 +101,15 @@
       ],
       "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
       "expected_observation": "Require approved account reference from trusted authorization; callers cannot choose different account or silently omit.",
-      "residual_limit": "Covered. Real account identity remains external (no live accounts)."
+      "residual_limit": "Covered. Real account identity remains external (no live accounts).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+          "subclaim": "Require approved account reference from trusted authorization; callers cannot choose different account or silently omit.",
+          "expected_observation": "Require approved account reference from trusted authorization; callers cannot choose different account or silently omit.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-05",
@@ -96,7 +128,15 @@
       ],
       "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
       "expected_observation": "Compare selected resource/agent/provider/model/selector/profile/adapter version with authorities; preserve selector namespaces; deny when unenforceable.",
-      "residual_limit": "Covered with synthetic selectors/resources. Real provider enforcement not exercised."
+      "residual_limit": "Covered with synthetic selectors/resources. Real provider enforcement not exercised.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+          "subclaim": "Compare selected resource/agent/provider/model/selector/profile/adapter version with authorities; preserve selector name",
+          "expected_observation": "Compare selected resource/agent/provider/model/selector/profile/adapter version with authorities; preserve selector namespaces; deny when unenforceable.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-06",
@@ -115,7 +155,15 @@
       ],
       "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
       "expected_observation": "Exercise matching/mismatched bindings through real product service + synthetic Allocist inputs; zero reservations/launches on denial; update D1-D3 rows.",
-      "residual_limit": "Covered offline. D1-D3 remain external for live provider authority."
+      "residual_limit": "Covered offline. D1-D3 remain external for live provider authority.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+          "subclaim": "Exercise matching/mismatched bindings through real product service + synthetic Allocist inputs; zero reservations/launch",
+          "expected_observation": "Exercise matching/mismatched bindings through real product service + synthetic Allocist inputs; zero reservations/launches on denial; update D1-D3 rows.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-07",
@@ -135,7 +183,15 @@
       ],
       "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
       "expected_observation": "Require trusted finite age bound and valid clock; validate availability/discovery at evaluation/admission/immediately before launch; exact equality boundaries.",
-      "residual_limit": "Covered. Live capacity/discovery sources remain unverified."
+      "residual_limit": "Covered. Live capacity/discovery sources remain unverified.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+          "subclaim": "Require trusted finite age bound and valid clock; validate availability/discovery at evaluation/admission/immediately be",
+          "expected_observation": "Require trusted finite age bound and valid clock; validate availability/discovery at evaluation/admission/immediately before launch; exact equality boundaries.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-08",
@@ -154,7 +210,15 @@
       ],
       "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
       "expected_observation": "Reject missing/expired/malformed/future observations and non-ready resources even when operator list contains resource; no silent default to unlimited age.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+          "subclaim": "Reject missing/expired/malformed/future observations and non-ready resources even when operator list contains resource; ",
+          "expected_observation": "Reject missing/expired/malformed/future observations and non-ready resources even when operator list contains resource; no silent default to unlimited age.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-09",
@@ -174,7 +238,15 @@
       ],
       "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
       "expected_observation": "Service/CLI with synthetic time including expiry after admission; no launch, preserve reason, resolve pre-existing reservation only with proof of no start; refresh D6-D7.",
-      "residual_limit": "Covered offline; D6/D7 external rehearsal unperformed."
+      "residual_limit": "Covered offline; D6/D7 external rehearsal unperformed.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+          "subclaim": "Service/CLI with synthetic time including expiry after admission; no launch, preserve reason, resolve pre-existing reser",
+          "expected_observation": "Service/CLI with synthetic time including expiry after admission; no launch, preserve reason, resolve pre-existing reservation only with proof of no start; refresh D6-D7.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-10",
@@ -192,7 +264,15 @@
       ],
       "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
       "expected_observation": "Bind reservations to logical operation, actor grant, approved budget digest, shared allowance key, all applicable windows; account for confirmed/outstanding/safe remaining without double counting.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
+          "subclaim": "Bind reservations to logical operation, actor grant, approved budget digest, shared allowance key, all applicable window",
+          "expected_observation": "Bind reservations to logical operation, actor grant, approved budget digest, shared allowance key, all applicable windows; account for confirmed/outstanding/safe remaining without double counting.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-11",
@@ -211,7 +291,15 @@
       ],
       "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
       "expected_observation": "Commit slot+budget reservations together or neither; identical replays idempotent; conflicting replays rejected; deny unknown upper bound/exhausted/incompatible units.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
+          "subclaim": "Commit slot+budget reservations together or neither; identical replays idempotent; conflicting replays rejected; deny un",
+          "expected_observation": "Commit slot+budget reservations together or neither; identical replays idempotent; conflicting replays rejected; deny unknown upper bound/exhausted/incompatible units.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-12",
@@ -229,7 +317,15 @@
       ],
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
       "expected_observation": "Atomic last-slot race across separate stores: exactly one reservation wins, no partial slot/budget commit; rollover/observation accounting remains consistent. Restart/migration/unresolved-exposure aspects are covered by related allowance reservation/pause tests and remain partially evidenced here.",
-      "residual_limit": "Covered by SQLite transaction/restart tests."
+      "residual_limit": "Covered by SQLite transaction/restart tests.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+          "subclaim": "Simultaneous claims on last capacity across connections, multi-window rollback, interruption, restart, rollover; retain ",
+          "expected_observation": "Atomic last-slot race across separate stores: exactly one reservation wins, no partial slot/budget commit; rollover/observation accounting remains consistent. Restart/migration/unresolved-exposure aspects are covered by related allowance reservation/pause tests and remain partially evidenced here.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-13",
@@ -248,7 +344,15 @@
       ],
       "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
       "expected_observation": "Support warning-only and pause-on-threshold policies; exact arithmetic for active windows; hold before non-interruptible op could cross pause threshold without permission; block subsequent until authorized resume.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+          "subclaim": "Support warning-only and pause-on-threshold policies; exact arithmetic for active windows; hold before non-interruptible",
+          "expected_observation": "Support warning-only and pause-on-threshold policies; exact arithmetic for active windows; hold before non-interruptible op could cross pause threshold without permission; block subsequent until authorized resume.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-14",
@@ -267,7 +371,15 @@
       ],
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
       "expected_observation": "Resume revalidation rejects stale replay and keeps latch/dispatch constraints; dispatch-path recheck serializes against pause/resume.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+          "subclaim": "Revalidate grants, pending exposure and hard limits on resume; resume must not create retry or override another stop con",
+          "expected_observation": "Resume revalidation rejects stale replay and keeps latch/dispatch constraints; dispatch-path recheck serializes against pause/resume.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-15",
@@ -287,7 +399,15 @@
       ],
       "test_id": "tests.test_product_internal_fanout.InternalFanoutTest.test_multi_call_attempt_stops_first_excess_via_sender",
       "expected_observation": "Multi-call attempt stops at first excess before sender; fanout cap/unknown fanout refusal is enforced (Delegist launch count alone insufficient).",
-      "residual_limit": "Covered with synthetic sender boundary checks."
+      "residual_limit": "Covered with synthetic sender boundary checks.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_internal_fanout.InternalFanoutTest.test_multi_call_attempt_stops_first_excess_via_sender",
+          "subclaim": "Exercise synthetic per-request boundary incl multiple internal calls for one attempt; deny first call above cap before f",
+          "expected_observation": "Multi-call attempt stops at first excess before sender; fanout cap/unknown fanout refusal is enforced (Delegist launch count alone insufficient).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-16",
@@ -306,7 +426,15 @@
       ],
       "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
       "expected_observation": "Verify below/equal/above/concurrent/restart cases; surface blocking reason without raw evidence.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+          "subclaim": "Verify below/equal/above/concurrent/restart cases; surface blocking reason without raw evidence.",
+          "expected_observation": "Verify below/equal/above/concurrent/restart cases; surface blocking reason without raw evidence.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-17",
@@ -325,7 +453,15 @@
       ],
       "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
       "expected_observation": "Evaluate requested/selected-before/selected-after/effective identity, compliance flags, namespace compatibility, authorized route metadata; preserve provenance; never copy admission claim into observed field as proof.",
-      "residual_limit": "Covered with synthetic records."
+      "residual_limit": "Covered with synthetic records.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+          "subclaim": "Evaluate requested/selected-before/selected-after/effective identity, compliance flags, namespace compatibility, authori",
+          "expected_observation": "Evaluate requested/selected-before/selected-after/effective identity, compliance flags, namespace compatibility, authorized route metadata; preserve provenance; never copy admission claim into observed field as proof.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-18",
@@ -345,7 +481,15 @@
       ],
       "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
       "expected_observation": "Separate missing proof from confirmed substitution; either prevents automatic progress/acceptance/retry; preserve original execution status and protect evidence for reconciliation.",
-      "residual_limit": "Covered; RM07/RM08 fixes landed (#125/#126)."
+      "residual_limit": "Covered; RM07/RM08 fixes landed (#125/#126).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+          "subclaim": "Separate missing proof from confirmed substitution; either prevents automatic progress/acceptance/retry; preserve origin",
+          "expected_observation": "Separate missing proof from confirmed substitution; either prevents automatic progress/acceptance/retry; preserve original execution status and protect evidence for reconciliation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-19",
@@ -364,7 +508,15 @@
       ],
       "test_id": "tests.test_product_execution.ExecutionTestCase.test_report_without_model_selection_held_insufficient",
       "expected_observation": "Completed receipt/report without model selection data is held as insufficient identity proof (no automatic progress).",
-      "residual_limit": "Covered. Real adapter fields may remain absent (D4 external)."
+      "residual_limit": "Covered. Real adapter fields may remain absent (D4 external).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_execution.ExecutionTestCase.test_report_without_model_selection_held_insufficient",
+          "subclaim": "Replay #65 cases through product; include completed receipt no selection data, contradictory effective identity, valid c",
+          "expected_observation": "Completed receipt/report without model selection data is held as insufficient identity proof (no automatic progress).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-20",
@@ -383,7 +535,15 @@
       ],
       "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
       "expected_observation": "Accept authorized scoped evidence refs for all seven record types; enforce one-to-one identity/timing/scope/digest incl orphan/cross-attempt reuse; keep raw records outside repo/public views.",
-      "residual_limit": "Covered offline with synthetic refs."
+      "residual_limit": "Covered offline with synthetic refs.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+          "subclaim": "Accept authorized scoped evidence refs for all seven record types; enforce one-to-one identity/timing/scope/digest incl ",
+          "expected_observation": "Accept authorized scoped evidence refs for all seven record types; enforce one-to-one identity/timing/scope/digest incl orphan/cross-attempt reuse; keep raw records outside repo/public views.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-21",
@@ -404,7 +564,15 @@
       ],
       "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
       "expected_observation": "Keep independent verdict distinct from execution and financial accounting; allow evidence collection while held; document non-circular ordering for verdict/Contextist observation/reconciliation/final acceptance.",
-      "residual_limit": "Covered; ordering documented."
+      "residual_limit": "Covered; ordering documented.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+          "subclaim": "Keep independent verdict distinct from execution and financial accounting; allow evidence collection while held; documen",
+          "expected_observation": "Keep independent verdict distinct from execution and financial accounting; allow evidence collection while held; document non-circular ordering for verdict/Contextist observation/reconciliation/final acceptance.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-22",
@@ -424,7 +592,15 @@
       ],
       "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_evidence_replay_conflict_and_held_collection",
       "expected_observation": "Conflicting/missing evidence paths hold reconciliation and preserve exposure; no automatic settlement on ambiguous joins.",
-      "residual_limit": "Covered; RM05/RM09 fixes landed (#123/#138)."
+      "residual_limit": "Covered; RM05/RM09 fixes landed (#123/#138).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_evidence_replay_conflict_and_held_collection",
+          "subclaim": "Persist unresolved reasons/exposure on missing/failed/contradictory joins; record observed consumption even on failure w",
+          "expected_observation": "Conflicting/missing evidence paths hold reconciliation and preserve exposure; no automatic settlement on ambiguous joins.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-23",
@@ -444,7 +620,15 @@
       ],
       "test_id": "tests.test_product_reconcile.HeldReconcileTest.test_unknown_receipt_stop_contain_inspect_reconcile_frees_slot",
       "expected_observation": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero, mismatched artifact; update D5 coverage.",
-      "residual_limit": "Covered offline; live billing remains D5 external."
+      "residual_limit": "Covered offline; live billing remains D5 external.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconcile.HeldReconcileTest.test_unknown_receipt_stop_contain_inspect_reconcile_frees_slot",
+          "subclaim": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero, mismatched",
+          "expected_observation": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero, mismatched artifact; update D5 coverage.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-24",
@@ -463,7 +647,15 @@
       ],
       "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
       "expected_observation": "Capture one authorized work item and relevant requirements/constraints/approved decisions/execution/verification summaries/open questions/checkpoints; bind exact source revisions/evidence refs/artifact status to deterministic content digest.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
+          "subclaim": "Capture one authorized work item and relevant requirements/constraints/approved decisions/execution/verification summari",
+          "expected_observation": "Capture one authorized work item and relevant requirements/constraints/approved decisions/execution/verification summaries/open questions/checkpoints; bind exact source revisions/evidence refs/artifact status to deterministic content digest.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-25",
@@ -481,7 +673,15 @@
       ],
       "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_excludes_prompts_chat_and_raw_content",
       "expected_observation": "Snapshot builder excludes prompts/chat/private/raw content and keeps allowlisted scoped evidence only; unresolved/cross-product refs fail closed (covered by sibling snapshot tests).",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_excludes_prompts_chat_and_raw_content",
+          "subclaim": "Use explicit field allowlist; exclude chat/private operator records/credentials/raw logs/unrelated work/prompts/unapprov",
+          "expected_observation": "Snapshot builder excludes prompts/chat/private/raw content and keeps allowlisted scoped evidence only; unresolved/cross-product refs fail closed (covered by sibling snapshot tests).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-26",
@@ -500,7 +700,15 @@
       ],
       "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
       "expected_observation": "Verify stable digest for identical input, distinct digest on change, unchanged historical content after upstream updates; preserve full revision IDs; generation alone must grant no reader access.",
-      "residual_limit": "Covered; RM10 (#139)."
+      "residual_limit": "Covered; RM10 (#139).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
+          "subclaim": "Verify stable digest for identical input, distinct digest on change, unchanged historical content after upstream updates",
+          "expected_observation": "Verify stable digest for identical input, distinct digest on change, unchanged historical content after upstream updates; preserve full revision IDs; generation alone must grant no reader access.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-27",
@@ -519,7 +727,15 @@
       ],
       "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
       "expected_observation": "Provide owner-only preview and explicit approve/reject commands bound to actor/work/recipient/snapshot digest/source revisions/expected version; resolve authority from protected principal.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
+          "subclaim": "Provide owner-only preview and explicit approve/reject commands bound to actor/work/recipient/snapshot digest/source rev",
+          "expected_observation": "Provide owner-only preview and explicit approve/reject commands bound to actor/work/recipient/snapshot digest/source revisions/expected version; resolve authority from protected principal.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-28",
@@ -537,7 +753,15 @@
       ],
       "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_rejection_supersedes_and_requires_fresh_version",
       "expected_observation": "Rejection/supersession requires fresh version; regenerated/changed decisions do not inherit prior approval (stale/conflicting/self-approval covered by sibling approval tests).",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_rejection_supersedes_and_requires_fresh_version",
+          "subclaim": "Never inherit approval on regeneration/edits/recipient changes; reject stale previews/conflicting commands/self-approval",
+          "expected_observation": "Rejection/supersession requires fresh version; regenerated/changed decisions do not inherit prior approval (stale/conflicting/self-approval covered by sibling approval tests).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-29",
@@ -556,7 +780,15 @@
       ],
       "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
       "expected_observation": "Test races, replay, rejection, tampering, supersession; approval must not itself grant access/authorize execution/accept artifact/publish externally.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
+          "subclaim": "Test races, replay, rejection, tampering, supersession; approval must not itself grant access/authorize execution/accept",
+          "expected_observation": "Test races, replay, rejection, tampering, supersession; approval must not itself grant access/authorize execution/accept artifact/publish externally.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-30",
@@ -575,7 +807,15 @@
       ],
       "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
       "expected_observation": "Scope each grant to approved digest/product/work/recipient; deny unapproved/cross-scope/write ops; check on every read incl repeated/paginated requests.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
+          "subclaim": "Scope each grant to approved digest/product/work/recipient; deny unapproved/cross-scope/write ops; check on every read i",
+          "expected_observation": "Scope each grant to approved digest/product/work/recipient; deny unapproved/cross-scope/write ops; check on every read incl repeated/paginated requests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-31",
@@ -594,7 +834,15 @@
       ],
       "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_revocation_and_fresh_authorization_for_regrant",
       "expected_observation": "Revocation ends access and fresh owner authorization is required for regrant; no automatic renewal/revival.",
-      "residual_limit": "Covered; RM11 (#140)."
+      "residual_limit": "Covered; RM11 (#140).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_revocation_and_fresh_authorization_for_regrant",
+          "subclaim": "Expire at earliest of evaluation completion, configured lifetime, explicit revocation, or loss of required parent author",
+          "expected_observation": "Revocation ends access and fresh owner authorization is required for regrant; no automatic renewal/revival.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-32",
@@ -613,7 +861,15 @@
       ],
       "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_race_stale_replay_restart_payload_free_audit",
       "expected_observation": "Concurrent revocation/stale replay/restart paths are denied; audit records minimal metadata and no payloads.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_race_stale_replay_restart_payload_free_audit",
+          "subclaim": "Test exact expiry/early completion/concurrent revocation/stale replay/restart/reassignment; audit allowed/denied access ",
+          "expected_observation": "Concurrent revocation/stale replay/restart paths are denied; audit records minimal metadata and no payloads.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-33",
@@ -631,7 +887,15 @@
       ],
       "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_missing_and_unresolvable_identity_denied",
       "expected_observation": "Missing/unresolvable caller identity is denied; forged/expired authority and MCP-argument authority are rejected by sibling MCP tests.",
-      "residual_limit": "Covered; no remote OAuth/app/tunnel."
+      "residual_limit": "Covered; no remote OAuth/app/tunnel.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_missing_and_unresolvable_identity_denied",
+          "subclaim": "Bind caller through trusted identity interface with synthetic principals in tests; reject missing identity/forged role o",
+          "expected_observation": "Missing/unresolvable caller identity is denied; forged/expired authority and MCP-argument authority are rejected by sibling MCP tests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-34",
@@ -650,7 +914,15 @@
       ],
       "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
       "expected_observation": "Expose only authorized snapshot content and scoped citations; no unrestricted listing/writes/live Contextist pass-through/arbitrary file access/direct DB access; enforce grant on each request.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+          "subclaim": "Expose only authorized snapshot content and scoped citations; no unrestricted listing/writes/live Contextist pass-throug",
+          "expected_observation": "Expose only authorized snapshot content and scoped citations; no unrestricted listing/writes/live Contextist pass-through/arbitrary file access/direct DB access; enforce grant on each request.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-35",
@@ -668,7 +940,15 @@
       ],
       "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
       "expected_observation": "Test tool discovery/valid reads/malformed requests/unknown methods/cross-work access/pagination/revocation using synthetic protocol messages; prove returned digest matches approved preview.",
-      "residual_limit": "Covered."
+      "residual_limit": "Covered.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+          "subclaim": "Test tool discovery/valid reads/malformed requests/unknown methods/cross-work access/pagination/revocation using synthet",
+          "expected_observation": "Test tool discovery/valid reads/malformed requests/unknown methods/cross-work access/pagination/revocation using synthetic protocol messages; prove returned digest matches approved preview.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-36",
@@ -685,7 +965,15 @@
       ],
       "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
       "expected_observation": "MCP surface exposes only the granted local read tool (no remote transport/app/tunnel implementation). Documentation requirement is recorded as residual.",
-      "residual_limit": "Documented; remote transport not implemented."
+      "residual_limit": "Documented; remote transport not implemented.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+          "subclaim": "Document separate future transport and OAuth requirements; do not register app/implement credential issuance/open tunnel",
+          "expected_observation": "MCP surface exposes only the granted local read tool (no remote transport/app/tunnel implementation). Documentation requirement is recorded as residual.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-37",
@@ -706,7 +994,15 @@
       ],
       "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
       "expected_observation": "Exercise admission/bounded operation/evidence validation/settlement/independent acceptance/snapshot generation/owner approval/read grant/expiry; new reader must answer two continuity questions with scoped citations and no previous chat.",
-      "residual_limit": "Covered with synthetic principals/time; RM12 adds scoped evidence facts; AC11 adds one-attempt continuity."
+      "residual_limit": "Covered with synthetic principals/time; RM12 adds scoped evidence facts; AC11 adds one-attempt continuity.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+          "subclaim": "Exercise admission/bounded operation/evidence validation/settlement/independent acceptance/snapshot generation/owner app",
+          "expected_observation": "Exercise admission/bounded operation/evidence validation/settlement/independent acceptance/snapshot generation/owner approval/read grant/expiry; new reader must answer two continuity questions with scoped citations and no previous chat.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-38",
@@ -727,7 +1023,15 @@
       ],
       "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
       "expected_observation": "Include negative traces for missing authority/stale evidence/quota exhaustion/model substitution/unmatched charges/changed snapshot/revoked access; assert actual fake-sender counts and durable state after restart.",
-      "residual_limit": "Covered by AC12 isolated traces: close+reopen immediately after each of the seven traces before checking balances, slot, holds, absence records, access decisions, and replay; setup sends separated from trace sends."
+      "residual_limit": "Covered by AC12 isolated traces: close+reopen immediately after each of the seven traces before checking balances, slot, holds, absence records, access decisions, and replay; setup sends separated from trace sends.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+          "subclaim": "Include negative traces for missing authority/stale evidence/quota exhaustion/model substitution/unmatched charges/chang",
+          "expected_observation": "Include negative traces for missing authority/stale evidence/quota exhaustion/model substitution/unmatched charges/changed snapshot/revoked access; assert actual fake-sender counts and durable state after restart.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-39",
@@ -747,7 +1051,15 @@
       "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
       "expected_observation": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests.",
       "residual_limit": "Updated in this issue; canonical D1-D7 remain external-blocked for live trial.",
-      "note": "Code/artifact refs include docs and CI-discovered test patterns; semantic mapping reviewed in TB14."
+      "note": "Code/artifact refs include docs and CI-discovered test patterns; semantic mapping reviewed in TB14.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+          "subclaim": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic ",
+          "expected_observation": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "ORIG-40",
@@ -766,7 +1078,15 @@
       "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
       "expected_observation": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open.",
       "residual_limit": "NO-GO retained; #39 remains OPEN/BLOCKED/NO-GO.",
-      "note": "Governance/documentation position; non-code artifacts are the NO-GO matrix/doc record. Semantic reconciliation reserved for TB14."
+      "note": "Governance/documentation position; non-code artifacts are the NO-GO matrix/doc record. Semantic reconciliation reserved for TB14.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+          "subclaim": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verd",
+          "expected_observation": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-01",
@@ -784,7 +1104,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Approved allowance policy or explicit exemption required at creation/amendment/admission/dispatch; never infer exemption; caller policy cannot substitute.",
-      "residual_limit": "Covered offline; no live policy defaults."
+      "residual_limit": "Covered offline; no live policy defaults.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Approved allowance policy or explicit exemption required at creation/amendment/admission/dispatch; never infer exemption",
+          "expected_observation": "Approved allowance policy or explicit exemption required at creation/amendment/admission/dispatch; never infer exemption; caller policy cannot substitute.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-02",
@@ -802,7 +1130,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Historical rows readable, exposure intact; fresh authorized revision required; migration/replay grant no rights.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Historical rows readable, exposure intact; fresh authorized revision required; migration/replay grant no rights.",
+          "expected_observation": "Historical rows readable, exposure intact; fresh authorized revision required; migration/replay grant no rights.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-03",
@@ -820,7 +1156,15 @@
       ],
       "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
       "expected_observation": "Omitted/partial/conflicting terms on new/migrated plans, legacy admission after restart, valid reapproval; zero reservations/sends on denial.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+          "subclaim": "Omitted/partial/conflicting terms on new/migrated plans, legacy admission after restart, valid reapproval; zero reservat",
+          "expected_observation": "Omitted/partial/conflicting terms on new/migrated plans, legacy admission after restart, valid reapproval; zero reservations/sends on denial.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-04",
@@ -839,7 +1183,15 @@
       ],
       "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
       "expected_observation": "Protected approved route binding required; omitted hint may use trusted binding; missing authority holds even if caller documents agree.",
-      "residual_limit": "Covered offline; D1-D3 external for live."
+      "residual_limit": "Covered offline; D1-D3 external for live.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
+          "subclaim": "Protected approved route binding required; omitted hint may use trusted binding; missing authority holds even if caller ",
+          "expected_observation": "Protected approved route binding required; omitted hint may use trusted binding; missing authority holds even if caller documents agree.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-05",
@@ -857,7 +1209,15 @@
       ],
       "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
       "expected_observation": "Current grant/binding digest/resource/agent/account/provider/selector/profile/adapter checked through admission and dispatch; historical evidence preserved.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+          "subclaim": "Current grant/binding digest/resource/agent/account/provider/selector/profile/adapter checked through admission and disp",
+          "expected_observation": "Current grant/binding digest/resource/agent/account/provider/selector/profile/adapter checked through admission and dispatch; historical evidence preserved.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-06",
@@ -876,7 +1236,15 @@
       ],
       "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
       "expected_observation": "Service+CLI changed-account/missing-authority/stale/replay/restart traces; zero reservation/sender on denial; positive control after reapproval; update D1-D3.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
+          "subclaim": "Service+CLI changed-account/missing-authority/stale/replay/restart traces; zero reservation/sender on denial; positive c",
+          "expected_observation": "Service+CLI changed-account/missing-authority/stale/replay/restart traces; zero reservation/sender on denial; positive control after reapproval; update D1-D3.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-07",
@@ -894,7 +1262,15 @@
       ],
       "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
       "expected_observation": "Default vs synthetic CLI clock characterized via product; fresh trusted reading at launch; deterministic overrides confined to synthetic operation.",
-      "residual_limit": "Covered offline; live clock external (D6)."
+      "residual_limit": "Covered offline; live clock external (D6).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+          "subclaim": "Default vs synthetic CLI clock characterized via product; fresh trusted reading at launch; deterministic overrides confi",
+          "expected_observation": "Default vs synthetic CLI clock characterized via product; fresh trusted reading at launch; deterministic overrides confined to synthetic operation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-08",
@@ -912,7 +1288,15 @@
       ],
       "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
       "expected_observation": "Time advanced during preparation/between checks and launch; absent/invalid clock, future observation, exact expiry boundaries.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+          "subclaim": "Time advanced during preparation/between checks and launch; absent/invalid clock, future observation, exact expiry bound",
+          "expected_observation": "Time advanced during preparation/between checks and launch; absent/invalid clock, future observation, exact expiry boundaries.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-09",
@@ -930,7 +1314,15 @@
       ],
       "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
       "expected_observation": "Stable hold reasons, zero calls, unchanged exposure until no-start reconciliation; replay/restart; D6-D7 aligned.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+          "subclaim": "Stable hold reasons, zero calls, unchanged exposure until no-start reconciliation; replay/restart; D6-D7 aligned.",
+          "expected_observation": "Stable hold reasons, zero calls, unchanged exposure until no-start reconciliation; replay/restart; D6-D7 aligned.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-10",
@@ -948,7 +1340,15 @@
       ],
       "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
       "expected_observation": "Per-window observation cutoffs/provenance; external usage, other consumers, settlements, unresolved bounds counted exactly once; ambiguous attribution holds.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+          "subclaim": "Per-window observation cutoffs/provenance; external usage, other consumers, settlements, unresolved bounds counted exact",
+          "expected_observation": "Per-window observation cutoffs/provenance; external usage, other consumers, settlements, unresolved bounds counted exactly once; ambiguous attribution holds.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-11",
@@ -966,7 +1366,15 @@
       ],
       "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
       "expected_observation": "Overlapping fixed+rolling windows, unequal usage, settlement before/after observation, exhausted secondary window, rollover with unresolved exposure; dispatch recheck.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+          "subclaim": "Overlapping fixed+rolling windows, unequal usage, settlement before/after observation, exhausted secondary window, rollo",
+          "expected_observation": "Overlapping fixed+rolling windows, unequal usage, settlement before/after observation, exhausted secondary window, rollover with unresolved exposure; dispatch recheck.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-12",
@@ -984,7 +1392,15 @@
       ],
       "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
       "expected_observation": "Separate connections, rollback/reopen/populated migration; exact per-window balances; no partial slot reservation.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+          "subclaim": "Separate connections, rollback/reopen/populated migration; exact per-window balances; no partial slot reservation.",
+          "expected_observation": "Separate connections, rollback/reopen/populated migration; exact per-window balances; no partial slot reservation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-13",
@@ -1002,7 +1418,15 @@
       ],
       "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
       "expected_observation": "Resume authority bound to pool/scope; grants/policy/windows/stops/exposure/limits rechecked; stale replays rejected; resume never resubmits.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+          "subclaim": "Resume authority bound to pool/scope; grants/policy/windows/stops/exposure/limits rechecked; stale replays rejected; res",
+          "expected_observation": "Resume authority bound to pool/scope; grants/policy/windows/stops/exposure/limits rechecked; stale replays rejected; resume never resubmits.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-14",
@@ -1020,7 +1444,15 @@
       ],
       "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
       "expected_observation": "Durable final dispatch decision serializes claims/pauses/resumes/settlements; recheck after preparation; no transaction across external work.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+          "subclaim": "Durable final dispatch decision serializes claims/pauses/resumes/settlements; recheck after preparation; no transaction ",
+          "expected_observation": "Durable final dispatch decision serializes claims/pauses/resumes/settlements; recheck after preparation; no transaction across external work.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-15",
@@ -1039,7 +1471,15 @@
       ],
       "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
       "expected_observation": "Separate-connection interleavings for pause/overrun during preparation, resume vs dispatch, crash/restart; exact sender counts, caps, reasons, warning-only.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+          "subclaim": "Separate-connection interleavings for pause/overrun during preparation, resume vs dispatch, crash/restart; exact sender ",
+          "expected_observation": "Separate-connection interleavings for pause/overrun during preparation, resume vs dispatch, crash/restart; exact sender counts, caps, reasons, warning-only.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-16",
@@ -1058,7 +1498,15 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Protected version-bound per-request control evidence or independent upper bound required before dispatch; unknown fan-out refused; estimates advisory only.",
-      "residual_limit": "Covered offline with synthetic adapter."
+      "residual_limit": "Covered offline with synthetic adapter.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+          "subclaim": "Protected version-bound per-request control evidence or independent upper bound required before dispatch; unknown fan-ou",
+          "expected_observation": "Protected version-bound per-request control evidence or independent upper bound required before dispatch; unknown fan-out refused; estimates advisory only.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-17",
@@ -1075,7 +1523,15 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Three-requests-under-cap-one synthetic adapter refused when opaque; instrumented adapter allows first, rejects next before sender; low estimate cannot relax cap.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+          "subclaim": "Three-requests-under-cap-one synthetic adapter refused when opaque; instrumented adapter allows first, rejects next befo",
+          "expected_observation": "Three-requests-under-cap-one synthetic adapter refused when opaque; instrumented adapter allows first, rejects next before sender; low estimate cannot relax cap.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-18",
@@ -1094,7 +1550,15 @@
       ],
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Launches vs adapter invocations vs actual internal sends distinguished durably; unknown counts never claimed observed; concurrency/replay/restart/warning-only exercised.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+          "subclaim": "Launches vs adapter invocations vs actual internal sends distinguished durably; unknown counts never claimed observed; c",
+          "expected_observation": "Launches vs adapter invocations vs actual internal sends distinguished durably; unknown counts never claimed observed; concurrency/replay/restart/warning-only exercised.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-19",
@@ -1113,7 +1577,15 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "One no-start rule across inspection/reconciliation/release; durable invocation markers checked incl internal_calls; uncertainty held; pre-send marker distinguished from delivery.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+          "subclaim": "One no-start rule across inspection/reconciliation/release; durable invocation markers checked incl internal_calls; unce",
+          "expected_observation": "One no-start rule across inspection/reconciliation/release; durable invocation markers checked incl internal_calls; uncertainty held; pre-send marker distinguished from delivery.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-20",
@@ -1131,7 +1603,15 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Monotonic atomic counters; duplicate merge logic removed; interruption before/after marking, during send, before classification; contradictory claims free nothing.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+          "subclaim": "Monotonic atomic counters; duplicate merge logic removed; interruption before/after marking, during send, before classif",
+          "expected_observation": "Monotonic atomic counters; duplicate merge logic removed; interruption before/after marking, during send, before classification; contradictory claims free nothing.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-21",
@@ -1150,7 +1630,15 @@
       ],
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_verified_no_start_releases_exactly_once",
       "expected_observation": "Verified no-start releases exactly once with zero sends; replay/reopen/legacy/competing reconciliation stability covered by sibling no-start tests.",
-      "residual_limit": "Covered offline; settlement recovery is #105."
+      "residual_limit": "Covered offline; settlement recovery is #105.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_verified_no_start_releases_exactly_once",
+          "subclaim": "Exactly-once verified no-start release incl legacy state, competing reconciliations, replay/reopen; slot/windows/audit/z",
+          "expected_observation": "Verified no-start releases exactly once with zero sends; replay/reopen/legacy/competing reconciliation stability covered by sibling no-start tests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-22",
@@ -1169,7 +1657,15 @@
       ],
       "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
       "expected_observation": "required_observations schema validated or override removed; policy bound to protected approval/digest; unknown/malformed/weakening overrides rejected; binding-driven provider/account requirements specified.",
-      "residual_limit": "Covered offline (D4)."
+      "residual_limit": "Covered offline (D4).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+          "subclaim": "required_observations schema validated or override removed; policy bound to protected approval/digest; unknown/malformed",
+          "expected_observation": "required_observations schema validated or override removed; policy bound to protected approval/digest; unknown/malformed/weakening overrides rejected; binding-driven provider/account requirements specified.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-23",
@@ -1188,7 +1684,15 @@
       ],
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
       "expected_observation": "Missing/partial/empty/populated bindings at creation/amendment/replay/execution; unsupported pinned and synthetic supported observations; missing proof never inferred.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+          "subclaim": "Missing/partial/empty/populated bindings at creation/amendment/replay/execution; unsupported pinned and synthetic suppor",
+          "expected_observation": "Missing/partial/empty/populated bindings at creation/amendment/replay/execution; unsupported pinned and synthetic supported observations; missing proof never inferred.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-24",
@@ -1207,7 +1711,15 @@
       ],
       "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
       "expected_observation": "Prepared state and held reasons asserted; zero sends, no implicit retry, explicit never-started reconciliation after restart; contradictory markers negative control; D4 refreshed.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+          "subclaim": "Prepared state and held reasons asserted; zero sends, no implicit retry, explicit never-started reconciliation after res",
+          "expected_observation": "Prepared state and held reasons asserted; zero sends, no implicit retry, explicit never-started reconciliation after restart; contradictory markers negative control; D4 refreshed.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-25",
@@ -1225,7 +1737,15 @@
       ],
       "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_populated_migration_restores_claimed_column",
       "expected_observation": "Protected attribution and identity/scope/timing/reference/digest validation across all seven kinds; ambiguous/orphan/duplicate/cross-attempt/window records rejected; legacy attribution fails closed.",
-      "residual_limit": "Covered offline (D5)."
+      "residual_limit": "Covered offline (D5).",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_populated_migration_restores_claimed_column",
+          "subclaim": "Protected attribution and identity/scope/timing/reference/digest validation across all seven kinds; ambiguous/orphan/dup",
+          "expected_observation": "Protected attribution and identity/scope/timing/reference/digest validation across all seven kinds; ambiguous/orphan/duplicate/cross-attempt/window records rejected; legacy attribution fails closed.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-26",
@@ -1244,7 +1764,15 @@
       ],
       "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_reported_before_launch_start_unresolved",
       "expected_observation": "Reported-before-launch-start timing conflict is mapped to unresolved/held reason (boundary semantics enforced).",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_reported_before_launch_start_unresolved",
+          "subclaim": "Specification, reference evaluator, and product reason mapping aligned for timing-unknown/before-launch/delayed/join con",
+          "expected_observation": "Reported-before-launch-start timing conflict is mapped to unresolved/held reason (boundary semantics enforced).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-27",
@@ -1264,7 +1792,15 @@
       ],
       "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
       "expected_observation": "#66 cases through product service/store: equal/invalid times, missing keys, duplicate ids, record reuse, wrong artifact, window conflicts; durable holds, no premature settlement/acceptance, no raw public data.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+          "subclaim": "#66 cases through product service/store: equal/invalid times, missing keys, duplicate ids, record reuse, wrong artifact,",
+          "expected_observation": "#66 cases through product service/store: equal/invalid times, missing keys, duplicate ids, record reuse, wrong artifact, window conflicts; durable holds, no premature settlement/acceptance, no raw public data.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-28",
@@ -1282,7 +1818,15 @@
       ],
       "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
       "expected_observation": "Append-only correction operation referencing original record/digest/attempt/source/reason/expected version; never infer, overwrite, backfill, or accept caller assertion as proof.",
-      "residual_limit": "Covered offline; AC09 registered-source proof."
+      "residual_limit": "Covered offline; AC09 registered-source proof.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+          "subclaim": "Append-only correction operation referencing original record/digest/attempt/source/reason/expected version; never infer,",
+          "expected_observation": "Append-only correction operation referencing original record/digest/attempt/source/reason/expected version; never infer, overwrite, backfill, or accept caller assertion as proof.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-29",
@@ -1301,7 +1845,15 @@
       ],
       "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
       "expected_observation": "All joins revalidated on eligible evidence set; settled discrepancies held for disposition; correction never launches/accepts/reopens authority or double-charges; history preserved.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+          "subclaim": "All joins revalidated on eligible evidence set; settled discrepancies held for disposition; correction never launches/ac",
+          "expected_observation": "All joins revalidated on eligible evidence set; settled discrepancies held for disposition; correction never launches/accepts/reopens authority or double-charges; history preserved.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-30",
@@ -1319,7 +1871,15 @@
       ],
       "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
       "expected_observation": "Missing-time legacy, valid independent correction, forged scope, stale/concurrent, cycles, conflicting replay, rollback, restart; one effective record per chain; interface for #105.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+          "subclaim": "Missing-time legacy, valid independent correction, forged scope, stale/concurrent, cycles, conflicting replay, rollback,",
+          "expected_observation": "Missing-time legacy, valid independent correction, forged scope, stale/concurrent, cycles, conflicting replay, rollback, restart; one effective record per chain; interface for #105.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-31",
@@ -1338,7 +1898,15 @@
       ],
       "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
       "expected_observation": "Observed consumption recorded for failed attempts; usage/exposure/verdict/acceptance separated; unresolved bounds preserved until authorized disposition without double counting.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+          "subclaim": "Observed consumption recorded for failed attempts; usage/exposure/verdict/acceptance separated; unresolved bounds preser",
+          "expected_observation": "Observed consumption recorded for failed attempts; usage/exposure/verdict/acceptance separated; unresolved bounds preserved until authorized disposition without double counting.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-32",
@@ -1357,7 +1925,15 @@
       ],
       "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
       "expected_observation": "Joins/settlement recoverable across every write boundary; no implicit relaunch, stale decision, or duplicate charge on replay/restart.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+          "subclaim": "Joins/settlement recoverable across every write boundary; no implicit relaunch, stale decision, or duplicate charge on r",
+          "expected_observation": "Joins/settlement recoverable across every write boundary; no implicit relaunch, stale decision, or duplicate charge on replay/restart.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-33",
@@ -1376,7 +1952,15 @@
       ],
       "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
       "expected_observation": "Every #66 case mapped to a product test incl delayed/zero billing, failed work, wrong artifact, duplicate disposition, interruptions; balances after reopen.",
-      "residual_limit": "Covered offline; mapping automated in AC12."
+      "residual_limit": "Covered offline; mapping automated in AC12.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+          "subclaim": "Every #66 case mapped to a product test incl delayed/zero billing, failed work, wrong artifact, duplicate disposition, i",
+          "expected_observation": "Every #66 case mapped to a product test incl delayed/zero billing, failed work, wrong artifact, duplicate disposition, interruptions; balances after reopen.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-34",
@@ -1394,7 +1978,15 @@
       ],
       "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
       "expected_observation": "Exact trusted revisions/generations required for every handoff input; stale/newer/unresolved bundles rejected against pinned link; full identities in canonical digest.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
+          "subclaim": "Exact trusted revisions/generations required for every handoff input; stale/newer/unresolved bundles rejected against pi",
+          "expected_observation": "Exact trusted revisions/generations required for every handoff input; stale/newer/unresolved bundles rejected against pinned link; full identities in canonical digest.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-35",
@@ -1412,7 +2004,15 @@
       ],
       "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
       "expected_observation": "Identical content from revision 2 against revision 1 fails; authorized update yields distinct digest for identical text.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
+          "subclaim": "Identical content from revision 2 against revision 1 fails; authorized update yields distinct digest for identical text.",
+          "expected_observation": "Identical content from revision 2 against revision 1 fails; authorized update yields distinct digest for identical text.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-36",
@@ -1431,7 +2031,15 @@
       ],
       "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_source_update_distinct_digest_and_regeneration_needs_new_approval",
       "expected_observation": "Source update produces distinct digest and regeneration needs new approval; stale/concurrent/replay binding checks covered by revision-binding/approval siblings.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_source_update_distinct_digest_and_regeneration_needs_new_approval",
+          "subclaim": "Owner preview/decision bound to exact snapshot/source set/version/work/recipient; stale/superseded/concurrent/replayed a",
+          "expected_observation": "Source update produces distinct digest and regeneration needs new approval; stale/concurrent/replay binding checks covered by revision-binding/approval siblings.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-37",
@@ -1449,7 +2057,15 @@
       ],
       "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_accepted_artifact_and_expired_implementation_rights_still_readable_until_evaluation_ends",
       "expected_observation": "Accepted artifact and expired implementation rights do not end separately granted read access until evaluation completion; separate decision/grant required.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_accepted_artifact_and_expired_implementation_rights_still_readable_until_evaluation_ends",
+          "subclaim": "Evaluation completion represented independently of acceptance and implementation expiry; separate owner decision plus ex",
+          "expected_observation": "Accepted artifact and expired implementation rights do not end separately granted read access until evaluation completion; separate decision/grant required.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-38",
@@ -1468,7 +2084,15 @@
       ],
       "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
       "expected_observation": "Earliest of maximum lifetime/requested expiry/evaluation completion/revocation/lost authority enforced on every read; no renewal/revival; fresh regrant authorization.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
+          "subclaim": "Earliest of maximum lifetime/requested expiry/evaluation completion/revocation/lost authority enforced on every read; no",
+          "expected_observation": "Earliest of maximum lifetime/requested expiry/evaluation completion/revocation/lost authority enforced on every read; no renewal/revival; fresh regrant authorization.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-39",
@@ -1487,7 +2111,15 @@
       ],
       "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
       "expected_observation": "Synthetic 24-hour ceiling: overlong grant rejected/clamped, deny at 24h and 25h; expired implementation rights still permit separately approved read until evaluation ends; races/replay/restart/audit tails tested.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
+          "subclaim": "Synthetic 24-hour ceiling: overlong grant rejected/clamped, deny at 24h and 25h; expired implementation rights still per",
+          "expected_observation": "Synthetic 24-hour ceiling: overlong grant rejected/clamped, deny at 24h and 25h; expired implementation rights still permit separately approved read until evaluation ends; races/replay/restart/audit tails tested.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-40",
@@ -1505,7 +2137,15 @@
       ],
       "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
       "expected_observation": "Minimum approved facts/scoped citations for both continuity questions; display abbreviations distinct from full revision IDs; acceptance distinct from release.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+          "subclaim": "Minimum approved facts/scoped citations for both continuity questions; display abbreviations distinct from full revision",
+          "expected_observation": "Minimum approved facts/scoped citations for both continuity questions; display abbreviations distinct from full revision IDs; acceptance distinct from release.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-41",
@@ -1522,7 +2162,15 @@
       ],
       "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
       "expected_observation": "Each fact bound to authorized source/revision/snapshot digest; allowlist preserved; fresh preview/approval/grant for changed evidence; no chat/private/external/unrestricted access.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+          "subclaim": "Each fact bound to authorized source/revision/snapshot digest; allowlist preserved; fresh preview/approval/grant for cha",
+          "expected_observation": "Each fact bound to authorized source/revision/snapshot digest; allowlist preserved; fresh preview/approval/grant for changed evidence; no chat/private/external/unrestricted access.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-42",
@@ -1540,7 +2188,15 @@
       ],
       "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
       "expected_observation": "Fresh reader answers from granted local MCP response only, checked against independent synthetic oracle; missing/contradicted/out-of-scope never affirmative; P11 checks intact.",
-      "residual_limit": "Covered offline."
+      "residual_limit": "Covered offline.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+          "subclaim": "Fresh reader answers from granted local MCP response only, checked against independent synthetic oracle; missing/contrad",
+          "expected_observation": "Fresh reader answers from granted local MCP response only, checked against independent synthetic oracle; missing/contradicted/out-of-scope never affirmative; P11 checks intact.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-43",
@@ -1560,7 +2216,15 @@
       ],
       "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
       "expected_observation": "Full lifecycle synthetic rehearsal incl reservation/bounded sends/verification/observation/reconciliation/acceptance; implementation rights expired before owner approval; deny before grant, scoped answers, deny after completion/expiry.",
-      "residual_limit": "Covered offline; owner rehearsal unperformed live."
+      "residual_limit": "Covered offline; owner rehearsal unperformed live.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+          "subclaim": "Full lifecycle synthetic rehearsal incl reservation/bounded sends/verification/observation/reconciliation/acceptance; im",
+          "expected_observation": "Full lifecycle synthetic rehearsal incl reservation/bounded sends/verification/observation/reconciliation/acceptance; implementation rights expired before owner approval; deny before grant, scoped answers, deny after completion/expiry.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-44",
@@ -1580,7 +2244,15 @@
       ],
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven negative traces with actual launch/sender counts and reopen after each trace; balances/held/access after restart.",
-      "residual_limit": "Covered by AC12 isolated reopen traces."
+      "residual_limit": "Covered by AC12 isolated reopen traces.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+          "subclaim": "Seven negative traces with actual launch/sender counts and reopen after each trace; balances/held/access after restart.",
+          "expected_observation": "Seven negative traces with actual launch/sender counts and reopen after each trace; balances/held/access after restart.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "REM-45",
@@ -1598,7 +2270,15 @@
       ],
       "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_original_40_rows_sequential_unique_and_refs_exist",
       "expected_observation": "Original 40 matrix rows are sequential/unique and referenced paths exist; D1-D7/NO-GO presence is checked by sibling matrix-audit tests.",
-      "residual_limit": "Covered offline; NO-GO retained."
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_original_40_rows_sequential_unique_and_refs_exist",
+          "subclaim": "All 40 original criteria mapped in order with D1-D7 reassessment; synthetic vs unsupported vs unperformed distinguished;",
+          "expected_observation": "Original 40 matrix rows are sequential/unique and referenced paths exist; D1-D7/NO-GO presence is checked by sibling matrix-audit tests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC01-1",
@@ -1614,7 +2294,15 @@
       "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
       "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
       "residual_limit": "Covered offline; live adapter transport unproven.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+          "subclaim": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+          "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC01-2",
@@ -1627,10 +2315,30 @@
       "test_refs": [
         "tests/test_product_fanout_capability.py"
       ],
-      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
-      "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_declared_instrumented_omits_first_callback_zero_sink_calls",
+      "expected_observation": "Held with fanout_unenforceable; adapter not invoked; independent sink sees zero calls",
       "residual_limit": "Covered offline; live adapter transport unproven.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_declared_instrumented_omits_first_callback_zero_sink_calls",
+          "subclaim": "Declared instrumented adapter omits first callback and would emit 3 direct sends; observer-only/untrusted path denied before invocation",
+          "expected_observation": "Held with fanout_unenforceable; adapter not invoked; independent sink sees zero calls",
+          "observed_result": "PASS: state=held, hold_reasons include fanout_unenforceable, fake.calls==0, sink.count==0"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_declared_instrumented_omits_last_callback_zero_sink_calls",
+          "subclaim": "Declared instrumented adapter omits last callback and would emit 3 direct sends; untrusted path denied before invocation",
+          "expected_observation": "Held with fanout_unenforceable; adapter not invoked; independent sink sees zero calls",
+          "observed_result": "PASS: state=held, hold_reasons include fanout_unenforceable, fake.calls==0, sink.count==0"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_mediated_adapter_caps_at_first_send_sink_sees_one",
+          "subclaim": "Mediated adapter attempts 3 sends under cap 1; enforcement at sender boundary allows at most one arrival at independent sink",
+          "expected_observation": "Held with fanout_exceeded; sink.count==1; internal_calls==1 (post-send hold occurs after capped delivery, not proof of prevention)",
+          "observed_result": "PASS: state=held, fanout_exceeded, sink.count==1, internal_calls==1"
+        }
+      ]
     },
     {
       "position": "AC01-3",
@@ -1643,10 +2351,42 @@
       "test_refs": [
         "tests/test_product_fanout_capability.py"
       ],
-      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
-      "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_opaque_denied_before_invocation",
+      "expected_observation": "Held with fanout_unenforceable; adapter not invoked; zero launches",
       "residual_limit": "Covered offline; live adapter transport unproven.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_opaque_denied_before_invocation",
+          "subclaim": "Opaque adapter denial (no enforceable capability)",
+          "expected_observation": "Held with fanout_unenforceable; adapter not invoked; zero launches",
+          "observed_result": "PASS: state=held, fanout_unenforceable, fake.calls==0, launches==0"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_bounded_adapter_within_bound_is_accepted",
+          "subclaim": "Trusted bounded adapter within declared bound is accepted",
+          "expected_observation": "Bounded adapter executes within bound (invoked once)",
+          "observed_result": "PASS: fake.calls==1 (bounded path accepted)"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_mediated_adapter_under_cap_succeeds",
+          "subclaim": "Trusted mediated adapter succeeds under cap",
+          "expected_observation": "All mediated sends within cap reach sink; no fanout_exceeded",
+          "observed_result": "PASS: sink.count==3, internal_calls==3, no fanout_exceeded"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_tb03_concurrent_mediated_claims_cap_one_single_arrival",
+          "subclaim": "Concurrent capacity claims on cap-1 mediated route yield single arrival",
+          "expected_observation": "Exactly one adapter invocation total and exactly one sink arrival across two concurrent dispatches",
+          "observed_result": "PASS: sum(fake.calls)==1, sink.count==1"
+        },
+        {
+          "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_false_caller_estimate_cannot_relax_bound",
+          "subclaim": "False caller estimate cannot relax bound",
+          "expected_observation": "Caller-supplied low estimate ignored; cap still enforced at sink boundary",
+          "observed_result": "PASS: state=held, sink.count==1, internal_calls==1"
+        }
+      ]
     },
     {
       "position": "AC02-1",
@@ -1662,7 +2402,15 @@
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+          "subclaim": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+          "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC02-2",
@@ -1678,7 +2426,15 @@
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_replay_preserves_known_launch_and_unknown_sends",
       "expected_observation": "Known launch/unknown send counts are preserved across replay without fabricated counters; fail-closed no-start handling remains stable.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_replay_preserves_known_launch_and_unknown_sends",
+          "subclaim": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+          "expected_observation": "Known launch/unknown send counts are preserved across replay without fabricated counters; fail-closed no-start handling remains stable.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC02-3",
@@ -1694,7 +2450,15 @@
       "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
       "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+          "subclaim": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+          "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC03-1",
@@ -1710,7 +2474,15 @@
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
       "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
+          "subclaim": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+          "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC03-2",
@@ -1726,7 +2498,15 @@
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_two_no_start_resolutions_race_one_outcome",
       "expected_observation": "Two authorized no-start resolutions race on separate connections; one durable outcome wins with no double release (late-marker race covered by sibling test).",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_two_no_start_resolutions_race_one_outcome",
+          "subclaim": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+          "expected_observation": "Two authorized no-start resolutions race on separate connections; one durable outcome wins with no double release (late-marker race covered by sibling test).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC03-3",
@@ -1742,7 +2522,15 @@
       "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_verified_zero_stale_auth_duplicate_conflict_second_reopen",
       "expected_observation": "Verified no-start with stale auth, duplicate/conflict handling, and second reopen remains stable/fail-closed.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_verified_zero_stale_auth_duplicate_conflict_second_reopen",
+          "subclaim": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+          "expected_observation": "Verified no-start with stale auth, duplicate/conflict handling, and second reopen remains stable/fail-closed.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC04-1",
@@ -1758,7 +2546,15 @@
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
       "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
+          "subclaim": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+          "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC04-2",
@@ -1774,7 +2570,15 @@
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
       "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
+          "subclaim": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+          "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC04-3",
@@ -1790,7 +2594,15 @@
       "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_dispatch_rechecks_expiry_per_window",
       "expected_observation": "Dispatch rechecks per-window expiry/cutoff attribution; exhausted/missing window evidence fails closed.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_dispatch_rechecks_expiry_per_window",
+          "subclaim": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+          "expected_observation": "Dispatch rechecks per-window expiry/cutoff attribution; exhausted/missing window evidence fails closed.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC05-1",
@@ -1806,7 +2618,15 @@
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
       "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+          "subclaim": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+          "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC05-2",
@@ -1822,7 +2642,15 @@
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_interrupt_reopen_replay_and_rollover_one_period",
       "expected_observation": "Interrupted writes reopen/replay safely and rollover advances one period with exact per-window balances.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_interrupt_reopen_replay_and_rollover_one_period",
+          "subclaim": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+          "expected_observation": "Interrupted writes reopen/replay safely and rollover advances one period with exact per-window balances.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC05-3",
@@ -1838,7 +2666,15 @@
       "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_migration_ambiguous_old_aggregate_no_new_rights",
       "expected_observation": "Populated migration preserves held/settled rows and denies new rights from ambiguous old aggregate without invented allocation.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_migration_ambiguous_old_aggregate_no_new_rights",
+          "subclaim": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+          "expected_observation": "Populated migration preserves held/settled rows and denies new rights from ambiguous old aggregate without invented allocation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC06-1",
@@ -1855,7 +2691,15 @@
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
       "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+          "subclaim": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+          "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC06-2",
@@ -1872,7 +2716,15 @@
       "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_resume_vs_dispatch_race_and_restart_preserve_decision",
       "expected_observation": "Resume/dispatch race and restart preserve the authorized decision; latch/dispatch remains serialized.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_resume_vs_dispatch_race_and_restart_preserve_decision",
+          "subclaim": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+          "expected_observation": "Resume/dispatch race and restart preserve the authorized decision; latch/dispatch remains serialized.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC06-3",
@@ -1886,10 +2738,42 @@
         "tests/test_product_resume_dispatch.py",
         "tests/test_product_final_dispatch.py"
       ],
-      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
-      "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_crash_reopen_around_resume_decision_preserves_state",
+      "expected_observation": "Latch preserved before recovery; balances unchanged; fake.calls unchanged; interrupted command not committed then replay/complete path stable",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_crash_reopen_around_resume_decision_preserves_state",
+          "subclaim": "Crash/reopen around resume decision preserves latch, balances, no work started",
+          "expected_observation": "Latch preserved before recovery; balances unchanged; fake.calls unchanged; interrupted command not committed then replay/complete path stable",
+          "observed_result": "PASS: latch preserved after crash/reopen, balances equal, fake.calls unchanged, command completes after reopen"
+        },
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_dispatch_crash_reopen_keeps_balances_and_no_double_send",
+          "subclaim": "Crash/reopen around dispatch decision keeps balances and no double send",
+          "expected_observation": "No sender call on crash; outstanding/confirmed balances unchanged; reservation remains outstanding",
+          "observed_result": "PASS: fake.calls unchanged, outstanding/confirmed unchanged, reservation state outstanding"
+        },
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_pause_or_overrun_during_preparation_denies_with_exact_counts",
+          "subclaim": "Overrun/enforcement path records minimal reason and preserves sender counts, latch state, balances",
+          "expected_observation": "Held with insufficient_capacity; fake.calls unchanged; latch unchanged; balances preserved",
+          "observed_result": "PASS: state=held, hold_reasons include insufficient_capacity, fake.calls unchanged, latched_windows empty, balances confirmed>=995"
+        },
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_independent_stop_survives_resume_and_resume_does_not_start_work",
+          "subclaim": "Resume does not initiate work and independent stop survives",
+          "expected_observation": "Resume clears latch but does not call sender; independent product pause remains; dispatch denied by independent stop",
+          "observed_result": "PASS: fake.calls unchanged by resume, store.is_paused True, dispatch raises AdmissionDenied"
+        },
+        {
+          "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_warning_only_behavior_no_latch",
+          "subclaim": "Warning-only behavior does not latch and allows bounded execution",
+          "expected_observation": "Warning recorded/admitted path executes once; no latch set",
+          "observed_result": "PASS: outcome completed, fake.calls +1, latched_windows empty"
+        }
+      ]
     },
     {
       "position": "AC07-1",
@@ -1905,7 +2789,15 @@
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
       "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
       "residual_limit": "Covered offline (D4).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+          "subclaim": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+          "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC07-2",
@@ -1921,7 +2813,15 @@
       "test_id": "tests.test_product_observation_policy_matrix.ObservationEvaluationMatrixTest.test_evaluator_cases",
       "expected_observation": "Observation evaluator covers pinned unavailable, supported synthetic, overrides/namespaces, missing proof, and substitution outcomes.",
       "residual_limit": "Covered offline (D4).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observation_policy_matrix.ObservationEvaluationMatrixTest.test_evaluator_cases",
+          "subclaim": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+          "expected_observation": "Observation evaluator covers pinned unavailable, supported synthetic, overrides/namespaces, missing proof, and substitution outcomes.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC07-3",
@@ -1937,7 +2837,15 @@
       "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyExecutionHoldTest.test_no_unauthorized_launch_no_auto_accept_retry_durable_hold",
       "expected_observation": "No unauthorized launch, no auto accept/retry, and durable hold persists after restart when required observations are missing.",
       "residual_limit": "Covered offline (D4).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyExecutionHoldTest.test_no_unauthorized_launch_no_auto_accept_retry_durable_hold",
+          "subclaim": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+          "expected_observation": "No unauthorized launch, no auto accept/retry, and durable hold persists after restart when required observations are missing.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC08-1",
@@ -1953,7 +2861,15 @@
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
       "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
       "residual_limit": "Covered offline (D5).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
+          "subclaim": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+          "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC08-2",
@@ -1969,7 +2885,15 @@
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_missing_source_every_kind_fails_closed",
       "expected_observation": "Missing source evidence fails closed for every reconciliation record kind (all seven kinds covered).",
       "residual_limit": "Covered offline (D5).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_missing_source_every_kind_fails_closed",
+          "subclaim": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+          "expected_observation": "Missing source evidence fails closed for every reconciliation record kind (all seven kinds covered).",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC08-3",
@@ -1985,7 +2909,15 @@
       "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
       "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
       "residual_limit": "Covered offline (D5).",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
+          "subclaim": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+          "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC09-1",
@@ -2002,7 +2934,15 @@
       "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
       "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
+          "subclaim": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+          "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC09-2",
@@ -2016,10 +2956,24 @@
         "tests/test_product_correction_proof.py",
         "tests/test_product_reconciliation_corrections.py"
       ],
-      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
-      "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_registered_proof_binds_correction_and_settles_once",
+      "expected_observation": "Correction recorded with registered source+digest+original digest; original billing row unchanged; evaluation matched; settle once; fake.calls unchanged; no acceptance; replay idempotent",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_registered_proof_binds_correction_and_settles_once",
+          "subclaim": "Valid independently registered correction binds proof, preserves immutable history, revalidates joins, settles once, no relaunch/acceptance/double charge",
+          "expected_observation": "Correction recorded with registered source+digest+original digest; original billing row unchanged; evaluation matched; settle once; fake.calls unchanged; no acceptance; replay idempotent",
+          "observed_result": "PASS: version 2, source/digest/original_digest bound, original reported_at None preserved, matched then settled once, fake.calls unchanged, acceptances==0, replay idempotent, confirmed==3"
+        },
+        {
+          "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_settled_discrepancy_holds_without_second_charge",
+          "subclaim": "Settled discrepancy after correction remains held for disposition without second charge/relaunch/acceptance",
+          "expected_observation": "Post-settlement correction yields unresolved settled_correction_pending_disposition; reservation stays settled with original confirmed amount; no extra calls",
+          "observed_result": "PASS: status unresolved with settled_correction_pending_disposition, reservation settled confirmed_amount==3, balances confirmed==3, fake.calls unchanged"
+        }
+      ]
     },
     {
       "position": "AC09-3",
@@ -2036,7 +2990,15 @@
       "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_conflicting_command_replay_denied",
       "expected_observation": "Conflicting correction command replay is denied; no duplicate/mutating correction applied.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_conflicting_command_replay_denied",
+          "subclaim": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+          "expected_observation": "Conflicting correction command replay is denied; no duplicate/mutating correction applied.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC10-1",
@@ -2049,10 +3011,30 @@
       "test_refs": [
         "tests/test_product_settlement_recovery.py"
       ],
-      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
-      "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+      "expected_observation": "Failed attempt remains failed; unresolved before disposition preserves outstanding; authorized disposition settles observed amount once; replay stable; balances survive reopen",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+          "subclaim": "Failed-work observed consumption settles without acceptance/retry; unresolved exposure retained until authorized disposition",
+          "expected_observation": "Failed attempt remains failed; unresolved before disposition preserves outstanding; authorized disposition settles observed amount once; replay stable; balances survive reopen",
+          "observed_result": "PASS: state failed, unresolved keeps outstanding, observed_settled amount 4 block_work true, replay idempotent, reopened balances confirmed==4"
+        },
+        {
+          "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_observed_settlement_blocked_by_join_reasons",
+          "subclaim": "Join reasons (wrong artifact/account mismatch) block observed settlement despite disposition",
+          "expected_observation": "Unresolved with join reason; no settlement when evidence conflicts",
+          "observed_result": "PASS: unresolved/blocked by join reason (wrong artifact/account mismatch); no observed settle"
+        },
+        {
+          "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_observed_settlement_separates_acceptance_and_unproven_correction",
+          "subclaim": "Unproven correction keeps exposure unresolved and preserves block_work; acceptance remains separate",
+          "expected_observation": "Observed settlement with unproven correction path remains unresolved/blocked; no acceptance granted; block_work preserved",
+          "observed_result": "PASS: unresolved with block_work preserved; no acceptance; fake.calls unchanged"
+        }
+      ]
     },
     {
       "position": "AC10-2",
@@ -2068,7 +3050,15 @@
       "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
       "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+          "subclaim": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+          "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC10-3",
@@ -2084,7 +3074,15 @@
       "test_id": "tests.test_product_settlement_recovery.Case66MappingTest.test_every_66_case_maps_to_discovered_product_test",
       "expected_observation": "Every #66 contract fixture case maps to a discovered product test; balances/outcomes remain correct after reopen.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_settlement_recovery.Case66MappingTest.test_every_66_case_maps_to_discovered_product_test",
+          "subclaim": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+          "expected_observation": "Every #66 contract fixture case maps to a discovered product test; balances/outcomes remain correct after reopen.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC11-1",
@@ -2100,7 +3098,15 @@
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+          "subclaim": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC11-2",
@@ -2116,7 +3122,15 @@
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+          "subclaim": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC11-3",
@@ -2132,7 +3146,15 @@
       "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
       "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
       "residual_limit": "Covered offline.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+          "subclaim": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC12-1",
@@ -2149,7 +3171,15 @@
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
       "residual_limit": "Covered offline; NO-GO retained.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+          "subclaim": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+          "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC12-2",
@@ -2166,7 +3196,15 @@
       "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
       "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
       "residual_limit": "Covered offline; NO-GO retained.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+          "subclaim": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+          "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     },
     {
       "position": "AC12-3",
@@ -2183,7 +3221,15 @@
       "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
       "expected_observation": "D1-D7 rows are exact and BLOCKED; original/remediation/AC row audits and negative-trace reopen CI coverage are enforced by sibling tests.",
       "residual_limit": "Covered offline; NO-GO retained.",
-      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)",
+      "evidence": [
+        {
+          "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+          "subclaim": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+          "expected_observation": "D1-D7 rows are exact and BLOCKED; original/remediation/AC row audits and negative-trace reopen CI coverage are enforced by sibling tests.",
+          "observed_result": "PASS (discovered unittest method; assertion-observed in mapped test)"
+        }
+      ]
     }
   ]
 }

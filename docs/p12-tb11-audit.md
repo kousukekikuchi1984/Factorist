@@ -79,7 +79,8 @@ python3 tests/run_compatibility.py
 | TB11 | #178 | #189 | `c831db95badc319fc30d3027d45717ebbea96fc7` | TB-V10 | `tests/test_product_tb11_audit.py` |
 | TB12 | #190 | #193 | `63da6cd6eba29e70eaff8c3904e95684cb6c6e9d` | (structural audit hardening) | `tests/test_product_tb12_audit.py` |
 | TB13 | #191 | #194 | `0aa4533eb2b007fc59e30c814571d4965b191017` | (execution/authority hardening) | `tests/test_product_tb13_audit.py` |
-| TB14 | #192 | (this PR) | (this PR squash) | (reconciliation) | `tests/test_product_tb14_reconciliation.py` |
+| TB14 | #192 | #195 | `e752d15663a6ebb4b58206f0178443c3d4ddfb9c` | (independent reconciliation) | `tests/test_product_tb14_reconciliation.py` |
+| TB15 | #196 | (this PR) | (this PR squash) | (assertion-level evidence / 5 partial mappings) | `tests/test_product_tb15_evidence.py` |
 
 Each PR merged only after exact-head CI green, an independent
 SubQ Savant 1.4 Max APPROVE recorded in the PR body for the full

@@ -338,9 +338,26 @@ class TB12AuditStructuralTest(unittest.TestCase):
             self.assertTrue(has_code or has_artifact, (p["position"], "missing code_refs/non_code_artifact"))
             if has_code:
                 self.assertTrue(all(isinstance(x, str) and x.strip() for x in p["code_refs"]), p["position"])
-            ok, obj = discover_test_id(p["test_id"])
-            self.assertTrue(ok, f"{p['position']}: {obj}")
-            self.assertTrue(callable(obj))
+
+            # TB15: one or more evidence items per position.
+            evidence = p.get("evidence")
+            self.assertIsInstance(evidence, list, (p["position"], "evidence must be list"))
+            self.assertGreaterEqual(len(evidence), 1, (p["position"], "evidence empty"))
+            seen_ids = []
+            for i, ev in enumerate(evidence):
+                self.assertIsInstance(ev, dict, (p["position"], i))
+                for ef in ["test_id", "subclaim", "expected_observation", "observed_result"]:
+                    self.assertIn(ef, ev, (p["position"], i, ef))
+                    self.assertTrue(isinstance(ev[ef], str) and ev[ef].strip(), (p["position"], i, ef))
+                ok, obj = discover_test_id(ev["test_id"])
+                self.assertTrue(ok, f"{p['position']} evidence[{i}]: {obj}")
+                self.assertTrue(callable(obj))
+                seen_ids.append(ev["test_id"])
+            # no duplicate IDs within a position (cross-position reuse is allowed)
+            self.assertEqual(len(seen_ids), len(set(seen_ids)), (p["position"], "duplicate test_id within position"))
+            # compat field must match first evidence item
+            self.assertEqual(p["test_id"], evidence[0]["test_id"], (p["position"], "compat test_id"))
+            self.assertEqual(p["expected_observation"], evidence[0]["expected_observation"], (p["position"], "compat expected_observation"))
 
     def test_audit_index_rejects_missing_duplicate_shadowed_and_nonexistent_method(self):
         # duplicate
