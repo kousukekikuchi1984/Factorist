@@ -122,7 +122,6 @@ class VectorFixtureStructureTest(unittest.TestCase):
             "TB-V01-resolver-unavailable": ("ImportError", "ModuleNotFoundError", "AttributeError"),
             "TB-V04-shared-aggregate-flag": ("AdmissionDenied", "AssertionError"),
             "TB-V05-legacy-latch-only-resume": ("AssertionError",),
-            "TB-V07-correction-amount-self-asserted": ("AssertionError",),
         }
         for vector in self.vectors:
             if vector["status"] != "outstanding" or vector["probe"] is None:
@@ -301,10 +300,12 @@ class CurrentLifecycleProbeTest(unittest.TestCase):
 
 
 class CorrectionAmountProbeTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_unverified_correction_amount_unresolved(self):
         # TB09 (#176): a correction to an amount no independent
-        # replacement row supports must not match.
+        # replacement row supports must not match. The correction is
+        # recorded directly with identical original/proof digests and
+        # NO replacement row preloaded (non-circular).
+        from test_product_reconciliation import REPORTED
         from test_product_reconciliation_corrections import ReconciliationCorrectionTest
         t = ReconciliationCorrectionTest("test_missing_time_corrected_and_original_preserved")
         t.setUp()
@@ -313,9 +314,21 @@ class CorrectionAmountProbeTest(unittest.TestCase):
             attempt, _verification = t._execute_and_verify_w2(admitted)
             t._record_all(attempt, admitted, skip_kinds=("billing_line",))
             recorded = t._record_billing_no_time(attempt)
-            t._correct(attempt, recorded["evidence_id"], "cmd-tb01-corr7", amount=7)
+            payload = {
+                "attempt_id": attempt["attempt_id"],
+                "evidence_id": recorded["evidence_id"],
+                "expected_version": 1,
+                "source": "provider_billing",
+                "reported_at": REPORTED,
+                "amount": 7,
+                **t._proof_fields(attempt, recorded["evidence_id"]),
+            }
+            t.store.record_reconciliation_correction(
+                t.actor("os:olga"), "cmd-tb01-corr7", payload, NOW,
+                reason="Independent provider export supplied reported_at")
             evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
             self.assertEqual(evaluation["status"], "unresolved", evaluation)
+            self.assertIn("external_source_unresolved:billing_line", evaluation["reasons"], evaluation)
             # The unverified correction (amount 7) must not be accepted;
             # reservation remains unsettled/outstanding.
             reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])

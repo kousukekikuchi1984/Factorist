@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from factorist.store import AdmissionDenied, NotFound, RequestStore, StaleVersion  # noqa: E402
-from test_product_reconciliation import REPORTED, BillingReconciliationTest  # noqa: E402
+from test_product_reconciliation import REPORTED, WINDOW, BillingReconciliationTest  # noqa: E402
 from test_product_verification import NOW  # noqa: E402
 
 
@@ -83,7 +83,7 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
                 return row["evidence_id"]
         raise AssertionError("billing evidence missing")
 
-    def _correct(self, attempt, evidence_id, command_id, **overrides):
+    def _correct(self, attempt, evidence_id, command_id, *, preload=True, **overrides):
         payload = {
             "attempt_id": attempt["attempt_id"],
             "evidence_id": evidence_id,
@@ -93,6 +93,24 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
             **self._proof_fields(attempt, evidence_id),
         }
         payload.update(overrides)
+        if preload:
+            # P12-TB09: freeze the corrected effective fields as the
+            # independent replacement row unless the caller opts out
+            # (reject/no-evidence cases preload a different row).
+            original = next(
+                (r for r in self.store.list_reconciliation_evidence(attempt["attempt_id"])
+                 if r["evidence_id"] == evidence_id),
+                None,
+            )
+            if original is not None and original["kind"] in ("external_launch", "billing_line"):
+                effective = {"kind": original["kind"], "record_id": original["record_id"]}
+                for field in ("amount", "currency", "unit", "account", "model", "status",
+                              "usage_scope", "window_start", "window_end", "reported_at",
+                              "selector", "started_at", "ended_at"):
+                    value = payload.get(field, original.get(field))
+                    if value is not None:
+                        effective[field] = value
+                self.preload_external_fact(effective, attempt["attempt_id"])
         return self.store.record_reconciliation_correction(
             self.actor("os:olga"), command_id, payload, NOW,
             reason="Independent provider export supplied reported_at",
@@ -197,11 +215,42 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
         self.assertEqual(result["status"], "unresolved")
         self.assertIn("settled_correction_pending_disposition", result["reasons"])
 
+
+
+    def _record_billing_amount(self, attempt, amount=3, command_id="cmd-ev-billing-amt"):
+        return self.store.record_reconciliation_evidence(
+            self.actor("os:olga"), command_id,
+            {
+                "attempt_id": attempt["attempt_id"],
+                "claimed_attempt_id": attempt["attempt_id"],
+                "kind": "billing_line", "record_id": "billing:synthetic-001",
+                "account": "acct", "model": "m", "amount": amount,
+                "currency": "USD", "unit": "request", "status": "measured",
+                "usage_scope": "whole_attempt", "window_start": WINDOW["start"],
+                "window_end": WINDOW["end"], "reported_at": REPORTED,
+                "source": "provider_billing",
+            },
+            NOW,
+        )
+
+    def _preload_corrected_billing_amount_1(self, attempt):
+        # P12-TB09: freeze the replacement row supporting amount 1
+        # (all other decision fields as originally recorded).
+        self.preload_external_fact({
+            "kind": "billing_line", "record_id": "billing:synthetic-001",
+            "account": "acct", "model": "m", "amount": 1,
+            "currency": "USD", "unit": "request", "status": "measured",
+            "usage_scope": "whole_attempt", "window_start": WINDOW["start"],
+            "window_end": WINDOW["end"], "reported_at": REPORTED,
+        }, attempt["attempt_id"])
+
     def test_settlement_uses_effective_corrected_amount(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)
-        self._record_all(attempt, admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing_amount(attempt, amount=3)
         evidence_id = self._billing_evidence_id(attempt)
+        self._preload_corrected_billing_amount_1(attempt)
         # Correction before settlement changes amount 3 -> 1.
         self.store.record_reconciliation_correction(
             self.actor("os:olga"), "cmd-corr-amt",
@@ -233,8 +282,10 @@ class ReconciliationCorrectionTest(BillingReconciliationTest):
     def test_second_correction_preserves_first_amount(self):
         admitted = self._admit_w2_with_reservation()
         attempt, _verification = self._execute_and_verify_w2(admitted)
-        self._record_all(attempt, admitted)
+        self._record_all(attempt, admitted, skip_kinds=("billing_line",))
+        self._record_billing_amount(attempt, amount=3, command_id="cmd-ev-billing-amt-chain")
         evidence_id = self._billing_evidence_id(attempt)
+        self._preload_corrected_billing_amount_1(attempt)
         self.store.record_reconciliation_correction(
             self.actor("os:olga"), "cmd-corr-chain-1",
             {
