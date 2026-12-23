@@ -98,13 +98,14 @@ class TB11AuditTest(unittest.TestCase):
             self.assertEqual(_cells(row)[2], "1-3", row)
 
     def test_matrix_referenced_paths_exist(self):
-        paths = set(re.findall(r"`((?:src|tests|docs)/[^`]+)`", self.matrix))
-        paths = {p.split(";")[0].strip() for p in paths}
-        paths.update(re.findall(r"`((?:src|tests|docs)/[^`;]+)`", self.matrix))
-        for path in sorted(paths):
-            if " " in path or "*" in path or path == "tests/run_*.py":
-                continue
-            self.assertTrue((ROOT / path).exists(), f"matrix references missing path: {path}")
+        # Strengthened by TB12 (AST-TB-01): check every semicolon-separated
+        # reference (including later entries) with explicit path rules.
+        from tb_audit import collect_path_refs, validate_paths_exist
+        refs = []
+        for line in self.matrix.splitlines():
+            refs.extend(collect_path_refs(line))
+        missing = validate_paths_exist(refs)
+        self.assertEqual(missing, [], f"matrix references missing path(s): {missing}")
 
     def test_tb11_audit_33_positions_complete(self):
         rows = []
