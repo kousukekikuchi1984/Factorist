@@ -16,22 +16,20 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from tb_audit import discover_test_id, run_case_strict  # noqa: E402
-from test_trust_boundary_vectors import (  # noqa: E402
-    PROBE_MODULES,
-    _run_probe,
-)
+from tb_audit import discover_test_id, run_case_strict, validate_mandatory_ids  # noqa: E402
+from test_trust_boundary_vectors import PROBE_MODULES  # noqa: E402
+
 
 VECTORS = ROOT / "tests" / "fixtures" / "trust-boundary-vectors.json"
 
 MANDATORY_NEGATIVE_TRACES = [
-    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
-    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_stale_evidence_reopen",
-    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_quota_exhaustion_reopen",
-    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_model_substitution_reopen_replay",
-    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_unmatched_charges_reopen",
     "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_changed_snapshot_reopen",
+    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_model_substitution_reopen_replay",
+    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_quota_exhaustion_reopen",
     "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_revoked_access_reopen",
+    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_stale_evidence_reopen",
+    "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_unmatched_charges_reopen",
 ]
 
 MANDATORY_LIFECYCLE = [
@@ -102,11 +100,6 @@ class _UnexpectedSuccessCase(unittest.TestCase):
         self.assertTrue(True)
 
 
-class _NoRunCase(unittest.TestCase):
-    def check_pass(self):
-        pass
-
-
 class _SubtestSkipCase(unittest.TestCase):
     def check_subtest_skip(self):
         with self.subTest(i=1):
@@ -131,14 +124,20 @@ class TB13RunnerTest(unittest.TestCase):
             run_case_strict(_UnexpectedSuccessCase, "check_unexpected_success")
         self.assertIn("unexpectedSuccesses", str(ctx.exception))
 
-        # zero executions: asking to run a non-existent test method makes
-        # unittest report an error; also force testsRun=0 case by running
-        # an empty suite result shape manually through our guard.
-        class _Empty(unittest.TestCase):
-            def check_ok(self):
+        # zero executions: force a case whose run() never starts a test.
+        class _ZeroRun(unittest.TestCase):
+            def check_never(self):
                 pass
 
-        run_case_strict(_Empty, "check_ok")
+            def run(self, result=None):
+                if result is None:
+                    result = self.defaultTestResult()
+                # do not call startTest/stopTest: testsRun stays 0
+                return result
+
+        with self.assertRaises(RuntimeError) as ctx:
+            run_case_strict(_ZeroRun, "check_never")
+        self.assertIn("testsRun=0", str(ctx.exception))
 
         # explicit: a skip via subtest is also rejected.
         with self.assertRaises(RuntimeError) as ctx:
@@ -159,19 +158,38 @@ class TB13RunnerTest(unittest.TestCase):
 
 class TB13MandatoryExecutionTest(unittest.TestCase):
     def test_mandatory_case_lists_are_exact_and_disjointly_accounted(self):
-        traces = list(MANDATORY_NEGATIVE_TRACES)
-        self.assertEqual(len(traces), 7)
-        self.assertEqual(len(set(traces)), 7)
-        self.assertEqual(len(MANDATORY_LIFECYCLE), 1)
-        self.assertEqual(len(MANDATORY_FRESH_READER), 1)
+        # Independent source for traces: actual test_trace_* methods on the class.
+        from test_product_negative_traces_ac12 import NegativeTracesAC12Test
+        expected_traces = [
+            f"tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.{name}"
+            for name in sorted(n for n in dir(NegativeTracesAC12Test) if n.startswith("test_trace_"))
+        ]
+        self.assertEqual(validate_mandatory_ids(MANDATORY_NEGATIVE_TRACES, expected_traces), [])
+
+        expected_lifecycle = [
+            "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+        ]
+        expected_fresh = [
+            "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+        ]
+        self.assertEqual(validate_mandatory_ids(MANDATORY_LIFECYCLE, expected_lifecycle), [])
+        self.assertEqual(validate_mandatory_ids(MANDATORY_FRESH_READER, expected_fresh), [])
+
         vectors = mandatory_vectors()
         self.assertEqual(len(vectors), 12)
         self.assertEqual(len({v[0] for v in vectors}), 12)
         self.assertEqual(len({v[1] for v in vectors}), 12)
+        # Independent vector source is the fixture itself (status+probe fields).
+        data = json.loads(VECTORS.read_text(encoding="utf-8"))
+        expected_vectors = [
+            (v["id"], normalize_probe_id(v["probe"]))
+            for v in data["vectors"] if v["status"] == "current"
+        ]
+        self.assertEqual(vectors, expected_vectors)
 
         # No duplicate accounting across mandatory categories (except known
         # overlap: TB-V12 uses the quota-exhaustion trace as its probe).
-        all_ids = traces + MANDATORY_LIFECYCLE + MANDATORY_FRESH_READER + [v[1] for v in vectors] + MANDATORY_AUTHORITY
+        all_ids = list(MANDATORY_NEGATIVE_TRACES) + MANDATORY_LIFECYCLE + MANDATORY_FRESH_READER + [v[1] for v in vectors] + MANDATORY_AUTHORITY
         overlap = {x for x in all_ids if all_ids.count(x) > 1}
         allowed_overlap = {
             "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_quota_exhaustion_reopen",
@@ -186,16 +204,28 @@ class TB13MandatoryExecutionTest(unittest.TestCase):
             self.assertTrue(ok, tid)
             self.assertTrue(callable(obj))
 
-        # negative control: substitution with unrelated passing case is detected
-        substituted = list(MANDATORY_NEGATIVE_TRACES)
+        # Negative control (real validator): count-preserving substitution is rejected.
+        from test_product_negative_traces_ac12 import NegativeTracesAC12Test
+        expected_traces = [
+            f"tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.{name}"
+            for name in sorted(n for n in dir(NegativeTracesAC12Test) if n.startswith("test_trace_"))
+        ]
+        substituted = list(expected_traces)
         substituted[0] = MANDATORY_LIFECYCLE[0]  # preserves count
-        self.assertEqual(len(substituted), 7)
-        self.assertNotEqual(substituted, MANDATORY_NEGATIVE_TRACES)
-        self.assertEqual(set(substituted) & set(MANDATORY_NEGATIVE_TRACES), set(MANDATORY_NEGATIVE_TRACES[1:]))
+        problems = validate_mandatory_ids(substituted, expected_traces)
+        self.assertTrue(problems)
+        self.assertTrue(any("identity_mismatch" in p or "missing=" in p or "extra=" in p for p in problems), problems)
 
         # missing case detected
-        missing = list(MANDATORY_NEGATIVE_TRACES[:-1])
-        self.assertEqual(len(missing), 6)
+        missing = list(expected_traces[:-1])
+        problems = validate_mandatory_ids(missing, expected_traces)
+        self.assertTrue(problems)
+        self.assertIn("count_mismatch", problems)
+
+        # duplicate case detected
+        duped = list(expected_traces) + [expected_traces[0]]
+        problems = validate_mandatory_ids(duped, expected_traces)
+        self.assertTrue(problems)
 
     def test_execute_all_mandatory_lifecycle_traces_vectors_and_fresh_reader(self):
         # Actual execution (not discovery). Each case run via strict runner.
@@ -247,19 +277,23 @@ class TB13MandatoryExecutionTest(unittest.TestCase):
             self.assertIn(question, trial)
 
     def test_negative_control_substitution_preserves_count_but_is_rejected(self):
-        # Preserves count while substituting an unrelated case => audit must reject.
-        canonical = list(MANDATORY_NEGATIVE_TRACES)
-        substituted = list(canonical)
-        substituted[3] = MANDATORY_LIFECYCLE[0]
-        self.assertEqual(len(substituted), len(canonical))  # count preserved
-        self.assertNotEqual(substituted, canonical)
-        self.assertNotEqual(set(substituted), set(canonical))
-        # The identity-based check catches it.
-        self.assertFalse(substituted == canonical)
-        # Also removing a required behavior (dropping one, adding unrelated) is caught.
-        removed = canonical[:-1] + [MANDATORY_LIFECYCLE[0]]
-        self.assertEqual(len(removed), len(canonical))
-        self.assertNotIn(canonical[-1], removed)
+        # Preserves count while substituting an unrelated case => real validator rejects.
+        from test_product_negative_traces_ac12 import NegativeTracesAC12Test
+        expected = [
+            f"tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.{name}"
+            for name in sorted(n for n in dir(NegativeTracesAC12Test) if n.startswith("test_trace_"))
+        ]
+        self.assertEqual(validate_mandatory_ids(MANDATORY_NEGATIVE_TRACES, expected), [])
+
+        substituted = list(expected)
+        substituted[3] = "tests.test_product_handoff_approval.HandoffApprovalTest.test_non_owner_preview_denied"
+        self.assertEqual(len(substituted), len(expected))  # count preserved
+        problems = validate_mandatory_ids(substituted, expected)
+        self.assertTrue(any("identity_mismatch" in p or "missing=" in p or "extra=" in p for p in problems), problems)
+
+        removed = expected[:-1] + ["tests.test_product_handoff_approval.HandoffApprovalTest.test_non_owner_preview_denied"]
+        self.assertEqual(len(removed), len(expected))
+        self.assertTrue(validate_mandatory_ids(removed, expected))
 
     def test_p11_p12_rehearsals_discoverable_for_ci(self):
         # Keep original P11 and P12 rehearsals; verify offline CI discovery.

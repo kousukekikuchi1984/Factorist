@@ -166,7 +166,32 @@ def discover_test_id(test_id: str):
         if method_name not in names:
             return False, f"not discovered as unittest test: {test_id}"
         return True, method
-    return False, f"not discoverable: {test_id}"""
+    return False, f"not discoverable: {test_id}"
+
+
+def validate_mandatory_ids(actual: list[str], expected: list[str]) -> list[str]:
+    """Validate mandatory test IDs against an independently derived expected list.
+
+    Returns a list of problems (empty means valid). Rejects count-preserving
+    substitution, removal, addition, reordering, and duplicates.
+    """
+    problems = []
+    if list(actual) != list(expected):
+        problems.append("identity_mismatch")
+    if len(actual) != len(expected):
+        problems.append("count_mismatch")
+    if len(actual) != len(set(actual)):
+        problems.append("duplicates")
+    if set(actual) != set(expected):
+        missing = [x for x in expected if x not in set(actual)]
+        extra = [x for x in actual if x not in set(expected)]
+        if missing:
+            problems.append(f"missing={missing}")
+        if extra:
+            problems.append(f"extra={extra}")
+        if not missing and not extra:
+            problems.append("set_mismatch")
+    return problems
 
 
 def run_case_strict(cls, method_name: str):
