@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "description": "TB01-TB11 acceptance-criteria cross-reference (provenance: GitHub issues).",
+  "issues": [
+    {
+      "issue": "#168",
+      "number": 168,
+      "title": "[P12-TB01] Specify trust boundaries and freeze independent acceptance examples",
+      "state": "CLOSED",
+      "criteria": [
+        "Publish an English product design and executable synthetic examples before behavior changes. Separate caller claims, owner grants, trusted host enforcement, independent capture, accounting and artifact acceptance. Map each decision to a trusted input, failure reason and repair path.",
+        "Define an unavailable-by-default host resolver for immutable typed facts and an independent endpoint oracle. Specify exact scope, field equality, cutoff, version drift and migration rules. Document the limits of arbitrary in-process adapter code.",
+        "Freeze positive and negative vectors for the entire chain. Validate fixture structure and expected outcomes independently in CI. Mark outstanding product failures explicitly until their owning PR. Do not add production permissions or change runtime behavior here."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#169",
+      "number": 169,
+      "title": "[P12-TB02] Resolve immutable scoped facts through a protected host interface",
+      "state": "CLOSED",
+      "criteria": [
+        "Implement a read-only host-supplied resolver and typed fact contract in Factorist. Bind source ID, revision, content digest, row locator, normalized row digest, scope, subject, time and kind. Use existing serialization conventions. A trusted registration label or caller digest alone cannot attest to facts.",
+        "Make capture independent of submission and correction. Reject self-issued evidence, wrong kind, scope drift, missing or duplicate rows, conflicting revisions and invalid types. Verify the pinned revision again at commit or hold. Keep raw data out of public output.",
+        "Test independent preloaded synthetic records against unavailable and stale resolvers. Preserve explicit zero, unknown, migrated history and restrictive defaults. Expose no real provider integration or caller-controlled trust switch."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#170",
+      "number": 170,
+      "title": "[P12-TB03] Require host-enforced delivery limits for every controlled route",
+      "state": "CLOSED",
+      "criteria": [
+        "In execution.py replace adapter-declared enforcement as authority with protected host binding to the actual implementation, version, route and permitted egress. Reject unsupported paths before invocation. Keep a bounded path only when the host independently guarantees the maximum.",
+        "Reproduce an adapter claiming bounded=1 that would send three times through its own synthetic sink. With no independent enforcement, assert zero invocations and zero arrivals. A declaration, observer or setter cannot grant trust. Reject version drift and false low estimates.",
+        "With an approved mediated harness, three attempts under cap one deliver exactly one at the sink. Exercise concurrent claims, warning-only behavior, a valid independently bounded control if supported, unknown sends and restart. Document unsupported real routes."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#171",
+      "number": 171,
+      "title": "[P12-TB04] Count endpoint arrivals independently of attempted sends",
+      "state": "CLOSED",
+      "criteria": [
+        "Replace the pre-forward count in test_product_negative_traces_ac12.py with an independent sink reached only after enforcement. Distinguish launches, adapter invocations, attempted sends and delivered requests. Preserve unknown values in the journal.",
+        "Under cap one issue two send attempts. Assert two attempts, one arrival and one refusal. Add a failure before the endpoint and an interrupted response after arrival. Check durable evidence without deriving sink counts from product counters.",
+        "Run all seven AC12 negative traces with setup calls separated and a fresh database connection after each. Assert actual counter deltas, slot state, balances by period, holds, access and replay. Keep these tests CI-discovered."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#172",
+      "number": 172,
+      "title": "[P12-TB05] Bind shared consumption to independently verified window coverage",
+      "state": "CLOSED",
+      "criteria": [
+        "Resolve each applicable period against a trusted observation. Require explicit proof of the exact period set, pool, unit, scope, usage, validity and cutoff before using a common aggregate. Reject covers_all_windows or caller-supplied key lists alone.",
+        "Test fixed and rolling periods at 20 and 99 of 100 with bound 10 in both orders. Reject missing, incomplete or mismatched proof without a partial reservation. Accept 20 and 90 with valid evidence. Preserve correct single-period behavior.",
+        "Verify at admission and dispatch, including observation drift, cutoff equality, delayed local settlements, retained exposure and rollover. Reopen and assert per-period totals and atomic rollback. Document the legacy resolution path."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#173",
+      "number": 173,
+      "title": "[P12-TB06] Bind latch-only resume to an approved policy and active period",
+      "state": "CLOSED",
+      "criteria": [
+        "Record protected origin, generation, policy revision, pool, product and period when latching. Revalidate current authority, policy, period, independent stops, pending exposure, capacity and hard limits inside the transaction that clears the latch.",
+        "Create a legacy latch with valid owner scope but an unknown pool and missing period and no outstanding reservations. Resume must preserve it with a stable reason. A verifiable latch with no reservation must still clear when authorized. No resume may start work.",
+        "Cover policy replacement, expired period, ambiguous historical rows, stale replay and independent stops. Preserve history and provide an explicit audited repair path without automatic reauthorization. Update the reservation contract."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#174",
+      "number": 174,
+      "title": "[P12-TB07] Prove dispatch and release ordering through races and recovery",
+      "state": "CLOSED",
+      "criteria": [
+        "Use deterministic barriers on separate connections for both orderings of resume versus dispatch, pause or overrun during preparation, authority expiry and a late activity marker versus no-start release. Include two competing release commands. A sequential marker-before-release test alone is insufficient.",
+        "Inject named faults immediately before and after the actual dispatch decision commit and at the sender boundary. Reopen and replay the same operation. Require no duplicate sends, no premature release, preserved unknown exposure and no implicit retry.",
+        "For every outcome assert exact independent counts, persisted decision, latch generation, slot, window balances and reason codes after a second reopen. Reject unexpected exceptions and loose upper bounds. Preserve valid early refusal and warning-only controls."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#175",
+      "number": 175,
+      "title": "[P12-TB08] Verify source contents for each of the seven reconciliation records",
+      "state": "CLOSED",
+      "criteria": [
+        "Map each record kind to authoritative internal state or an independently captured external row. Verify every decision-bearing field, including amount, currency, units, timing, account, model and launch or attempt relationship. Reject orphan and reused records.",
+        "Freeze the same billing row and submit amounts 1 and 7 in isolated databases. Only the value supported by the independent row may match. When only source text and claimed IDs are available, neither may match. Include independent external launch verification.",
+        "For all seven kinds mutate source, digest, scope, attempt and a meaningful field separately. Assert durable denial or unresolved state, no settlement or acceptance, continued evidence collection and a valid control. Update D5 and reference cases."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#176",
+      "number": 176,
+      "title": "[P12-TB09] Bind corrections to independently captured replacement values",
+      "state": "CLOSED",
+      "criteria": [
+        "Verify the immutable original digest, prior effective version, attempt, actor, reason and independent replacement row. Derive the change set from protected facts or compare every corrected field exactly. A registered document digest without a verified row is insufficient.",
+        "Repeat the missing-time correction using identical original and source digests in fresh stores. The independent replacement supports amount 1. Accept 1 and reject 7. Also test changed time, units, model, wrong original and self-asserted records. No evidence means no match.",
+        "Preserve append-only history. Revalidate the effective chain on evaluation and before settlement. Cover competing versions, stale replay, unverified legacy corrections, post-settlement discrepancies and restart without a second charge or implicit acceptance."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#177",
+      "number": 177,
+      "title": "[P12-TB10] Recover settlement only from a verified effective fact version",
+      "state": "CLOSED",
+      "criteria": [
+        "Bind dispositions to the verified effective evidence version. Revalidate at commit and hold on drift. Separate failed-work accounting from acceptance and retry. Preserve outstanding exposure for unverified evidence and disputed settled records.",
+        "Enumerate durable write boundaries in evidence selection, disposition, ledger commit and result publication. Inject before and after each reachable boundary for matched, observed-only and unresolved paths. Race correction with settlement. Reopen and retry the same command.",
+        "Check exact balances, at most one posting, no additional sends, stable reasons and no implicit release after repeated reopen. Keep the complete #66 mapping and positive zero, delayed billing and failure controls. Document transaction boundaries."
+      ],
+      "criteria_count": 3
+    },
+    {
+      "issue": "#178",
+      "number": 178,
+      "title": "[P12-TB11] Audit all acceptance positions against independent product evidence",
+      "state": "CLOSED",
+      "criteria": [
+        "Run one correlated lifecycle and all seven negative traces. Verify the original questions using a fresh local MCP reader and scoped citations. Keep implementation authority, approval, read grant, expiry and evaluation completion separate.",
+        "Publish machine-checked coverage for the original 40, remediation 45 and AC 36 positions separately. Include every item in this chain. Link each to code, a named discovered test, expected observation and residual limits. Detect missing rows, broken references, duplicate or shadowed test methods and malformed tables.",
+        "Reassess D1–D7 and all 33 previously open positions without counting synthetic outcomes as real provider proof. Run the full offline baseline and document reproducible commands. Keep #39 blocked and stop after exact merged-main CI."
+      ],
+      "criteria_count": 3
+    }
+  ]
+}
