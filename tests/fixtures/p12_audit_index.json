@@ -1,0 +1,2189 @@
+{
+  "schema_version": 1,
+  "description": "P12-TB12 offline evidence index. Structural index spanning 40 original + 45 remediation + 36 AC = 121 positions. Semantic reconciliation reserved for TB14.",
+  "positions": [
+    {
+      "position": "ORIG-01",
+      "group": "original",
+      "source_issue": "#73",
+      "source_item": "#73 criterion 1",
+      "source_order": 1,
+      "text": "Bind normalized allowance policy to approved plan revision; separate metered windows from fixed counts; keep monetary/entitlement/scope/currency/freshness/upper bounds/coverage separate.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py",
+        "tests/test_product_route_binding_dispatch.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Bind normalized allowance policy to approved plan revision; separate metered windows from fixed counts; keep monetary/entitlement/scope/currency/freshness/upper bounds/coverage separate.",
+      "residual_limit": "Covered by synthetic policy evaluator + route/admission binding. No live pricing/policy defaults."
+    },
+    {
+      "position": "ORIG-02",
+      "group": "original",
+      "source_issue": "#73",
+      "source_item": "#73 criterion 2",
+      "source_order": 2,
+      "text": "Use trusted inputs; missing/stale/partial/incompatible evidence and unbounded paid fallback block with explicit reasons; never infer zero cost/consumption.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Use trusted inputs; missing/stale/partial/incompatible evidence and unbounded paid fallback block with explicit reasons; never infer zero cost/consumption.",
+      "residual_limit": "Covered offline; provider absence still blocks live dispatch (D1/D2 external)."
+    },
+    {
+      "position": "ORIG-03",
+      "group": "original",
+      "source_issue": "#73",
+      "source_item": "#73 criterion 3",
+      "source_order": 3,
+      "text": "Exercise product evaluator against #61 fixtures and existing measurement tests; policy mismatch, measured zero, missing denominator, overlapping scopes; no hard-coded vendor/live defaults.",
+      "code_refs": [
+        "tests/fixtures/entitlement-evidence.json",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py",
+        "tests/test_product_measurements.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Exercise product evaluator against #61 fixtures and existing measurement tests; policy mismatch, measured zero, missing denominator, overlapping scopes; no hard-coded vendor/live defaults.",
+      "residual_limit": "Covered by fixture-driven offline tests."
+    },
+    {
+      "position": "ORIG-04",
+      "group": "original",
+      "source_issue": "#74",
+      "source_item": "#74 criterion 1",
+      "source_order": 4,
+      "text": "Require approved account reference from trusted authorization; callers cannot choose different account or silently omit.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_binding_dispatch.py",
+        "tests/test_product_admission.py"
+      ],
+      "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+      "expected_observation": "Require approved account reference from trusted authorization; callers cannot choose different account or silently omit.",
+      "residual_limit": "Covered. Real account identity remains external (no live accounts)."
+    },
+    {
+      "position": "ORIG-05",
+      "group": "original",
+      "source_issue": "#74",
+      "source_item": "#74 criterion 2",
+      "source_order": 5,
+      "text": "Compare selected resource/agent/provider/model/selector/profile/adapter version with authorities; preserve selector namespaces; deny when unenforceable.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_binding_dispatch.py",
+        "tests/test_product_route_authority.py"
+      ],
+      "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+      "expected_observation": "Compare selected resource/agent/provider/model/selector/profile/adapter version with authorities; preserve selector namespaces; deny when unenforceable.",
+      "residual_limit": "Covered with synthetic selectors/resources. Real provider enforcement not exercised."
+    },
+    {
+      "position": "ORIG-06",
+      "group": "original",
+      "source_issue": "#74",
+      "source_item": "#74 criterion 3",
+      "source_order": 6,
+      "text": "Exercise matching/mismatched bindings through real product service + synthetic Allocist inputs; zero reservations/launches on denial; update D1-D3 rows.",
+      "code_refs": [
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_binding_dispatch.py",
+        "tests/test_product_route_authority.py",
+        "docs/p12-w-rehearsal.md"
+      ],
+      "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+      "expected_observation": "Exercise matching/mismatched bindings through real product service + synthetic Allocist inputs; zero reservations/launches on denial; update D1-D3 rows.",
+      "residual_limit": "Covered offline. D1-D3 remain external for live provider authority."
+    },
+    {
+      "position": "ORIG-07",
+      "group": "original",
+      "source_issue": "#75",
+      "source_item": "#75 criterion 1",
+      "source_order": 7,
+      "text": "Require trusted finite age bound and valid clock; validate availability/discovery at evaluation/admission/immediately before launch; exact equality boundaries.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_freshness_launch.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+      "expected_observation": "Require trusted finite age bound and valid clock; validate availability/discovery at evaluation/admission/immediately before launch; exact equality boundaries.",
+      "residual_limit": "Covered. Live capacity/discovery sources remain unverified."
+    },
+    {
+      "position": "ORIG-08",
+      "group": "original",
+      "source_issue": "#75",
+      "source_item": "#75 criterion 2",
+      "source_order": 8,
+      "text": "Reject missing/expired/malformed/future observations and non-ready resources even when operator list contains resource; no silent default to unlimited age.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_freshness_launch.py"
+      ],
+      "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+      "expected_observation": "Reject missing/expired/malformed/future observations and non-ready resources even when operator list contains resource; no silent default to unlimited age.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-09",
+      "group": "original",
+      "source_issue": "#75",
+      "source_item": "#75 criterion 3",
+      "source_order": 9,
+      "text": "Service/CLI with synthetic time including expiry after admission; no launch, preserve reason, resolve pre-existing reservation only with proof of no start; refresh D6-D7.",
+      "code_refs": [
+        "src/factorist/cli.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_final_dispatch.py",
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+      "expected_observation": "Service/CLI with synthetic time including expiry after admission; no launch, preserve reason, resolve pre-existing reservation only with proof of no start; refresh D6-D7.",
+      "residual_limit": "Covered offline; D6/D7 external rehearsal unperformed."
+    },
+    {
+      "position": "ORIG-10",
+      "group": "original",
+      "source_issue": "#76",
+      "source_item": "#76 criterion 1",
+      "source_order": 10,
+      "text": "Bind reservations to logical operation, actor grant, approved budget digest, shared allowance key, all applicable windows; account for confirmed/outstanding/safe remaining without double counting.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_reservations.py",
+        "tests/test_product_allowance_cutoff.py"
+      ],
+      "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
+      "expected_observation": "Bind reservations to logical operation, actor grant, approved budget digest, shared allowance key, all applicable windows; account for confirmed/outstanding/safe remaining without double counting.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-11",
+      "group": "original",
+      "source_issue": "#76",
+      "source_item": "#76 criterion 2",
+      "source_order": 11,
+      "text": "Commit slot+budget reservations together or neither; identical replays idempotent; conflicting replays rejected; deny unknown upper bound/exhausted/incompatible units.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_reservations.py",
+        "tests/test_product_route_binding_dispatch.py"
+      ],
+      "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
+      "expected_observation": "Commit slot+budget reservations together or neither; identical replays idempotent; conflicting replays rejected; deny unknown upper bound/exhausted/incompatible units.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-12",
+      "group": "original",
+      "source_issue": "#76",
+      "source_item": "#76 criterion 3",
+      "source_order": 12,
+      "text": "Simultaneous claims on last capacity across connections, multi-window rollback, interruption, restart, rollover; retain unresolved exposure; migration from preceding schema incl held attempt.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_reservations.py",
+        "tests/test_product_allowance_cutoff.py"
+      ],
+      "test_id": "tests.test_product_allowance_reservations.AllowanceReservationTest.test_admission_and_reservation_commit_together",
+      "expected_observation": "Simultaneous claims on last capacity across connections, multi-window rollback, interruption, restart, rollover; retain unresolved exposure; migration from preceding schema incl held attempt.",
+      "residual_limit": "Covered by SQLite transaction/restart tests."
+    },
+    {
+      "position": "ORIG-13",
+      "group": "original",
+      "source_issue": "#77",
+      "source_item": "#77 criterion 1",
+      "source_order": 13,
+      "text": "Support warning-only and pause-on-threshold policies; exact arithmetic for active windows; hold before non-interruptible op could cross pause threshold without permission; block subsequent until authorized resume.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_pauses.py",
+        "tests/test_product_allowance_cutoff.py"
+      ],
+      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+      "expected_observation": "Support warning-only and pause-on-threshold policies; exact arithmetic for active windows; hold before non-interruptible op could cross pause threshold without permission; block subsequent until authorized resume.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-14",
+      "group": "original",
+      "source_issue": "#77",
+      "source_item": "#77 criterion 2",
+      "source_order": 14,
+      "text": "Revalidate grants, pending exposure and hard limits on resume; resume must not create retry or override another stop condition; serialize check against dispatch.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_pauses.py",
+        "tests/test_product_allowance_reservations.py"
+      ],
+      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+      "expected_observation": "Revalidate grants, pending exposure and hard limits on resume; resume must not create retry or override another stop condition; serialize check against dispatch.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-15",
+      "group": "original",
+      "source_issue": "#77",
+      "source_item": "#77 criterion 3",
+      "source_order": 15,
+      "text": "Exercise synthetic per-request boundary incl multiple internal calls for one attempt; deny first call above cap before fake sender; refuse route if internal fan-out cannot be bounded; Delegist launch count alone insufficient.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_pauses.py",
+        "tests/test_product_internal_fanout.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+      "expected_observation": "Exercise synthetic per-request boundary incl multiple internal calls for one attempt; deny first call above cap before fake sender; refuse route if internal fan-out cannot be bounded; Delegist launch count alone insufficient.",
+      "residual_limit": "Covered with synthetic sender boundary checks."
+    },
+    {
+      "position": "ORIG-16",
+      "group": "original",
+      "source_issue": "#77",
+      "source_item": "#77 criterion 4",
+      "source_order": 16,
+      "text": "Verify below/equal/above/concurrent/restart cases; surface blocking reason without raw evidence.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/cli.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_pauses.py",
+        "tests/test_product_allowance_cutoff.py"
+      ],
+      "test_id": "tests.test_product_allowance_pauses.AllowancePauseTest.test_below_equal_above_threshold",
+      "expected_observation": "Verify below/equal/above/concurrent/restart cases; surface blocking reason without raw evidence.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-17",
+      "group": "original",
+      "source_issue": "#78",
+      "source_item": "#78 criterion 1",
+      "source_order": 17,
+      "text": "Evaluate requested/selected-before/selected-after/effective identity, compliance flags, namespace compatibility, authorized route metadata; preserve provenance; never copy admission claim into observed field as proof.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_identity_policy.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+      "expected_observation": "Evaluate requested/selected-before/selected-after/effective identity, compliance flags, namespace compatibility, authorized route metadata; preserve provenance; never copy admission claim into observed field as proof.",
+      "residual_limit": "Covered with synthetic records."
+    },
+    {
+      "position": "ORIG-18",
+      "group": "original",
+      "source_issue": "#78",
+      "source_item": "#78 criterion 2",
+      "source_order": 18,
+      "text": "Separate missing proof from confirmed substitution; either prevents automatic progress/acceptance/retry; preserve original execution status and protect evidence for reconciliation.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/acceptance.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_identity_policy.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+      "expected_observation": "Separate missing proof from confirmed substitution; either prevents automatic progress/acceptance/retry; preserve original execution status and protect evidence for reconciliation.",
+      "residual_limit": "Covered; RM07/RM08 fixes landed (#125/#126)."
+    },
+    {
+      "position": "ORIG-19",
+      "group": "original",
+      "source_issue": "#78",
+      "source_item": "#78 criterion 3",
+      "source_order": 19,
+      "text": "Replay #65 cases through product; include completed receipt no selection data, contradictory effective identity, valid control; update D4 characterization and dependent offline fixtures honestly; never manufacture fields.",
+      "code_refs": [
+        "tests/fixtures/route-identity-cases.json",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_identity_policy.py",
+        "tests/test_product_execution.py"
+      ],
+      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+      "expected_observation": "Replay #65 cases through product; include completed receipt no selection data, contradictory effective identity, valid control; update D4 characterization and dependent offline fixtures honestly; never manufacture fields.",
+      "residual_limit": "Covered. Real adapter fields may remain absent (D4 external)."
+    },
+    {
+      "position": "ORIG-20",
+      "group": "original",
+      "source_issue": "#79",
+      "source_item": "#79 criterion 1",
+      "source_order": 20,
+      "text": "Accept authorized scoped evidence refs for all seven record types; enforce one-to-one identity/timing/scope/digest incl orphan/cross-attempt reuse; keep raw records outside repo/public views.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_reconcile.py"
+      ],
+      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+      "expected_observation": "Accept authorized scoped evidence refs for all seven record types; enforce one-to-one identity/timing/scope/digest incl orphan/cross-attempt reuse; keep raw records outside repo/public views.",
+      "residual_limit": "Covered offline with synthetic refs."
+    },
+    {
+      "position": "ORIG-21",
+      "group": "original",
+      "source_issue": "#79",
+      "source_item": "#79 criterion 2",
+      "source_order": 21,
+      "text": "Keep independent verdict distinct from execution and financial accounting; allow evidence collection while held; document non-circular ordering for verdict/Contextist observation/reconciliation/final acceptance.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/acceptance.py",
+        "docs/billing-reconciliation.md"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_reconciliation_ordering.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+      "expected_observation": "Keep independent verdict distinct from execution and financial accounting; allow evidence collection while held; document non-circular ordering for verdict/Contextist observation/reconciliation/final acceptance.",
+      "residual_limit": "Covered; ordering documented."
+    },
+    {
+      "position": "ORIG-22",
+      "group": "original",
+      "source_issue": "#79",
+      "source_item": "#79 criterion 3",
+      "source_order": 22,
+      "text": "Persist unresolved reasons/exposure on missing/failed/contradictory joins; record observed consumption even on failure without double counting; resolve through explicit authorized disposition; never convert ambiguous attempt into automatic retry.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_allowance_pauses.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+      "expected_observation": "Persist unresolved reasons/exposure on missing/failed/contradictory joins; record observed consumption even on failure without double counting; resolve through explicit authorized disposition; never convert ambiguous attempt into automatic retry.",
+      "residual_limit": "Covered; RM05/RM09 fixes landed (#123/#138)."
+    },
+    {
+      "position": "ORIG-23",
+      "group": "original",
+      "source_issue": "#79",
+      "source_item": "#79 criterion 4",
+      "source_order": 23,
+      "text": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero, mismatched artifact; update D5 coverage.",
+      "code_refs": [
+        "tests/fixtures/contract-expectations.json",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconcile.py",
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_reconcile.HeldReconcileTest.test_unknown_receipt_stop_contain_inspect_reconcile_frees_slot",
+      "expected_observation": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero, mismatched artifact; update D5 coverage.",
+      "residual_limit": "Covered offline; live billing remains D5 external."
+    },
+    {
+      "position": "ORIG-24",
+      "group": "original",
+      "source_issue": "#80",
+      "source_item": "#80 criterion 1",
+      "source_order": 24,
+      "text": "Capture one authorized work item and relevant requirements/constraints/approved decisions/execution/verification summaries/open questions/checkpoints; bind exact source revisions/evidence refs/artifact status to deterministic content digest.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_snapshots.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
+      "expected_observation": "Capture one authorized work item and relevant requirements/constraints/approved decisions/execution/verification summaries/open questions/checkpoints; bind exact source revisions/evidence refs/artifact status to deterministic content digest.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-25",
+      "group": "original",
+      "source_issue": "#80",
+      "source_item": "#80 criterion 2",
+      "source_order": 25,
+      "text": "Use explicit field allowlist; exclude chat/private operator records/credentials/raw logs/unrelated work/prompts/unapproved content; fail closed on unresolved refs and cross-product data.",
+      "code_refs": [
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_snapshots.py",
+        "tests/test_product_handoff_mcp.py"
+      ],
+      "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
+      "expected_observation": "Use explicit field allowlist; exclude chat/private operator records/credentials/raw logs/unrelated work/prompts/unapproved content; fail closed on unresolved refs and cross-product data.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-26",
+      "group": "original",
+      "source_issue": "#80",
+      "source_item": "#80 criterion 3",
+      "source_order": 26,
+      "text": "Verify stable digest for identical input, distinct digest on change, unchanged historical content after upstream updates; preserve full revision IDs; generation alone must grant no reader access.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_snapshots.py",
+        "tests/test_product_handoff_revision_binding.py"
+      ],
+      "test_id": "tests.test_product_handoff_snapshots.HandoffSnapshotTest.test_snapshot_captures_allowlisted_evidence_with_stable_digest",
+      "expected_observation": "Verify stable digest for identical input, distinct digest on change, unchanged historical content after upstream updates; preserve full revision IDs; generation alone must grant no reader access.",
+      "residual_limit": "Covered; RM10 (#139)."
+    },
+    {
+      "position": "ORIG-27",
+      "group": "original",
+      "source_issue": "#81",
+      "source_item": "#81 criterion 1",
+      "source_order": 27,
+      "text": "Provide owner-only preview and explicit approve/reject commands bound to actor/work/recipient/snapshot digest/source revisions/expected version; resolve authority from protected principal.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_approval.py",
+        "tests/test_product_handoff_revision_binding.py"
+      ],
+      "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
+      "expected_observation": "Provide owner-only preview and explicit approve/reject commands bound to actor/work/recipient/snapshot digest/source revisions/expected version; resolve authority from protected principal.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-28",
+      "group": "original",
+      "source_issue": "#81",
+      "source_item": "#81 criterion 2",
+      "source_order": 28,
+      "text": "Never inherit approval on regeneration/edits/recipient changes; reject stale previews/conflicting commands/self-approval by participant; record auditable reason and timestamp.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_approval.py",
+        "tests/test_product_handoff_revision_binding.py"
+      ],
+      "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
+      "expected_observation": "Never inherit approval on regeneration/edits/recipient changes; reject stale previews/conflicting commands/self-approval by participant; record auditable reason and timestamp.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-29",
+      "group": "original",
+      "source_issue": "#81",
+      "source_item": "#81 criterion 3",
+      "source_order": 29,
+      "text": "Test races, replay, rejection, tampering, supersession; approval must not itself grant access/authorize execution/accept artifact/publish externally.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_approval.py",
+        "tests/test_product_handoff_grants.py"
+      ],
+      "test_id": "tests.test_product_handoff_approval.HandoffApprovalTest.test_owner_preview_and_approve_binds_exact_snapshot",
+      "expected_observation": "Test races, replay, rejection, tampering, supersession; approval must not itself grant access/authorize execution/accept artifact/publish externally.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-30",
+      "group": "original",
+      "source_issue": "#82",
+      "source_item": "#82 criterion 1",
+      "source_order": 30,
+      "text": "Scope each grant to approved digest/product/work/recipient; deny unapproved/cross-scope/write ops; check on every read incl repeated/paginated requests.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/handoff_mcp.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_grants.py",
+        "tests/test_product_handoff_mcp.py"
+      ],
+      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
+      "expected_observation": "Scope each grant to approved digest/product/work/recipient; deny unapproved/cross-scope/write ops; check on every read incl repeated/paginated requests.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-31",
+      "group": "original",
+      "source_issue": "#82",
+      "source_item": "#82 criterion 2",
+      "source_order": 31,
+      "text": "Expire at earliest of evaluation completion, configured lifetime, explicit revocation, or loss of required parent authority; no automatic renewal; regrant requires fresh owner authorization and must not revive expired trial authority.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_grants.py",
+        "tests/test_product_handoff_evaluation.py"
+      ],
+      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
+      "expected_observation": "Expire at earliest of evaluation completion, configured lifetime, explicit revocation, or loss of required parent authority; no automatic renewal; regrant requires fresh owner authorization and must not revive expired trial authority.",
+      "residual_limit": "Covered; RM11 (#140)."
+    },
+    {
+      "position": "ORIG-32",
+      "group": "original",
+      "source_issue": "#82",
+      "source_item": "#82 criterion 3",
+      "source_order": 32,
+      "text": "Test exact expiry/early completion/concurrent revocation/stale replay/restart/reassignment; audit allowed/denied access with minimal metadata/no payloads; do not disclose other work through error details.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_grants.py",
+        "tests/test_product_handoff_evaluation.py"
+      ],
+      "test_id": "tests.test_product_handoff_grants.HandoffGrantTest.test_timeline_approval_alone_denies_then_grant_allows",
+      "expected_observation": "Test exact expiry/early completion/concurrent revocation/stale replay/restart/reassignment; audit allowed/denied access with minimal metadata/no payloads; do not disclose other work through error details.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-33",
+      "group": "original",
+      "source_issue": "#83",
+      "source_item": "#83 criterion 1",
+      "source_order": 33,
+      "text": "Bind caller through trusted identity interface with synthetic principals in tests; reject missing identity/forged role or scope/expired authorization/anonymous fallback; do not accept authority from MCP arguments.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_mcp.py"
+      ],
+      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+      "expected_observation": "Bind caller through trusted identity interface with synthetic principals in tests; reject missing identity/forged role or scope/expired authorization/anonymous fallback; do not accept authority from MCP arguments.",
+      "residual_limit": "Covered; no remote OAuth/app/tunnel."
+    },
+    {
+      "position": "ORIG-34",
+      "group": "original",
+      "source_issue": "#83",
+      "source_item": "#83 criterion 2",
+      "source_order": 34,
+      "text": "Expose only authorized snapshot content and scoped citations; no unrestricted listing/writes/live Contextist pass-through/arbitrary file access/direct DB access; enforce grant on each request.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_mcp.py",
+        "tests/test_product_handoff_scoped_evidence.py"
+      ],
+      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+      "expected_observation": "Expose only authorized snapshot content and scoped citations; no unrestricted listing/writes/live Contextist pass-through/arbitrary file access/direct DB access; enforce grant on each request.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-35",
+      "group": "original",
+      "source_issue": "#83",
+      "source_item": "#83 criterion 3",
+      "source_order": 35,
+      "text": "Test tool discovery/valid reads/malformed requests/unknown methods/cross-work access/pagination/revocation using synthetic protocol messages; prove returned digest matches approved preview.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_mcp.py",
+        "tests/test_product_handoff_scoped_evidence.py"
+      ],
+      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+      "expected_observation": "Test tool discovery/valid reads/malformed requests/unknown methods/cross-work access/pagination/revocation using synthetic protocol messages; prove returned digest matches approved preview.",
+      "residual_limit": "Covered."
+    },
+    {
+      "position": "ORIG-36",
+      "group": "original",
+      "source_issue": "#83",
+      "source_item": "#83 criterion 4",
+      "source_order": 36,
+      "text": "Document separate future transport and OAuth requirements; do not register app/implement credential issuance/open tunnel.",
+      "code_refs": [
+        "docs/handoff-snapshots.md"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_mcp.py"
+      ],
+      "test_id": "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool",
+      "expected_observation": "Document separate future transport and OAuth requirements; do not register app/implement credential issuance/open tunnel.",
+      "residual_limit": "Documented; remote transport not implemented."
+    },
+    {
+      "position": "ORIG-37",
+      "group": "original",
+      "source_issue": "#84",
+      "source_item": "#84 criterion 1",
+      "source_order": 37,
+      "text": "Exercise admission/bounded operation/evidence validation/settlement/independent acceptance/snapshot generation/owner approval/read grant/expiry; new reader must answer two continuity questions with scoped citations and no previous chat.",
+      "code_refs": [
+        "src/factorist/*",
+        "tests/test_product_rehearsal_p12w.py",
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_refs": [
+        "tests/test_product_rehearsal_p12w.py",
+        "tests/test_product_handoff_scoped_evidence.py",
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+      "expected_observation": "Exercise admission/bounded operation/evidence validation/settlement/independent acceptance/snapshot generation/owner approval/read grant/expiry; new reader must answer two continuity questions with scoped citations and no previous chat.",
+      "residual_limit": "Covered with synthetic principals/time; RM12 adds scoped evidence facts; AC11 adds one-attempt continuity."
+    },
+    {
+      "position": "ORIG-38",
+      "group": "original",
+      "source_issue": "#84",
+      "source_item": "#84 criterion 2",
+      "source_order": 38,
+      "text": "Include negative traces for missing authority/stale evidence/quota exhaustion/model substitution/unmatched charges/changed snapshot/revoked access; assert actual fake-sender counts and durable state after restart.",
+      "code_refs": [
+        "tests/test_product_rehearsal_p12w.py",
+        "tests/test_product_negative_traces_ac12.py"
+      ],
+      "test_refs": [
+        "tests/test_product_rehearsal_p12w.py",
+        "tests/test_product_handoff_revision_binding.py",
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_negative_traces_ac12.py"
+      ],
+      "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+      "expected_observation": "Include negative traces for missing authority/stale evidence/quota exhaustion/model substitution/unmatched charges/changed snapshot/revoked access; assert actual fake-sender counts and durable state after restart.",
+      "residual_limit": "Covered by AC12 isolated traces: close+reopen immediately after each of the seven traces before checking balances, slot, holds, absence records, access decisions, and replay; setup sends separated from trace sends."
+    },
+    {
+      "position": "ORIG-39",
+      "group": "original",
+      "source_issue": "#84",
+      "source_item": "#84 criterion 3",
+      "source_order": 39,
+      "text": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests.",
+      "code_refs": [
+        "docs/p12-w-rehearsal.md",
+        "docs/p12-rm13-coverage-matrix.md"
+      ],
+      "test_refs": [
+        "tests/test_*.py",
+        "tests/run_*.py"
+      ],
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+      "expected_observation": "Map D1-D7 to product tests and remaining external dependencies; distinguish reference behavior/product checks/synthetic adapters/operator rehearsal/unverified external effects; record exact offline commands and ensure CI discovers tests.",
+      "residual_limit": "Updated in this issue; canonical D1-D7 remain external-blocked for live trial.",
+      "note": "Code/artifact refs include docs and CI-discovered test patterns; semantic mapping reviewed in TB14."
+    },
+    {
+      "position": "ORIG-40",
+      "group": "original",
+      "source_issue": "#84",
+      "source_item": "#84 criterion 4",
+      "source_order": 40,
+      "text": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open.",
+      "code_refs": [
+        "docs/p12-rm13-coverage-matrix.md",
+        "docs/p12-w-rehearsal.md"
+      ],
+      "test_refs": [
+        "n/a (documentation/governance)"
+      ],
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_d1_d7_rows_exact_and_blocked",
+      "expected_observation": "Document unresolved authorization timing and credential prerequisites without granting an exception; keep readiness verdict NO-GO; stop after this issue, leaving #39 open.",
+      "residual_limit": "NO-GO retained; #39 remains OPEN/BLOCKED/NO-GO.",
+      "note": "Governance/documentation position; non-code artifacts are the NO-GO matrix/doc record. Semantic reconciliation reserved for TB14."
+    },
+    {
+      "position": "REM-01",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_item": "#118 item 1",
+      "source_order": 1,
+      "text": "Approved allowance policy or explicit exemption required at creation/amendment/admission/dispatch; never infer exemption; caller policy cannot substitute.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/admission.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Approved allowance policy or explicit exemption required at creation/amendment/admission/dispatch; never infer exemption; caller policy cannot substitute.",
+      "residual_limit": "Covered offline; no live policy defaults."
+    },
+    {
+      "position": "REM-02",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_item": "#118 item 2",
+      "source_order": 2,
+      "text": "Historical rows readable, exposure intact; fresh authorized revision required; migration/replay grant no rights.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py",
+        "tests/test_product_admission.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Historical rows readable, exposure intact; fresh authorized revision required; migration/replay grant no rights.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-03",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_item": "#118 item 3",
+      "source_order": 3,
+      "text": "Omitted/partial/conflicting terms on new/migrated plans, legacy admission after restart, valid reapproval; zero reservations/sends on denial.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/admission.py"
+      ],
+      "test_refs": [
+        "tests/test_product_allowance_policy_binding.py"
+      ],
+      "test_id": "tests.test_product_allowance_policy_binding.AllowancePolicyBindingTest.test_bound10_rejected_under_limit5_then_admitted_after_reapproval",
+      "expected_observation": "Omitted/partial/conflicting terms on new/migrated plans, legacy admission after restart, valid reapproval; zero reservations/sends on denial.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-04",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_item": "#119 item 1",
+      "source_order": 4,
+      "text": "Protected approved route binding required; omitted hint may use trusted binding; missing authority holds even if caller documents agree.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/admission.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_authority.py",
+        "tests/test_product_route_binding_dispatch.py"
+      ],
+      "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
+      "expected_observation": "Protected approved route binding required; omitted hint may use trusted binding; missing authority holds even if caller documents agree.",
+      "residual_limit": "Covered offline; D1-D3 external for live."
+    },
+    {
+      "position": "REM-05",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_item": "#119 item 2",
+      "source_order": 5,
+      "text": "Current grant/binding digest/resource/agent/account/provider/selector/profile/adapter checked through admission and dispatch; historical evidence preserved.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/admission.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_binding_dispatch.py"
+      ],
+      "test_id": "tests.test_product_route_binding_dispatch.RouteBindingDispatchTest.test_missing_authority_admission_denied_consistent_docs",
+      "expected_observation": "Current grant/binding digest/resource/agent/account/provider/selector/profile/adapter checked through admission and dispatch; historical evidence preserved.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-06",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_item": "#119 item 3",
+      "source_order": 6,
+      "text": "Service+CLI changed-account/missing-authority/stale/replay/restart traces; zero reservation/sender on denial; positive control after reapproval; update D1-D3.",
+      "code_refs": [
+        "src/factorist/admission.py",
+        "src/factorist/cli.py"
+      ],
+      "test_refs": [
+        "tests/test_product_route_authority.py",
+        "tests/test_product_route_binding_dispatch.py"
+      ],
+      "test_id": "tests.test_product_route_authority.RouteAuthorityTest.test_positive_control_admits_from_stored_authority",
+      "expected_observation": "Service+CLI changed-account/missing-authority/stale/replay/restart traces; zero reservation/sender on denial; positive control after reapproval; update D1-D3.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-07",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_item": "#120 item 1",
+      "source_order": 7,
+      "text": "Default vs synthetic CLI clock characterized via product; fresh trusted reading at launch; deterministic overrides confined to synthetic operation.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/freshness.py"
+      ],
+      "test_refs": [
+        "tests/test_product_freshness_launch.py"
+      ],
+      "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+      "expected_observation": "Default vs synthetic CLI clock characterized via product; fresh trusted reading at launch; deterministic overrides confined to synthetic operation.",
+      "residual_limit": "Covered offline; live clock external (D6)."
+    },
+    {
+      "position": "REM-08",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_item": "#120 item 2",
+      "source_order": 8,
+      "text": "Time advanced during preparation/between checks and launch; absent/invalid clock, future observation, exact expiry boundaries.",
+      "code_refs": [
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_freshness_launch.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+      "expected_observation": "Time advanced during preparation/between checks and launch; absent/invalid clock, future observation, exact expiry boundaries.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-09",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_item": "#120 item 3",
+      "source_order": 9,
+      "text": "Stable hold reasons, zero calls, unchanged exposure until no-start reconciliation; replay/restart; D6-D7 aligned.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_freshness_launch.py"
+      ],
+      "test_id": "tests.test_product_freshness_launch.FreshnessLaunchBoundaryTest.test_clock_advancing_during_preparation_denies_at_launch",
+      "expected_observation": "Stable hold reasons, zero calls, unchanged exposure until no-start reconciliation; replay/restart; D6-D7 aligned.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-10",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_item": "#121 item 1",
+      "source_order": 10,
+      "text": "Per-window observation cutoffs/provenance; external usage, other consumers, settlements, unresolved bounds counted exactly once; ambiguous attribution holds.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_allowance_window_attribution.py"
+      ],
+      "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+      "expected_observation": "Per-window observation cutoffs/provenance; external usage, other consumers, settlements, unresolved bounds counted exactly once; ambiguous attribution holds.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-11",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_item": "#121 item 2",
+      "source_order": 11,
+      "text": "Overlapping fixed+rolling windows, unequal usage, settlement before/after observation, exhausted secondary window, rollover with unresolved exposure; dispatch recheck.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_allowance_window_rollover_atomicity.py"
+      ],
+      "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+      "expected_observation": "Overlapping fixed+rolling windows, unequal usage, settlement before/after observation, exhausted secondary window, rollover with unresolved exposure; dispatch recheck.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-12",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_item": "#121 item 3",
+      "source_order": 12,
+      "text": "Separate connections, rollback/reopen/populated migration; exact per-window balances; no partial slot reservation.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_capacity_windows.py",
+        "tests/test_product_allowance_window_rollover_atomicity.py"
+      ],
+      "test_id": "tests.test_product_capacity_windows.CapacityWindowsTest.test_bound10_rejected_with_99_of_100_consumed",
+      "expected_observation": "Separate connections, rollback/reopen/populated migration; exact per-window balances; no partial slot reservation.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-13",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_item": "#122 item 1",
+      "source_order": 13,
+      "text": "Resume authority bound to pool/scope; grants/policy/windows/stops/exposure/limits rechecked; stale replays rejected; resume never resubmits.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_final_dispatch.py",
+        "tests/test_product_resume_dispatch.py"
+      ],
+      "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+      "expected_observation": "Resume authority bound to pool/scope; grants/policy/windows/stops/exposure/limits rechecked; stale replays rejected; resume never resubmits.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-14",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_item": "#122 item 2",
+      "source_order": 14,
+      "text": "Durable final dispatch decision serializes claims/pauses/resumes/settlements; recheck after preparation; no transaction across external work.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+      "expected_observation": "Durable final dispatch decision serializes claims/pauses/resumes/settlements; recheck after preparation; no transaction across external work.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-15",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_item": "#122 item 3",
+      "source_order": 15,
+      "text": "Separate-connection interleavings for pause/overrun during preparation, resume vs dispatch, crash/restart; exact sender counts, caps, reasons, warning-only.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_final_dispatch.py",
+        "tests/test_product_resume_dispatch.py"
+      ],
+      "test_id": "tests.test_product_final_dispatch.FinalDispatchTest.test_pause_during_preparation_denied_at_final_gate",
+      "expected_observation": "Separate-connection interleavings for pause/overrun during preparation, resume vs dispatch, crash/restart; exact sender counts, caps, reasons, warning-only.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-16",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_item": "#123 item 1",
+      "source_order": 16,
+      "text": "Protected version-bound per-request control evidence or independent upper bound required before dispatch; unknown fan-out refused; estimates advisory only.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py",
+        "tests/test_product_internal_fanout.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Protected version-bound per-request control evidence or independent upper bound required before dispatch; unknown fan-out refused; estimates advisory only.",
+      "residual_limit": "Covered offline with synthetic adapter."
+    },
+    {
+      "position": "REM-17",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_item": "#123 item 2",
+      "source_order": 17,
+      "text": "Three-requests-under-cap-one synthetic adapter refused when opaque; instrumented adapter allows first, rejects next before sender; low estimate cannot relax cap.",
+      "code_refs": [
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Three-requests-under-cap-one synthetic adapter refused when opaque; instrumented adapter allows first, rejects next before sender; low estimate cannot relax cap.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-18",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_item": "#123 item 3",
+      "source_order": 18,
+      "text": "Launches vs adapter invocations vs actual internal sends distinguished durably; unknown counts never claimed observed; concurrency/replay/restart/warning-only exercised.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py",
+        "tests/test_product_no_start_evidence.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Launches vs adapter invocations vs actual internal sends distinguished durably; unknown counts never claimed observed; concurrency/replay/restart/warning-only exercised.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-19",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_item": "#124 item 1",
+      "source_order": 19,
+      "text": "One no-start rule across inspection/reconciliation/release; durable invocation markers checked incl internal_calls; uncertainty held; pre-send marker distinguished from delivery.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py",
+        "tests/test_product_reconcile.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "One no-start rule across inspection/reconciliation/release; durable invocation markers checked incl internal_calls; uncertainty held; pre-send marker distinguished from delivery.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-20",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_item": "#124 item 2",
+      "source_order": 20,
+      "text": "Monotonic atomic counters; duplicate merge logic removed; interruption before/after marking, during send, before classification; contradictory claims free nothing.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "Monotonic atomic counters; duplicate merge logic removed; interruption before/after marking, during send, before classification; contradictory claims free nothing.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-21",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_item": "#124 item 3",
+      "source_order": 21,
+      "text": "Exactly-once verified no-start release incl legacy state, competing reconciliations, replay/reopen; slot/windows/audit/zero sends verified.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py",
+        "tests/test_product_reconcile.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "Exactly-once verified no-start release incl legacy state, competing reconciliations, replay/reopen; slot/windows/audit/zero sends verified.",
+      "residual_limit": "Covered offline; settlement recovery is #105."
+    },
+    {
+      "position": "REM-22",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_item": "#125 item 1",
+      "source_order": 22,
+      "text": "required_observations schema validated or override removed; policy bound to protected approval/digest; unknown/malformed/weakening overrides rejected; binding-driven provider/account requirements specified.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/identity.py"
+      ],
+      "test_refs": [
+        "tests/test_product_identity_policy.py",
+        "tests/test_product_observation_policy_matrix.py"
+      ],
+      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+      "expected_observation": "required_observations schema validated or override removed; policy bound to protected approval/digest; unknown/malformed/weakening overrides rejected; binding-driven provider/account requirements specified.",
+      "residual_limit": "Covered offline (D4)."
+    },
+    {
+      "position": "REM-23",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_item": "#125 item 2",
+      "source_order": 23,
+      "text": "Missing/partial/empty/populated bindings at creation/amendment/replay/execution; unsupported pinned and synthetic supported observations; missing proof never inferred.",
+      "code_refs": [
+        "src/factorist/identity.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_observation_policy_matrix.py",
+        "tests/test_product_identity_policy.py"
+      ],
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+      "expected_observation": "Missing/partial/empty/populated bindings at creation/amendment/replay/execution; unsupported pinned and synthetic supported observations; missing proof never inferred.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-24",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_item": "#125 item 3",
+      "source_order": 24,
+      "text": "Prepared state and held reasons asserted; zero sends, no implicit retry, explicit never-started reconciliation after restart; contradictory markers negative control; D4 refreshed.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_identity_policy.py",
+        "tests/test_product_observation_policy_matrix.py"
+      ],
+      "test_id": "tests.test_product_identity_policy.IdentityPolicyPrelaunchTest.test_route_authority_execution_rejected_before_sender",
+      "expected_observation": "Prepared state and held reasons asserted; zero sends, no implicit retry, explicit never-started reconciliation after restart; contradictory markers negative control; D4 refreshed.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-25",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_item": "#126 item 1",
+      "source_order": 25,
+      "text": "Protected attribution and identity/scope/timing/reference/digest validation across all seven kinds; ambiguous/orphan/duplicate/cross-attempt/window records rejected; legacy attribution fails closed.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation_ordering.py",
+        "tests/test_product_reconciliation_provenance.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_populated_migration_restores_claimed_column",
+      "expected_observation": "Protected attribution and identity/scope/timing/reference/digest validation across all seven kinds; ambiguous/orphan/duplicate/cross-attempt/window records rejected; legacy attribution fails closed.",
+      "residual_limit": "Covered offline (D5)."
+    },
+    {
+      "position": "REM-26",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_item": "#126 item 2",
+      "source_order": 26,
+      "text": "Specification, reference evaluator, and product reason mapping aligned for timing-unknown/before-launch/delayed/join conflicts; exact boundary semantics documented.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "docs/billing-reconciliation.md"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation_ordering.py",
+        "tests/test_billing_reconciliation.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_ordering.ReconciliationOrderingTest.test_populated_migration_restores_claimed_column",
+      "expected_observation": "Specification, reference evaluator, and product reason mapping aligned for timing-unknown/before-launch/delayed/join conflicts; exact boundary semantics documented.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-27",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_item": "#126 item 3",
+      "source_order": 27,
+      "text": "#66 cases through product service/store: equal/invalid times, missing keys, duplicate ids, record reuse, wrong artifact, window conflicts; durable holds, no premature settlement/acceptance, no raw public data.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation.py",
+        "tests/test_product_reconciliation_provenance.py",
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_reconciliation.BillingReconciliationTest.test_matched_reconciliation_settles_exactly_once",
+      "expected_observation": "#66 cases through product service/store: equal/invalid times, missing keys, duplicate ids, record reuse, wrong artifact, window conflicts; durable holds, no premature settlement/acceptance, no raw public data.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-28",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_item": "#127 item 1",
+      "source_order": 28,
+      "text": "Append-only correction operation referencing original record/digest/attempt/source/reason/expected version; never infer, overwrite, backfill, or accept caller assertion as proof.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation_corrections.py",
+        "tests/test_product_correction_proof.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+      "expected_observation": "Append-only correction operation referencing original record/digest/attempt/source/reason/expected version; never infer, overwrite, backfill, or accept caller assertion as proof.",
+      "residual_limit": "Covered offline; AC09 registered-source proof."
+    },
+    {
+      "position": "REM-29",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_item": "#127 item 2",
+      "source_order": 29,
+      "text": "All joins revalidated on eligible evidence set; settled discrepancies held for disposition; correction never launches/accepts/reopens authority or double-charges; history preserved.",
+      "code_refs": [
+        "src/factorist/store.py",
+        "src/factorist/execution.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation_corrections.py",
+        "tests/test_product_correction_proof.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+      "expected_observation": "All joins revalidated on eligible evidence set; settled discrepancies held for disposition; correction never launches/accepts/reopens authority or double-charges; history preserved.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-30",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_item": "#127 item 3",
+      "source_order": 30,
+      "text": "Missing-time legacy, valid independent correction, forged scope, stale/concurrent, cycles, conflicting replay, rollback, restart; one effective record per chain; interface for #105.",
+      "code_refs": [
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_reconciliation_corrections.py",
+        "tests/test_product_correction_proof.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_corrections.ReconciliationCorrectionTest.test_missing_time_corrected_and_original_preserved",
+      "expected_observation": "Missing-time legacy, valid independent correction, forged scope, stale/concurrent, cycles, conflicting replay, rollback, restart; one effective record per chain; interface for #105.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-31",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_item": "#105 item 1",
+      "source_order": 31,
+      "text": "Observed consumption recorded for failed attempts; usage/exposure/verdict/acceptance separated; unresolved bounds preserved until authorized disposition without double counting.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_observed_settlement.py",
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+      "expected_observation": "Observed consumption recorded for failed attempts; usage/exposure/verdict/acceptance separated; unresolved bounds preserved until authorized disposition without double counting.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-32",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_item": "#105 item 2",
+      "source_order": 32,
+      "text": "Joins/settlement recoverable across every write boundary; no implicit relaunch, stale decision, or duplicate charge on replay/restart.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_observed_settlement.py",
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_observed_settlement.ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance",
+      "expected_observation": "Joins/settlement recoverable across every write boundary; no implicit relaunch, stale decision, or duplicate charge on replay/restart.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-33",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_item": "#105 item 3",
+      "source_order": 33,
+      "text": "Every #66 case mapped to a product test incl delayed/zero billing, failed work, wrong artifact, duplicate disposition, interruptions; balances after reopen.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_settlement_recovery.py",
+        "tests/test_product_reconciliation.py"
+      ],
+      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+      "expected_observation": "Every #66 case mapped to a product test incl delayed/zero billing, failed work, wrong artifact, duplicate disposition, interruptions; balances after reopen.",
+      "residual_limit": "Covered offline; mapping automated in AC12."
+    },
+    {
+      "position": "REM-34",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_item": "#106 item 1",
+      "source_order": 34,
+      "text": "Exact trusted revisions/generations required for every handoff input; stale/newer/unresolved bundles rejected against pinned link; full identities in canonical digest.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_revision_binding.py"
+      ],
+      "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
+      "expected_observation": "Exact trusted revisions/generations required for every handoff input; stale/newer/unresolved bundles rejected against pinned link; full identities in canonical digest.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-35",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_item": "#106 item 2",
+      "source_order": 35,
+      "text": "Identical content from revision 2 against revision 1 fails; authorized update yields distinct digest for identical text.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_revision_binding.py"
+      ],
+      "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
+      "expected_observation": "Identical content from revision 2 against revision 1 fails; authorized update yields distinct digest for identical text.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-36",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_item": "#106 item 3",
+      "source_order": 36,
+      "text": "Owner preview/decision bound to exact snapshot/source set/version/work/recipient; stale/superseded/concurrent/replayed approvals rejected; generation/approval alone disclose nothing.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_revision_binding.py",
+        "tests/test_product_handoff_approval.py"
+      ],
+      "test_id": "tests.test_product_handoff_revision_binding.HandoffRevisionBindingTest.test_newer_identical_bundle_rejected",
+      "expected_observation": "Owner preview/decision bound to exact snapshot/source set/version/work/recipient; stale/superseded/concurrent/replayed approvals rejected; generation/approval alone disclose nothing.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-37",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_item": "#107 item 1",
+      "source_order": 37,
+      "text": "Evaluation completion represented independently of acceptance and implementation expiry; separate owner decision plus explicit scoped grant required.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_evaluation.py"
+      ],
+      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
+      "expected_observation": "Evaluation completion represented independently of acceptance and implementation expiry; separate owner decision plus explicit scoped grant required.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-38",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_item": "#107 item 2",
+      "source_order": 38,
+      "text": "Earliest of maximum lifetime/requested expiry/evaluation completion/revocation/lost authority enforced on every read; no renewal/revival; fresh regrant authorization.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/handoff_mcp.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_evaluation.py",
+        "tests/test_product_handoff_grants.py"
+      ],
+      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
+      "expected_observation": "Earliest of maximum lifetime/requested expiry/evaluation completion/revocation/lost authority enforced on every read; no renewal/revival; fresh regrant authorization.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-39",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_item": "#107 item 3",
+      "source_order": 39,
+      "text": "Synthetic 24-hour ceiling: overlong grant rejected/clamped, deny at 24h and 25h; expired implementation rights still permit separately approved read until evaluation ends; races/replay/restart/audit tails tested.",
+      "code_refs": [
+        "src/factorist/handoff.py",
+        "src/factorist/store.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_evaluation.py",
+        "tests/test_product_handoff_grants.py"
+      ],
+      "test_id": "tests.test_product_handoff_evaluation.HandoffEvaluationExpiryTest.test_legacy_overlong_grant_denied_on_read_by_max_lifetime",
+      "expected_observation": "Synthetic 24-hour ceiling: overlong grant rejected/clamped, deny at 24h and 25h; expired implementation rights still permit separately approved read until evaluation ends; races/replay/restart/audit tails tested.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-40",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_item": "#108 item 1",
+      "source_order": 40,
+      "text": "Minimum approved facts/scoped citations for both continuity questions; display abbreviations distinct from full revision IDs; acceptance distinct from release.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_scoped_evidence.py"
+      ],
+      "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+      "expected_observation": "Minimum approved facts/scoped citations for both continuity questions; display abbreviations distinct from full revision IDs; acceptance distinct from release.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-41",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_item": "#108 item 2",
+      "source_order": 41,
+      "text": "Each fact bound to authorized source/revision/snapshot digest; allowlist preserved; fresh preview/approval/grant for changed evidence; no chat/private/external/unrestricted access.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_scoped_evidence.py"
+      ],
+      "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+      "expected_observation": "Each fact bound to authorized source/revision/snapshot digest; allowlist preserved; fresh preview/approval/grant for changed evidence; no chat/private/external/unrestricted access.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-42",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_item": "#108 item 3",
+      "source_order": 42,
+      "text": "Fresh reader answers from granted local MCP response only, checked against independent synthetic oracle; missing/contradicted/out-of-scope never affirmative; P11 checks intact.",
+      "code_refs": [
+        "src/factorist/handoff_mcp.py"
+      ],
+      "test_refs": [
+        "tests/test_product_handoff_scoped_evidence.py",
+        "tests/test_product_rm13_closeout.py"
+      ],
+      "test_id": "tests.test_product_handoff_scoped_evidence.HandoffScopedEvidenceTest.test_fresh_reader_answers_both_questions_from_mcp_only",
+      "expected_observation": "Fresh reader answers from granted local MCP response only, checked against independent synthetic oracle; missing/contradicted/out-of-scope never affirmative; P11 checks intact.",
+      "residual_limit": "Covered offline."
+    },
+    {
+      "position": "REM-43",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_item": "#109 item 1",
+      "source_order": 43,
+      "text": "Full lifecycle synthetic rehearsal incl reservation/bounded sends/verification/observation/reconciliation/acceptance; implementation rights expired before owner approval; deny before grant, scoped answers, deny after completion/expiry.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_rehearsal_p12w.py",
+        "tests/test_product_rm13_closeout.py",
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_id": "tests.test_product_rehearsal_p12w.P12WRehearsalTest.test_full_rehearsal_admission_to_mcp_continuity",
+      "expected_observation": "Full lifecycle synthetic rehearsal incl reservation/bounded sends/verification/observation/reconciliation/acceptance; implementation rights expired before owner approval; deny before grant, scoped answers, deny after completion/expiry.",
+      "residual_limit": "Covered offline; owner rehearsal unperformed live."
+    },
+    {
+      "position": "REM-44",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_item": "#109 item 2",
+      "source_order": 44,
+      "text": "Seven negative traces with actual launch/sender counts and reopen after each trace; balances/held/access after restart.",
+      "code_refs": [
+        "src/factorist/execution.py",
+        "src/factorist/store.py",
+        "src/factorist/handoff.py"
+      ],
+      "test_refs": [
+        "tests/test_product_negative_traces_ac12.py",
+        "tests/test_product_rehearsal_p12w.py"
+      ],
+      "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+      "expected_observation": "Seven negative traces with actual launch/sender counts and reopen after each trace; balances/held/access after restart.",
+      "residual_limit": "Covered by AC12 isolated reopen traces."
+    },
+    {
+      "position": "REM-45",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_item": "#109 item 3",
+      "source_order": 45,
+      "text": "All 40 original criteria mapped in order with D1-D7 reassessment; synthetic vs unsupported vs unperformed distinguished; NO-GO preserved.",
+      "code_refs": [
+        "docs/p12-rm13-coverage-matrix.md",
+        "docs/p12-w-rehearsal.md"
+      ],
+      "test_refs": [
+        "tests/test_product_coverage_matrix_ac12.py"
+      ],
+      "test_id": "tests.test_product_coverage_matrix_ac12.CoverageMatrixAuditTest.test_reference_extraction_covers_multi_ref_spans",
+      "expected_observation": "All 40 original criteria mapped in order with D1-D7 reassessment; synthetic vs unsupported vs unperformed distinguished; NO-GO preserved.",
+      "residual_limit": "Covered offline; NO-GO retained."
+    },
+    {
+      "position": "AC01-1",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_item": "#143 item 1",
+      "source_order": 11,
+      "text": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC01-2",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_item": "#143 item 2",
+      "source_order": 12,
+      "text": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC01-3",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_item": "#143 item 3",
+      "source_order": 13,
+      "text": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_fanout_capability.py"
+      ],
+      "test_id": "tests.test_product_fanout_capability.FanoutCapabilityTest.test_observer_only_declaration_insufficient_zero_sink_calls",
+      "expected_observation": "Controlled routes require protected version-bound send capability or bounded upper bound; observer-only insufficient.",
+      "residual_limit": "Covered offline; live adapter transport unproven.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC02-1",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_item": "#144 item 1",
+      "source_order": 21,
+      "text": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC02-2",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_item": "#144 item 2",
+      "source_order": 22,
+      "text": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC02-3",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_item": "#144 item 3",
+      "source_order": 23,
+      "text": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_evidence.py"
+      ],
+      "test_id": "tests.test_product_no_start_evidence.NoStartEvidenceTest.test_positive_marker_blocks_inspection_and_reconcile",
+      "expected_observation": "Durable launch/invocation/send state; fail-closed unknown-send handling without fabricated counters.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC03-1",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_item": "#145 item 1",
+      "source_order": 31,
+      "text": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_recovery.py"
+      ],
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
+      "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC03-2",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_item": "#145 item 2",
+      "source_order": 32,
+      "text": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_recovery.py"
+      ],
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
+      "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC03-3",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_item": "#145 item 3",
+      "source_order": 33,
+      "text": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_no_start_recovery.py"
+      ],
+      "test_id": "tests.test_product_no_start_recovery.NoStartRecoveryTest.test_before_durable_marker_fail_closed_no_launch",
+      "expected_observation": "No-start recovery across interruptions, races, stale authority, reopen stability.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC04-1",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_item": "#146 item 1",
+      "source_order": 41,
+      "text": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_attribution.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
+      "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC04-2",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_item": "#146 item 2",
+      "source_order": 42,
+      "text": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_attribution.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
+      "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC04-3",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_item": "#146 item 3",
+      "source_order": 43,
+      "text": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_attribution.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_attribution.AllowanceWindowAttributionTest.test_overlapping_windows_bound10_fails_for_exhausted_window",
+      "expected_observation": "Per-window allowance attribution proof (identity/coverage/unit/usage/cutoff) at admission and dispatch.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC05-1",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_item": "#147 item 1",
+      "source_order": 51,
+      "text": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_rollover_atomicity.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+      "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC05-2",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_item": "#147 item 2",
+      "source_order": 52,
+      "text": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_rollover_atomicity.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+      "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC05-3",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_item": "#147 item 3",
+      "source_order": 53,
+      "text": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_allowance_window_rollover_atomicity.py"
+      ],
+      "test_id": "tests.test_product_allowance_window_rollover_atomicity.WindowRolloverAtomicityTest.test_last_slot_race_distinct_observations_atomic",
+      "expected_observation": "Atomic reservation/rollover with unequal balances; legacy ambiguous aggregates denied without invented allocation.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC06-1",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_item": "#148 item 1",
+      "source_order": 61,
+      "text": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_resume_dispatch.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+      "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC06-2",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_item": "#148 item 2",
+      "source_order": 62,
+      "text": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_resume_dispatch.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+      "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC06-3",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_item": "#148 item 3",
+      "source_order": 63,
+      "text": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_resume_dispatch.py",
+        "tests/test_product_final_dispatch.py"
+      ],
+      "test_id": "tests.test_product_resume_dispatch.ResumeDispatchTest.test_stale_replay_cannot_clear_newer_latch",
+      "expected_observation": "Resume revalidation before latch clear; serialized final dispatch across restart and races.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC07-1",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_item": "#149 item 1",
+      "source_order": 71,
+      "text": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_observation_policy_matrix.py"
+      ],
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+      "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC07-2",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_item": "#149 item 2",
+      "source_order": 72,
+      "text": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_observation_policy_matrix.py"
+      ],
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+      "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC07-3",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_item": "#149 item 3",
+      "source_order": 73,
+      "text": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_observation_policy_matrix.py"
+      ],
+      "test_id": "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits",
+      "expected_observation": "Observation-policy matrix across creation/amendment/replay/execution stages and evaluator cases.",
+      "residual_limit": "Covered offline (D4).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC08-1",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_item": "#150 item 1",
+      "source_order": 81,
+      "text": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_reconciliation_provenance.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
+      "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC08-2",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_item": "#150 item 2",
+      "source_order": 82,
+      "text": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_reconciliation_provenance.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
+      "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC08-3",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_item": "#150 item 3",
+      "source_order": 83,
+      "text": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_reconciliation_provenance.py"
+      ],
+      "test_id": "tests.test_product_reconciliation_provenance.ReconciliationProvenanceTest.test_authoritative_source_contract_and_valid_join_settles_once",
+      "expected_observation": "Independent provenance (authoritative source + verified references) for all seven reconciliation kinds.",
+      "residual_limit": "Covered offline (D5).",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC09-1",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_item": "#151 item 1",
+      "source_order": 91,
+      "text": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_correction_proof.py",
+        "tests/test_product_reconciliation_corrections.py"
+      ],
+      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
+      "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC09-2",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_item": "#151 item 2",
+      "source_order": 92,
+      "text": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_correction_proof.py",
+        "tests/test_product_reconciliation_corrections.py"
+      ],
+      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
+      "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC09-3",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_item": "#151 item 3",
+      "source_order": 93,
+      "text": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_correction_proof.py",
+        "tests/test_product_reconciliation_corrections.py"
+      ],
+      "test_id": "tests.test_product_correction_proof.CorrectionProofTest.test_arbitrary_source_text_never_matches_or_settles",
+      "expected_observation": "Registered-source proof required for append-only evidence corrections; original-digest binding.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC10-1",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_item": "#152 item 1",
+      "source_order": 101,
+      "text": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+      "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC10-2",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_item": "#152 item 2",
+      "source_order": 102,
+      "text": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+      "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC10-3",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_item": "#152 item 3",
+      "source_order": 103,
+      "text": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_settlement_recovery.py"
+      ],
+      "test_id": "tests.test_product_settlement_recovery.SettlementRecoveryTest.test_interrupt_before_settle_commit_matched_recovers_once",
+      "expected_observation": "Settlement recovery at every write boundary; automatic #66 case mapping.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC11-1",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_item": "#153 item 1",
+      "source_order": 111,
+      "text": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+      "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC11-2",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_item": "#153 item 2",
+      "source_order": 112,
+      "text": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+      "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC11-3",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_item": "#153 item 3",
+      "source_order": 113,
+      "text": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_full_lifecycle_ac11.py"
+      ],
+      "test_id": "tests.test_product_full_lifecycle_ac11.FullLifecycleAC11Test.test_one_attempt_full_lifecycle_continuity",
+      "expected_observation": "One correlated attempt through the full lifecycle; authority expiry, owner approval, scoped reader answers.",
+      "residual_limit": "Covered offline.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC12-1",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_item": "#154 item 1",
+      "source_order": 121,
+      "text": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_negative_traces_ac12.py",
+        "tests/test_product_coverage_matrix_ac12.py"
+      ],
+      "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+      "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC12-2",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_item": "#154 item 2",
+      "source_order": 122,
+      "text": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_negative_traces_ac12.py",
+        "tests/test_product_coverage_matrix_ac12.py"
+      ],
+      "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+      "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    },
+    {
+      "position": "AC12-3",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_item": "#154 item 3",
+      "source_order": 123,
+      "text": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "code_refs": [],
+      "test_refs": [
+        "tests/test_product_negative_traces_ac12.py",
+        "tests/test_product_coverage_matrix_ac12.py"
+      ],
+      "test_id": "tests.test_product_negative_traces_ac12.NegativeTracesAC12Test.test_trace_missing_authority_reopen",
+      "expected_observation": "Seven reopen-after-trace negative traces in CI; original-40/remediation-45/AC/D1-D7 matrix audit automation.",
+      "residual_limit": "Covered offline; NO-GO retained.",
+      "non_code_artifact": "docs/p12-rm13-coverage-matrix.md (AC mapping row: no dedicated code column; code evidence is tracked by linked original/remediation/TB positions in docs/p12-tb11-audit.md; semantic reconciliation reserved for TB14)"
+    }
+  ]
+}

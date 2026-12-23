@@ -1,0 +1,204 @@
+{
+  "schema_version": 1,
+  "description": "Canonical 33 position-to-source-item-to-owner mapping for P12-TB12. Derived from TB issue prior-acceptance references (#168-#177), not from the audit table under test.",
+  "positions": [
+    {
+      "position": "AC01-1",
+      "prior_ref": "#143 item 1",
+      "owning_tb_issue": "#170",
+      "provenance": "#170 prior acceptance criteria (one-based) — #77 item 3, #123 item 1, #143 item 1, #143 item 3"
+    },
+    {
+      "position": "AC01-3",
+      "prior_ref": "#143 item 3",
+      "owning_tb_issue": "#170",
+      "provenance": "#170 prior acceptance criteria (one-based) — #77 item 3, #123 item 1, #143 item 1, #143 item 3"
+    },
+    {
+      "position": "AC03-2",
+      "prior_ref": "#145 item 2",
+      "owning_tb_issue": "#174",
+      "provenance": "#174 prior acceptance criteria (one-based) — #122 item 3, #124 item 3, #145 item 2, #148 item 2, #148 item 3"
+    },
+    {
+      "position": "AC04-1",
+      "prior_ref": "#146 item 1",
+      "owning_tb_issue": "#172",
+      "provenance": "#172 prior acceptance criteria (one-based) — #76 item 1, #121 item 1, #146 item 1"
+    },
+    {
+      "position": "AC06-1",
+      "prior_ref": "#148 item 1",
+      "owning_tb_issue": "#173",
+      "provenance": "#173 prior acceptance criteria (one-based) — #77 item 2, #122 item 1, #148 item 1"
+    },
+    {
+      "position": "AC06-2",
+      "prior_ref": "#148 item 2",
+      "owning_tb_issue": "#174",
+      "provenance": "#174 prior acceptance criteria (one-based) — #122 item 3, #124 item 3, #145 item 2, #148 item 2, #148 item 3"
+    },
+    {
+      "position": "AC06-3",
+      "prior_ref": "#148 item 3",
+      "owning_tb_issue": "#174",
+      "provenance": "#174 prior acceptance criteria (one-based) — #122 item 3, #124 item 3, #145 item 2, #148 item 2, #148 item 3"
+    },
+    {
+      "position": "AC08-1",
+      "prior_ref": "#150 item 1",
+      "owning_tb_issue": "#175",
+      "provenance": "#175 prior acceptance criteria (one-based) — #79 item 1, #126 item 1, #150 item 1, #150 item 2"
+    },
+    {
+      "position": "AC08-2",
+      "prior_ref": "#150 item 2",
+      "owning_tb_issue": "#175",
+      "provenance": "#175 prior acceptance criteria (one-based) — #79 item 1, #126 item 1, #150 item 1, #150 item 2"
+    },
+    {
+      "position": "AC09-1",
+      "prior_ref": "#151 item 1",
+      "owning_tb_issue": "#176",
+      "provenance": "#176 prior acceptance criteria (one-based) — #127 item 1, #127 item 2, #151 item 1, #151 item 2"
+    },
+    {
+      "position": "AC09-2",
+      "prior_ref": "#151 item 2",
+      "owning_tb_issue": "#176",
+      "provenance": "#176 prior acceptance criteria (one-based) — #127 item 1, #127 item 2, #151 item 1, #151 item 2"
+    },
+    {
+      "position": "AC10-1",
+      "prior_ref": "#152 item 1",
+      "owning_tb_issue": "#177",
+      "provenance": "#177 prior acceptance criteria (one-based) — #79 item 3, #105 item 1, #105 item 2, #152 item 1, #152 item 2"
+    },
+    {
+      "position": "AC10-2",
+      "prior_ref": "#152 item 2",
+      "owning_tb_issue": "#177",
+      "provenance": "#177 prior acceptance criteria (one-based) — #79 item 3, #105 item 1, #105 item 2, #152 item 1, #152 item 2"
+    },
+    {
+      "position": "AC12-2",
+      "prior_ref": "#154 item 2",
+      "owning_tb_issue": "#171",
+      "provenance": "#171 prior acceptance criteria (one-based) — #77 item 4, #84 item 2, #109 item 2, #154 item 2"
+    },
+    {
+      "position": "ORIG-02",
+      "prior_ref": "#73 item 2",
+      "owning_tb_issue": "#169",
+      "provenance": "#169 prior acceptance criteria (one-based) — #73 item 2"
+    },
+    {
+      "position": "ORIG-10",
+      "prior_ref": "#76 item 1",
+      "owning_tb_issue": "#172",
+      "provenance": "#172 prior acceptance criteria (one-based) — #76 item 1, #121 item 1, #146 item 1"
+    },
+    {
+      "position": "ORIG-14",
+      "prior_ref": "#77 item 2",
+      "owning_tb_issue": "#173",
+      "provenance": "#173 prior acceptance criteria (one-based) — #77 item 2, #122 item 1, #148 item 1"
+    },
+    {
+      "position": "ORIG-15",
+      "prior_ref": "#77 item 3",
+      "owning_tb_issue": "#170",
+      "provenance": "#170 prior acceptance criteria (one-based) — #77 item 3, #123 item 1, #143 item 1, #143 item 3"
+    },
+    {
+      "position": "ORIG-16",
+      "prior_ref": "#77 item 4",
+      "owning_tb_issue": "#171",
+      "provenance": "#171 prior acceptance criteria (one-based) — #77 item 4, #84 item 2, #109 item 2, #154 item 2"
+    },
+    {
+      "position": "ORIG-20",
+      "prior_ref": "#79 item 1",
+      "owning_tb_issue": "#175",
+      "provenance": "#175 prior acceptance criteria (one-based) — #79 item 1, #126 item 1, #150 item 1, #150 item 2"
+    },
+    {
+      "position": "ORIG-22",
+      "prior_ref": "#79 item 3",
+      "owning_tb_issue": "#177",
+      "provenance": "#177 prior acceptance criteria (one-based) — #79 item 3, #105 item 1, #105 item 2, #152 item 1, #152 item 2"
+    },
+    {
+      "position": "ORIG-38",
+      "prior_ref": "#84 item 2",
+      "owning_tb_issue": "#171",
+      "provenance": "#171 prior acceptance criteria (one-based) — #77 item 4, #84 item 2, #109 item 2, #154 item 2"
+    },
+    {
+      "position": "REM-10",
+      "prior_ref": "#121 item 1",
+      "owning_tb_issue": "#172",
+      "provenance": "#172 prior acceptance criteria (one-based) — #76 item 1, #121 item 1, #146 item 1"
+    },
+    {
+      "position": "REM-13",
+      "prior_ref": "#122 item 1",
+      "owning_tb_issue": "#173",
+      "provenance": "#173 prior acceptance criteria (one-based) — #77 item 2, #122 item 1, #148 item 1"
+    },
+    {
+      "position": "REM-15",
+      "prior_ref": "#122 item 3",
+      "owning_tb_issue": "#174",
+      "provenance": "#174 prior acceptance criteria (one-based) — #122 item 3, #124 item 3, #145 item 2, #148 item 2, #148 item 3"
+    },
+    {
+      "position": "REM-16",
+      "prior_ref": "#123 item 1",
+      "owning_tb_issue": "#170",
+      "provenance": "#170 prior acceptance criteria (one-based) — #77 item 3, #123 item 1, #143 item 1, #143 item 3"
+    },
+    {
+      "position": "REM-21",
+      "prior_ref": "#124 item 3",
+      "owning_tb_issue": "#174",
+      "provenance": "#174 prior acceptance criteria (one-based) — #122 item 3, #124 item 3, #145 item 2, #148 item 2, #148 item 3"
+    },
+    {
+      "position": "REM-25",
+      "prior_ref": "#126 item 1",
+      "owning_tb_issue": "#175",
+      "provenance": "#175 prior acceptance criteria (one-based) — #79 item 1, #126 item 1, #150 item 1, #150 item 2"
+    },
+    {
+      "position": "REM-28",
+      "prior_ref": "#127 item 1",
+      "owning_tb_issue": "#176",
+      "provenance": "#176 prior acceptance criteria (one-based) — #127 item 1, #127 item 2, #151 item 1, #151 item 2"
+    },
+    {
+      "position": "REM-29",
+      "prior_ref": "#127 item 2",
+      "owning_tb_issue": "#176",
+      "provenance": "#176 prior acceptance criteria (one-based) — #127 item 1, #127 item 2, #151 item 1, #151 item 2"
+    },
+    {
+      "position": "REM-31",
+      "prior_ref": "#105 item 1",
+      "owning_tb_issue": "#177",
+      "provenance": "#177 prior acceptance criteria (one-based) — #79 item 3, #105 item 1, #105 item 2, #152 item 1, #152 item 2"
+    },
+    {
+      "position": "REM-32",
+      "prior_ref": "#105 item 2",
+      "owning_tb_issue": "#177",
+      "provenance": "#177 prior acceptance criteria (one-based) — #79 item 3, #105 item 1, #105 item 2, #152 item 1, #152 item 2"
+    },
+    {
+      "position": "REM-44",
+      "prior_ref": "#109 item 2",
+      "owning_tb_issue": "#171",
+      "provenance": "#171 prior acceptance criteria (one-based) — #77 item 4, #84 item 2, #109 item 2, #154 item 2"
+    }
+  ]
+}
