@@ -35,6 +35,7 @@ PROBE_MODULES = {
     "LegacyLatchProbeTest": "test_trust_boundary_vectors",
     "BillingAmountProbeTest": "test_trust_boundary_vectors",
     "CorrectionAmountProbeTest": "test_trust_boundary_vectors",
+    "SettlementCorrectionRaceProbeTest": "test_trust_boundary_vectors",
     "CurrentLifecycleProbeTest": "test_trust_boundary_vectors",
     "FullLifecycleAC11Test": "test_product_full_lifecycle_ac11",
     "NegativeTracesAC12Test": "test_product_negative_traces_ac12",
@@ -333,6 +334,105 @@ class CorrectionAmountProbeTest(unittest.TestCase):
             # reservation remains unsettled/outstanding.
             reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
             self.assertIsNotNone(reservation)
+            self.assertEqual(reservation["state"], "outstanding")
+        finally:
+            t.doCleanups()
+
+
+class SettlementCorrectionRaceProbeTest(unittest.TestCase):
+    def test_correction_racing_settlement_holds_on_drift(self):
+        # TB10 (#177): a proven correction lands after disposition
+        # selection but before the settle commit; settlement must
+        # revalidate the effective version and hold (no posting).
+        import threading
+
+        from factorist.execution import ExecutionService
+        from factorist.store import RequestStore
+        from test_product_reconciliation import REPORTED, WINDOW
+        from test_product_reconciliation_corrections import (
+            PROOF_DIGEST,
+            PROOF_SOURCE_ID,
+            ReconciliationCorrectionTest,
+            _original_digest,
+        )
+
+        class _Pause:
+            def __init__(self):
+                self.arrived = threading.Barrier(2)
+                self.release = threading.Barrier(2)
+                self.fired = False
+
+            def __call__(self, point):
+                if point == "after_evidence_selection" and not self.fired:
+                    self.fired = True
+                    self.arrived.wait(timeout=10)
+                    self.release.wait(timeout=10)
+
+        t = ReconciliationCorrectionTest("test_missing_time_corrected_and_original_preserved")
+        t.setUp()
+        try:
+            admitted = t._admit_w2_with_reservation()
+            attempt, _verification = t._execute_and_verify_w2(admitted)
+            t._record_all(attempt, admitted, skip_kinds=("billing_line",))
+            billing = {
+                "kind": "billing_line", "record_id": "billing:synthetic-001",
+                "account": "acct", "model": "m", "amount": 1,
+                "currency": "USD", "unit": "request", "status": "measured",
+                "usage_scope": "whole_attempt", "window_start": WINDOW["start"],
+                "window_end": WINDOW["end"], "reported_at": REPORTED,
+                "source": "provider_billing",
+            }
+            t.preload_external_fact(billing, attempt["attempt_id"])
+            t.store.record_reconciliation_evidence(
+                t.actor("os:olga"), "cmd-tb01-drift-billing",
+                {"attempt_id": attempt["attempt_id"],
+                 "claimed_attempt_id": attempt["attempt_id"], **billing}, NOW)
+            evidence_id = t._billing_evidence_id(attempt)
+            hook = _Pause()
+            box = {}
+
+            def do_reconcile():
+                store = RequestStore(t.db)
+                try:
+                    svc = ExecutionService(
+                        store, t.fake, t.target, t.adapter_path,
+                        Path(t.tmp.name) / "workspaces-tb01-drift",
+                        max_snapshot_age_seconds=3600, synthetic_clock=True,
+                        host_adapter_binding=t.host_binding, fault_hook=hook)
+                    box["value"] = svc.reconcile_billing_evidence(
+                        t.actor("os:olga"), "cmd-tb01-drift-recon",
+                        attempt["attempt_id"], NOW)
+                except BaseException as exc:
+                    box["error"] = exc
+                finally:
+                    store.close()
+
+            thread = threading.Thread(target=do_reconcile)
+            thread.start()
+            hook.arrived.wait(timeout=10)
+            t.store.record_reconciliation_correction(
+                t.actor("os:olga"), "cmd-tb01-drift-corr",
+                {
+                    "attempt_id": attempt["attempt_id"],
+                    "evidence_id": evidence_id,
+                    "expected_version": 1,
+                    "source": "provider_billing",
+                    "amount": 7,
+                    "reported_at": REPORTED,
+                    "registered_source": PROOF_SOURCE_ID,
+                    "registered_source_revision": 1,
+                    "registered_source_digest": PROOF_DIGEST,
+                    "original_digest": _original_digest(t.store, attempt, evidence_id),
+                },
+                NOW, reason="Provider export corrected the amount")
+            hook.release.wait(timeout=10)
+            thread.join(timeout=15)
+            self.assertFalse(thread.is_alive())
+            self.assertNotIn("error", box, box)
+            result = box["value"]
+            self.assertEqual(result["status"], "unresolved", result)
+            self.assertIn("effective_version_drift", result["reasons"], result)
+            reservation = t.store.get_allowance_reservation_by_admission(admitted["admission_id"])
             self.assertEqual(reservation["state"], "outstanding")
         finally:
             t.doCleanups()

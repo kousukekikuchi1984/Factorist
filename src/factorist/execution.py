@@ -1683,7 +1683,16 @@ class ExecutionService:
             authorize(actor, "reconcile_attempt", attempt["product_id"], now)
         except StoreError as exc:
             raise self.store._deny(actor, command_id, now, exc) from exc
+        # P12-TB10/B1: capture the fingerprint BEFORE evaluating, so
+        # the disposition is bound to the exact version it was
+        # derived from. A commit after capture either lands before
+        # evaluation (and is reflected there, with the settle-time
+        # revalidation then holding on fingerprint mismatch) or
+        # after evaluation (caught by the settle transaction).
+        _bound_fingerprint = self.store._effective_fingerprint(attempt_id)
+        self._fault_hook("after_fingerprint_capture")
         evaluation = self.store.evaluate_reconciliation(attempt_id, now)
+        self._fault_hook("after_evidence_selection")
         reservation = self.store.get_allowance_reservation_by_admission(
             attempt["admission_id"]
         )
@@ -1713,8 +1722,26 @@ class ExecutionService:
                 amount,
                 now,
                 window_key=window_key,
+                bound_attempt_id=attempt_id,
+                bound_fingerprint=_bound_fingerprint,
             )
             return settled_row, amount
+
+        def _drift_hold_result():
+            fresh = self.store.evaluate_reconciliation(attempt_id, now)
+            reasons = list(fresh["reasons"])
+            if "effective_version_drift" not in reasons:
+                reasons.append("effective_version_drift")
+            persisted = self.store.record_reconciliation_result(
+                actor, attempt_id, "unresolved", reasons, now)
+            held = {**fresh, **persisted, "status": "unresolved", "block_work": True,
+                    "reasons": reasons}
+            if reservation is not None and reservation["state"] not in ("settled", "released"):
+                held["preserved_reservations"] = [reservation["reservation_id"]]
+            return held
+
+        def _is_drift(exc):
+            return getattr(exc, "fields", {}).get("reason") == "effective_version_drift"
 
         _latest = self.store.latest_reconciliation_result(attempt_id)
         _observed_allowed = {
@@ -1799,10 +1826,17 @@ class ExecutionService:
             # Settle FIRST (effective amount), persist result after.
             settled = None
             if reservation is not None:
-                settled, _amount = _settle_effective_billing()
+                try:
+                    settled, _amount = _settle_effective_billing()
+                except AdmissionDenied as exc:
+                    if _is_drift(exc):
+                        return _drift_hold_result()
+                    raise
+                self._fault_hook("after_settle_commit")
             persisted = self.store.record_reconciliation_result(
                 actor, attempt_id, "matched", [], now
             )
+            self._fault_hook("after_result_publication")
             result = {**evaluation, **persisted}
             result["settled_reservation"] = (
                 settled["reservation_id"] if settled else None
@@ -1828,11 +1862,18 @@ class ExecutionService:
                 (e for e in _eff_obs if e["kind"] == "billing_line"), None
             )
             if _billing_obs is not None and _billing_obs.get("amount") is not None:
-                settled_obs, amount_obs = _settle_effective_billing()
+                try:
+                    settled_obs, amount_obs = _settle_effective_billing()
+                except AdmissionDenied as exc:
+                    if _is_drift(exc):
+                        return _drift_hold_result()
+                    raise
+                self._fault_hook("after_settle_commit")
                 persisted_obs = self.store.record_reconciliation_result(
                     actor, attempt_id, "observed_settled",
                     evaluation["reasons"], now,
                 )
+                self._fault_hook("after_result_publication")
                 return {
                     **persisted_obs,
                     "status": "observed_settled",
