@@ -76,7 +76,10 @@ python3 tests/run_compatibility.py
 | TB08 | #175 | #186 | `51ebd52978468b2458eeec576c42e849ee58a040` | TB-V06 | `tests/test_product_tb08_source_contents.py` |
 | TB09 | #176 | #187 | `fa386b2a2eaba432fcda56fd470500577ddd4312` | TB-V07 | `tests/test_product_tb09_correction_replacement.py` |
 | TB10 | #177 | #188 | `152881063421680e117345f8b1ad4f5358f08e36` | TB-V09 | `tests/test_product_tb10_settlement_boundaries.py` |
-| TB11 | #178 | (this PR) | (this PR squash) | TB-V10 | `tests/test_product_tb11_audit.py` |
+| TB11 | #178 | #189 | `c831db95badc319fc30d3027d45717ebbea96fc7` | TB-V10 | `tests/test_product_tb11_audit.py` |
+| TB12 | #190 | #193 | `63da6cd6eba29e70eaff8c3904e95684cb6c6e9d` | (structural audit hardening) | `tests/test_product_tb12_audit.py` |
+| TB13 | #191 | #194 | `0aa4533eb2b007fc59e30c814571d4965b191017` | (execution/authority hardening) | `tests/test_product_tb13_audit.py` |
+| TB14 | #192 | (this PR) | (this PR squash) | (reconciliation) | `tests/test_product_tb14_reconciliation.py` |
 
 Each PR merged only after exact-head CI green, an independent
 SubQ Savant 1.4 Max APPROVE recorded in the PR body for the full

@@ -203,8 +203,9 @@ def run_case_strict(cls, method_name: str):
     Returns the TestResult on success.
     """
     case = cls(method_name)
+    suite = unittest.TestSuite([case])
     result = unittest.TestResult()
-    case.run(result)
+    suite.run(result)
 
     failures = list(getattr(result, "failures", []))
     errors = list(getattr(result, "errors", []))

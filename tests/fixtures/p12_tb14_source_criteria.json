@@ -1,0 +1,1273 @@
+{
+  "schema_version": 1,
+  "description": "P12-TB14 independent source-criteria enumeration. Derived from GitHub issue acceptance criteria, not from the audit table/index under test.",
+  "groups": {
+    "original": {
+      "issues": [
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84
+      ],
+      "count": 40
+    },
+    "remediation": {
+      "issues": [
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "count": 45,
+      "order_note": "#118-#127 followed by #105-#109"
+    },
+    "ac": {
+      "issues": [
+        143,
+        144,
+        145,
+        146,
+        147,
+        148,
+        149,
+        150,
+        151,
+        152,
+        153,
+        154
+      ],
+      "count": 36
+    }
+  },
+  "positions": [
+    {
+      "position": "ORIG-01",
+      "group": "original",
+      "source_issue": "#73",
+      "source_issue_number": 73,
+      "criterion_number": 1,
+      "source_item": "#73 criterion 1",
+      "source_text": "Bind a normalized allowance policy to an approved plan revision. Distinguish metered allowance windows from fixed request counts. Keep monetary limits, entitlement units, scope, currency, freshness, upper bounds and coverage separate.",
+      "provenance": "GitHub issue #73 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-02",
+      "group": "original",
+      "source_issue": "#73",
+      "source_issue_number": 73,
+      "criterion_number": 2,
+      "source_item": "#73 criterion 2",
+      "source_text": "Use trusted inputs for evidence and policy. Missing, stale, partial or incompatible evidence and unbounded paid fallback must yield explicit blocking reasons. Never infer zero cost or consumption from a name, tokens or a missing charge.",
+      "provenance": "GitHub issue #73 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-03",
+      "group": "original",
+      "source_issue": "#73",
+      "source_issue_number": 73,
+      "criterion_number": 3,
+      "source_item": "#73 criterion 3",
+      "source_text": "Exercise the product evaluator against the #61 fixtures and existing measurement tests. Include a policy revision mismatch, measured zero, missing denominator and overlapping scopes. No hard-coded vendor settings or live policy defaults.",
+      "provenance": "GitHub issue #73 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-04",
+      "group": "original",
+      "source_issue": "#74",
+      "source_issue_number": 74,
+      "criterion_number": 1,
+      "source_item": "#74 criterion 1",
+      "source_text": "Require the approved account reference from trusted authorization. Prevent callers from choosing a different account or silently omitting the constraint.",
+      "provenance": "GitHub issue #74 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-05",
+      "group": "original",
+      "source_issue": "#74",
+      "source_issue_number": 74,
+      "criterion_number": 2,
+      "source_item": "#74 criterion 2",
+      "source_text": "Compare the selected resource, agent, provider, model, selector, profile and adapter version with their respective authorities. Preserve selector namespaces. If a required setting cannot be enforced, deny the route with a stable reason.",
+      "provenance": "GitHub issue #74 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-06",
+      "group": "original",
+      "source_issue": "#74",
+      "source_issue_number": 74,
+      "criterion_number": 3,
+      "source_item": "#74 criterion 3",
+      "source_text": "Exercise matching and mismatched bindings through the real product service and synthetic Allocist inputs. Verify zero reservations and zero launches for every denial. Update superseded characterization assertions and the D1–D3 coverage rows in the same PR.",
+      "provenance": "GitHub issue #74 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-07",
+      "group": "original",
+      "source_issue": "#75",
+      "source_issue_number": 75,
+      "criterion_number": 1,
+      "source_item": "#75 criterion 1",
+      "source_text": "Require a trusted finite age bound and a valid clock. Validate availability and discovery at evaluation, admission and immediately before launch. Respect the contract’s exact equality boundaries.",
+      "provenance": "GitHub issue #75 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-08",
+      "group": "original",
+      "source_issue": "#75",
+      "source_issue_number": 75,
+      "criterion_number": 2,
+      "source_item": "#75 criterion 2",
+      "source_text": "Reject missing, expired, malformed or future observations and non-ready resources even when an operator list contains the resource. No silent default to unlimited age.",
+      "provenance": "GitHub issue #75 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-09",
+      "group": "original",
+      "source_issue": "#75",
+      "source_issue_number": 75,
+      "criterion_number": 3,
+      "source_item": "#75 criterion 3",
+      "source_text": "Exercise the service and CLI with synthetic time, including an observation expiring after admission. Assert no launch, preserve the reason and resolve a pre-existing reservation only with proof of no start. Refresh D6–D7 coverage.",
+      "provenance": "GitHub issue #75 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-10",
+      "group": "original",
+      "source_issue": "#76",
+      "source_issue_number": 76,
+      "criterion_number": 1,
+      "source_item": "#76 criterion 1",
+      "source_text": "Bind reservations to the logical operation, actor grant, approved budget digest, shared allowance key and all applicable windows. Account for confirmed consumption, outstanding bounds and safe remaining capacity without double counting.",
+      "provenance": "GitHub issue #76 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-11",
+      "group": "original",
+      "source_issue": "#76",
+      "source_issue_number": 76,
+      "criterion_number": 2,
+      "source_item": "#76 criterion 2",
+      "source_text": "Commit the slot and budget reservations together or commit neither. Make identical replays idempotent and reject conflicting replays. Deny an unknown upper bound, an exhausted window or incompatible units.",
+      "provenance": "GitHub issue #76 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-12",
+      "group": "original",
+      "source_issue": "#76",
+      "source_issue_number": 76,
+      "criterion_number": 3,
+      "source_item": "#76 criterion 3",
+      "source_text": "Test simultaneous claims on the last capacity across separate connections, a multi-window rollback, interruption, restart and rollover. Retain unresolved exposure. Verify migration from the preceding schema, including an existing held attempt.",
+      "provenance": "GitHub issue #76 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-13",
+      "group": "original",
+      "source_issue": "#77",
+      "source_issue_number": 77,
+      "criterion_number": 1,
+      "source_item": "#77 criterion 1",
+      "source_text": "Support warning-only count policies and pause-on-threshold policies. Compare using exact arithmetic for every active window. Hold before a non-interruptible operation could cross the pause threshold without permission. At the threshold, block subsequent work until an authorized resume.",
+      "provenance": "GitHub issue #77 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-14",
+      "group": "original",
+      "source_issue": "#77",
+      "source_issue_number": 77,
+      "criterion_number": 2,
+      "source_item": "#77 criterion 2",
+      "source_text": "Revalidate grants, pending exposure and hard limits on resume. Resume must not create a retry or override another stop condition. Serialize the check against dispatch.",
+      "provenance": "GitHub issue #77 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-15",
+      "group": "original",
+      "source_issue": "#77",
+      "source_issue_number": 77,
+      "criterion_number": 3,
+      "source_item": "#77 criterion 3",
+      "source_text": "Exercise a synthetic per-request boundary, including multiple internal calls for one attempt. Deny the first call above the cap before it reaches the fake sender. If internal fan-out cannot be bounded, refuse that route. Counting a Delegist launch alone is insufficient.",
+      "provenance": "GitHub issue #77 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-16",
+      "group": "original",
+      "source_issue": "#77",
+      "source_issue_number": 77,
+      "criterion_number": 4,
+      "source_item": "#77 criterion 4",
+      "source_text": "Verify below, equal, above, concurrent and restart cases. Surface the blocking reason without raw evidence.",
+      "provenance": "GitHub issue #77 acceptance criterion 4 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-17",
+      "group": "original",
+      "source_issue": "#78",
+      "source_issue_number": 78,
+      "criterion_number": 1,
+      "source_item": "#78 criterion 1",
+      "source_text": "Evaluate requested, selected-before, selected-after and effective identity, compliance flags, namespace compatibility and authorized route metadata. Preserve evidence provenance. Never copy an admission claim into an observed field as proof.",
+      "provenance": "GitHub issue #78 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-18",
+      "group": "original",
+      "source_issue": "#78",
+      "source_issue_number": 78,
+      "criterion_number": 2,
+      "source_item": "#78 criterion 2",
+      "source_text": "Separate missing proof from confirmed substitution. Either must prevent automatic progress, acceptance and retry. Preserve the original execution status and protect the evidence for reconciliation.",
+      "provenance": "GitHub issue #78 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-19",
+      "group": "original",
+      "source_issue": "#78",
+      "source_issue_number": 78,
+      "criterion_number": 3,
+      "source_item": "#78 criterion 3",
+      "source_text": "Replay the #65 cases through the product. Include a completed receipt with no selection data, contradictory effective identity and a valid control. Update D4 characterization and dependent offline fixtures honestly. Never manufacture fields for a pinned adapter.",
+      "provenance": "GitHub issue #78 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-20",
+      "group": "original",
+      "source_issue": "#79",
+      "source_issue_number": 79,
+      "criterion_number": 1,
+      "source_item": "#79 criterion 1",
+      "source_text": "Accept authorized, scoped evidence references for all seven record types. Enforce one-to-one identity, timing, scope and digest checks including orphan records and cross-attempt reuse. Keep raw records outside the repository and out of public views.",
+      "provenance": "GitHub issue #79 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-21",
+      "group": "original",
+      "source_issue": "#79",
+      "source_issue_number": 79,
+      "criterion_number": 2,
+      "source_item": "#79 criterion 2",
+      "source_text": "Keep the independent verdict distinct from execution and financial accounting. Allow evidence collection while held. Document a non-circular ordering for verdict, Contextist observation, reconciliation and final acceptance.",
+      "provenance": "GitHub issue #79 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-22",
+      "group": "original",
+      "source_issue": "#79",
+      "source_issue_number": 79,
+      "criterion_number": 3,
+      "source_item": "#79 criterion 3",
+      "source_text": "Persist unresolved reasons and exposure on missing, failed or contradictory joins. Record observed consumption even on failure without double counting. Resolve through an explicit authorized disposition. Never convert an ambiguous attempt into an automatic retry.",
+      "provenance": "GitHub issue #79 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-23",
+      "group": "original",
+      "source_issue": "#79",
+      "source_issue_number": 79,
+      "criterion_number": 4,
+      "source_item": "#79 criterion 4",
+      "source_text": "Prove exactly-once settlement, replay and restart behavior with #66 fixtures, delayed billing, measured zero and a mismatched artifact. Update D5 coverage.",
+      "provenance": "GitHub issue #79 acceptance criterion 4 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-24",
+      "group": "original",
+      "source_issue": "#80",
+      "source_issue_number": 80,
+      "criterion_number": 1,
+      "source_item": "#80 criterion 1",
+      "source_text": "Capture one authorized work item, its relevant requirements, constraints, approved decisions, execution and verification summaries, open questions and checkpoints. Bind exact source revisions, evidence references and artifact status to a deterministic content digest.",
+      "provenance": "GitHub issue #80 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-25",
+      "group": "original",
+      "source_issue": "#80",
+      "source_issue_number": 80,
+      "criterion_number": 2,
+      "source_item": "#80 criterion 2",
+      "source_text": "Use an explicit field allowlist. Exclude chat history, private operator records, credentials, raw logs, unrelated work, prompts and unapproved content. Fail closed on unresolved references and cross-product data.",
+      "provenance": "GitHub issue #80 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-26",
+      "group": "original",
+      "source_issue": "#80",
+      "source_issue_number": 80,
+      "criterion_number": 3,
+      "source_item": "#80 criterion 3",
+      "source_text": "Verify a stable digest for identical input, a distinct digest on change and unchanged historical content after upstream updates. Preserve full revision IDs. Generation alone must grant no reader access.",
+      "provenance": "GitHub issue #80 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-27",
+      "group": "original",
+      "source_issue": "#81",
+      "source_issue_number": 81,
+      "criterion_number": 1,
+      "source_item": "#81 criterion 1",
+      "source_text": "Provide an owner-only preview and explicit approve/reject commands bound to actor, work, recipient, snapshot digest, source revisions and expected version. Resolve authority from a protected principal.",
+      "provenance": "GitHub issue #81 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-28",
+      "group": "original",
+      "source_issue": "#81",
+      "source_issue_number": 81,
+      "criterion_number": 2,
+      "source_item": "#81 criterion 2",
+      "source_text": "Never inherit approval on regeneration, edits or recipient changes. Reject stale previews, conflicting commands and self-approval by a participant. Record an auditable reason and timestamp.",
+      "provenance": "GitHub issue #81 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-29",
+      "group": "original",
+      "source_issue": "#81",
+      "source_issue_number": 81,
+      "criterion_number": 3,
+      "source_item": "#81 criterion 3",
+      "source_text": "Test races, replay, rejection, tampering and supersession. Approval must not itself grant access, authorize execution, accept an artifact or publish anything externally.",
+      "provenance": "GitHub issue #81 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-30",
+      "group": "original",
+      "source_issue": "#82",
+      "source_issue_number": 82,
+      "criterion_number": 1,
+      "source_item": "#82 criterion 1",
+      "source_text": "Scope each grant to the approved digest, product, work and recipient. Deny unapproved, cross-scope and write operations. Check on every read, including repeated and paginated requests.",
+      "provenance": "GitHub issue #82 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-31",
+      "group": "original",
+      "source_issue": "#82",
+      "source_issue_number": 82,
+      "criterion_number": 2,
+      "source_item": "#82 criterion 2",
+      "source_text": "Expire at the earliest of evaluation completion, configured lifetime, explicit revocation or loss of required parent authority. No automatic renewal. Regrant requires fresh owner authorization and must not revive expired trial authority.",
+      "provenance": "GitHub issue #82 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-32",
+      "group": "original",
+      "source_issue": "#82",
+      "source_issue_number": 82,
+      "criterion_number": 3,
+      "source_item": "#82 criterion 3",
+      "source_text": "Test exact expiry, early completion, concurrent revocation, stale replay, restart and reassignment. Audit allowed and denied access with minimal metadata and no payloads. Do not disclose other work through error details.",
+      "provenance": "GitHub issue #82 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-33",
+      "group": "original",
+      "source_issue": "#83",
+      "source_issue_number": 83,
+      "criterion_number": 1,
+      "source_item": "#83 criterion 1",
+      "source_text": "Bind the caller through a trusted identity interface with synthetic principals in tests. Reject missing identity, forged role or scope, expired authorization and anonymous fallback. Do not accept authority from MCP arguments.",
+      "provenance": "GitHub issue #83 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-34",
+      "group": "original",
+      "source_issue": "#83",
+      "source_issue_number": 83,
+      "criterion_number": 2,
+      "source_item": "#83 criterion 2",
+      "source_text": "Expose only authorized snapshot content and scoped citations. No unrestricted listing, writes, live Contextist pass-through, arbitrary file access or direct database access. Enforce the grant on each request.",
+      "provenance": "GitHub issue #83 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-35",
+      "group": "original",
+      "source_issue": "#83",
+      "source_issue_number": 83,
+      "criterion_number": 3,
+      "source_item": "#83 criterion 3",
+      "source_text": "Test tool discovery, valid reads, malformed requests, unknown methods, cross-work access, pagination and revocation using synthetic protocol messages. Prove that the returned digest matches the approved preview.",
+      "provenance": "GitHub issue #83 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-36",
+      "group": "original",
+      "source_issue": "#83",
+      "source_issue_number": 83,
+      "criterion_number": 4,
+      "source_item": "#83 criterion 4",
+      "source_text": "Document the separate future transport and OAuth requirements. Do not register an app, implement credential issuance or open a tunnel.",
+      "provenance": "GitHub issue #83 acceptance criterion 4 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-37",
+      "group": "original",
+      "source_issue": "#84",
+      "source_issue_number": 84,
+      "criterion_number": 1,
+      "source_item": "#84 criterion 1",
+      "source_text": "Exercise admission, bounded operation, evidence validation, settlement, independent acceptance, snapshot generation, owner approval, read grant and expiry. A new reader must answer the two continuity questions with scoped citations and no previous chat.",
+      "provenance": "GitHub issue #84 acceptance criterion 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-38",
+      "group": "original",
+      "source_issue": "#84",
+      "source_issue_number": 84,
+      "criterion_number": 2,
+      "source_item": "#84 criterion 2",
+      "source_text": "Include negative traces for missing authority, stale evidence, quota exhaustion, model substitution, unmatched charges, changed snapshot and revoked access. Assert actual fake-sender counts and durable state after restart.",
+      "provenance": "GitHub issue #84 acceptance criterion 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-39",
+      "group": "original",
+      "source_issue": "#84",
+      "source_issue_number": 84,
+      "criterion_number": 3,
+      "source_item": "#84 criterion 3",
+      "source_text": "Map D1–D7 to product tests and remaining external dependencies. Distinguish reference behavior, product checks, synthetic adapters, operator rehearsal and unverified external effects. Record exact offline commands and ensure CI discovers the tests.",
+      "provenance": "GitHub issue #84 acceptance criterion 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "ORIG-40",
+      "group": "original",
+      "source_issue": "#84",
+      "source_issue_number": 84,
+      "criterion_number": 4,
+      "source_item": "#84 criterion 4",
+      "source_text": "Document unresolved authorization timing and credential prerequisites without granting an exception. Keep the readiness verdict NO-GO. Stop after this issue, leaving #39 open.",
+      "provenance": "GitHub issue #84 acceptance criterion 4 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "REM-01",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_issue_number": 118,
+      "criterion_number": 1,
+      "source_item": "#118 item 1",
+      "source_text": "At plan creation, amendment, admission and dispatch, require an approved policy or an explicit approved exemption. Never infer exemption from missing fields. Deny caller-supplied policy as a substitute for a missing approval.",
+      "provenance": "GitHub issue #118 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-02",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_issue_number": 118,
+      "criterion_number": 2,
+      "source_item": "#118 item 2",
+      "source_text": "Keep historical rows readable and unresolved exposure intact. Require a fresh, authorized revision before new work on ambiguous plans. Do not silently grant rights during migration or replay.",
+      "provenance": "GitHub issue #118 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-03",
+      "group": "remediation",
+      "source_issue": "#118",
+      "source_issue_number": 118,
+      "criterion_number": 3,
+      "source_item": "#118 item 3",
+      "source_text": "Test omitted, partial and conflicting terms on new and migrated plans, a prepared legacy admission after restart, and valid reapproval. Assert zero new reservations or sends on denial. Update entitlement documentation and explicitly authorize synthetic positive controls.",
+      "provenance": "GitHub issue #118 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-04",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_issue_number": 119,
+      "criterion_number": 1,
+      "source_item": "#119 item 1",
+      "source_text": "Require a protected approved route binding for execution. An omitted request hint may use a trusted binding. Missing authority must hold even when all caller documents agree. Do not automatically trust a migrated account.",
+      "provenance": "GitHub issue #119 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-05",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_issue_number": 119,
+      "criterion_number": 2,
+      "source_item": "#119 item 2",
+      "source_text": "Check the current grant, binding digest, resource, agent, account, provider, selector namespace, profile and adapter version through admission and dispatch. Preserve immutable historical evidence and require authorized reapproval for new work.",
+      "provenance": "GitHub issue #119 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-06",
+      "group": "remediation",
+      "source_issue": "#119",
+      "source_issue_number": 119,
+      "criterion_number": 3,
+      "source_item": "#119 item 3",
+      "source_text": "Exercise service and CLI with a consistently changed account, missing authority, stale prepared state, replay and restart. Assert no new reservation or sender invocation on denial and a positive control after reapproval. Update D1–D3.",
+      "provenance": "GitHub issue #119 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-07",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_issue_number": 120,
+      "criterion_number": 1,
+      "source_item": "#120 item 1",
+      "source_text": "Characterize the default service clock and CLI override through the product. Use a fresh trusted reading at the last launch decision. Keep deterministic overrides confined to explicitly synthetic operation. Preserve contract equality rules.",
+      "provenance": "GitHub issue #120 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-08",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_issue_number": 120,
+      "criterion_number": 2,
+      "source_item": "#120 item 2",
+      "source_text": "Advance time during preparation and between early checks and launch. Cover an absent or invalid clock, future observation, exact expiry and the last valid instant without relying only on an injected positive path.",
+      "provenance": "GitHub issue #120 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-09",
+      "group": "remediation",
+      "source_issue": "#120",
+      "source_issue_number": 120,
+      "criterion_number": 3,
+      "source_item": "#120 item 3",
+      "source_text": "Verify stable hold reasons, zero calls and unchanged outstanding exposure until authorized no-start reconciliation. Cover replay and restart. Align D6–D7 documentation and state the external clock assumptions without attempting live synchronization.",
+      "provenance": "GitHub issue #120 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-10",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_issue_number": 121,
+      "criterion_number": 1,
+      "source_item": "#121 item 1",
+      "source_text": "Specify observation cutoffs and provenance per applicable window. Prove external usage, other consumers, local settlements and unresolved bounds are counted exactly once. If aggregate attribution is ambiguous, hold rather than estimating.",
+      "provenance": "GitHub issue #121 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-11",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_issue_number": 121,
+      "criterion_number": 2,
+      "source_item": "#121 item 2",
+      "source_text": "Exercise overlapping fixed and rolling windows with different observed usage, a settlement before and after the observation, an exhausted secondary window and rollover with unresolved exposure. Recheck expiry and coverage at dispatch.",
+      "provenance": "GitHub issue #121 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-12",
+      "group": "remediation",
+      "source_issue": "#121",
+      "source_issue_number": 121,
+      "criterion_number": 3,
+      "source_item": "#121 item 3",
+      "source_text": "Use separate connections plus rollback, reopen and populated migration cases. Assert each window balance and no partial slot reservation. Update the contract to reflect proven behavior. If an invariant already holds, pin it with a regression test instead of redesigning storage.",
+      "provenance": "GitHub issue #121 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-13",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_issue_number": 122,
+      "criterion_number": 1,
+      "source_item": "#122 item 1",
+      "source_text": "Bind resume authority to the affected pool and scope. Check current grants, policy, windows, stops, outstanding exposure and limits before granting effective resume. Reject stale or unauthorized replays. Resume must never resubmit an attempt.",
+      "provenance": "GitHub issue #122 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-14",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_issue_number": 122,
+      "criterion_number": 2,
+      "source_item": "#122 item 2",
+      "source_text": "Define a durable final dispatch decision that serializes against competing claims, pauses, resumes and overrun settlements. Recheck after preparation. Never hold a database transaction open across external work.",
+      "provenance": "GitHub issue #122 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-15",
+      "group": "remediation",
+      "source_issue": "#122",
+      "source_issue_number": 122,
+      "criterion_number": 3,
+      "source_item": "#122 item 3",
+      "source_text": "Use controlled interleavings on separate connections for pause or overrun during preparation, resume versus dispatch, crash and restart. Assert exact sender counts, preserved caps, audit reasons and warning-only behavior. Document the ordering guarantee.",
+      "provenance": "GitHub issue #122 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-16",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_issue_number": 123,
+      "criterion_number": 1,
+      "source_item": "#123 item 1",
+      "source_text": "Require protected, version-bound evidence of a per-request control or independently enforced maximum before dispatch. Refuse unknown fan-out, unsupported adapters and ambiguous legacy bounds on controlled routes. Keep caller estimates advisory and reject malformed values consistently through CLI and service.",
+      "provenance": "GitHub issue #123 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-17",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_issue_number": 123,
+      "criterion_number": 2,
+      "source_item": "#123 item 2",
+      "source_text": "With a synthetic adapter that would send three requests inside one invocation under a cap of one, refuse before launch if opaque. For an instrumented adapter allow only the first request and reject the next before the fake sender. Verify that a low estimate cannot relax the cap.",
+      "provenance": "GitHub issue #123 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-18",
+      "group": "remediation",
+      "source_issue": "#123",
+      "source_issue_number": 123,
+      "criterion_number": 3,
+      "source_item": "#123 item 3",
+      "source_text": "Distinguish attempt launches, adapter invocations and actual internal sends in durable evidence. Do not claim an observed count when only an upper bound is known. Exercise concurrency, replay, restart and warning-only limits. Update the reservation contract.",
+      "provenance": "GitHub issue #123 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-19",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_issue_number": 124,
+      "criterion_number": 1,
+      "source_item": "#124 item 1",
+      "source_text": "Use one consistent no-start rule in inspection, reconciliation and reservation release. Check durable invocation markers including internal_calls. Hold positive, missing or inconsistent evidence unless authoritative evidence resolves uncertainty. Distinguish a pre-send marker from proof of actual delivery.",
+      "provenance": "GitHub issue #124 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-20",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_issue_number": 124,
+      "criterion_number": 2,
+      "source_item": "#124 item 2",
+      "source_text": "Ensure counter updates are monotonic and atomic. Remove duplicate merge logic. Inject interruption before and after marking, during send and before classification. Contradictory zero-launch claims must not free a slot or allowance or enable automatic retry.",
+      "provenance": "GitHub issue #124 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-21",
+      "group": "remediation",
+      "source_issue": "#124",
+      "source_issue_number": 124,
+      "criterion_number": 3,
+      "source_item": "#124 item 3",
+      "source_text": "Prove exactly-once release for verified no-start, including legacy state, competing reconciliations, replay and reopen. Verify the affected slot, all windows, audit reasons and zero additional sends. Leave financial settlement recovery to #105.",
+      "provenance": "GitHub issue #124 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-22",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_issue_number": 125,
+      "criterion_number": 1,
+      "source_item": "#125 item 1",
+      "source_text": "Define and validate the permitted required_observations schema or remove the unsupported override. Bind any supported policy to protected approval and its digest. Reject unknown, malformed and weakening overrides. Specify exactly when permitted_bindings require provider and account observations.",
+      "provenance": "GitHub issue #125 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-23",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_issue_number": 125,
+      "criterion_number": 2,
+      "source_item": "#125 item 2",
+      "source_text": "Exercise missing, partial, empty and populated bindings at plan creation, amendment, replay and execution. Cover unsupported pinned reports and synthetic supported observations. Distinguish missing proof from substitution and never infer observations from requests.",
+      "provenance": "GitHub issue #125 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-24",
+      "group": "remediation",
+      "source_issue": "#125",
+      "source_issue_number": 125,
+      "criterion_number": 3,
+      "source_item": "#125 item 3",
+      "source_text": "Correct no-workspace claims. Assert prepared state, held reason, zero sender calls, no implicit retry and explicit verified never_started reconciliation after restart. Test contradictory markers as a negative control. Refresh D4 documentation and product tests.",
+      "provenance": "GitHub issue #125 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-25",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_issue_number": 126,
+      "criterion_number": 1,
+      "source_item": "#126 item 1",
+      "source_text": "Specify protected attempt attribution for external records. Validate identity, scope, timing, references and digests across all seven record types. Reject ambiguous, orphaned, duplicate, cross-attempt and incompatible-window records. Preserve collection while held and fail closed for missing legacy attribution.",
+      "provenance": "GitHub issue #126 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-26",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_issue_number": 126,
+      "criterion_number": 2,
+      "source_item": "#126 item 2",
+      "source_text": "Align the specification, independent reference evaluator and product reason mapping for billing_timing_unknown, billing_reported_before_launch, delayed reports and join conflicts. Keep the reference independent. Document exact boundary semantics.",
+      "provenance": "GitHub issue #126 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-27",
+      "group": "remediation",
+      "source_issue": "#126",
+      "source_issue_number": 126,
+      "criterion_number": 3,
+      "source_item": "#126 item 3",
+      "source_text": "Exercise product service and persistent store with synthetic #66 cases, equal and invalid times, missing keys, duplicate IDs, record reuse, wrong artifact and window conflicts. Assert durable holds, no premature settlement or acceptance and no raw public data. Refresh D5. Leave settlement recovery to #105.",
+      "provenance": "GitHub issue #126 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-28",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_issue_number": 127,
+      "criterion_number": 1,
+      "source_item": "#127 item 1",
+      "source_text": "Define an authorized append-only correction or supersession operation referencing the original immutable record, digest, attempt, source, reason and expected version. Never infer missing time, overwrite evidence, silently backfill migrations or accept a caller assertion as independent proof.",
+      "provenance": "GitHub issue #127 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-29",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_issue_number": 127,
+      "criterion_number": 2,
+      "source_item": "#127 item 2",
+      "source_text": "Revalidate all joins against the eligible evidence set. Hold unresolved conflicts and already settled discrepancies for explicit disposition. Never launch, reopen authority, accept work or post a second charge through correction. Preserve original and corrected history with minimal audit data.",
+      "provenance": "GitHub issue #127 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-30",
+      "group": "remediation",
+      "source_issue": "#127",
+      "source_issue_number": 127,
+      "criterion_number": 3,
+      "source_item": "#127 item 3",
+      "source_text": "Test missing-time legacy data, valid independent correction, forged scope, stale or concurrent changes, cycles, conflicting replay, rollback and restart. Verify one effective record per corrected chain and no double counting. Document the interface for #105. After green merged-main CI continue to #105.",
+      "provenance": "GitHub issue #127 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-31",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_issue_number": 105,
+      "criterion_number": 1,
+      "source_item": "#105 item 1",
+      "source_text": "Record trustworthy observed consumption even for a failed attempt. Separate observed usage, unsettled exposure, independent verdict and acceptance. Preserve unresolved bounds until an authorized disposition resolves them without double counting.",
+      "provenance": "GitHub issue #105 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-32",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_issue_number": 105,
+      "criterion_number": 2,
+      "source_item": "#105 item 2",
+      "source_text": "Make evidence joins and settlement recoverable across every write boundary. Prevent implicit relaunches, stale decisions and duplicate charges on replay or restart.",
+      "provenance": "GitHub issue #105 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-33",
+      "group": "remediation",
+      "source_issue": "#105",
+      "source_issue_number": 105,
+      "criterion_number": 3,
+      "source_item": "#105 item 3",
+      "source_text": "Map every #66 synthetic case to a product test. Include delayed billing, measured zero, contradictory or missing records, failed work with measured usage, wrong artifact, duplicate disposition and injected interruption before and after ledger writes. Assert balances after reopen.",
+      "provenance": "GitHub issue #105 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-34",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_issue_number": 106,
+      "criterion_number": 1,
+      "source_item": "#106 item 1",
+      "source_text": "Require exact trusted revisions and generations for every input. Reject stale, newer or unresolved bundles against a pinned link. Record the actual full identities in the canonical digest. Preserve immutable history.",
+      "provenance": "GitHub issue #106 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-35",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_issue_number": 106,
+      "criterion_number": 2,
+      "source_item": "#106 item 2",
+      "source_text": "With stored revision 1, submitting identical content from revision 2 must fail. After an authorized source update, a new snapshot must have a distinct digest even when text is identical.",
+      "provenance": "GitHub issue #106 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-36",
+      "group": "remediation",
+      "source_issue": "#106",
+      "source_issue_number": 106,
+      "criterion_number": 3,
+      "source_item": "#106 item 3",
+      "source_text": "Bind owner preview and decision to the exact snapshot, source set, version, work and recipient. Reject stale, superseded, concurrent or replayed conflicting approvals. Regeneration or recipient changes require new approval. Verify generation and approval alone disclose nothing.",
+      "provenance": "GitHub issue #106 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-37",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_issue_number": 107,
+      "criterion_number": 1,
+      "source_item": "#107 item 1",
+      "source_text": "Represent handoff evaluation completion independently of artifact acceptance and implementation grant expiry. Require a separate owner decision for the named reader and exact snapshot, followed by an explicit scoped grant.",
+      "provenance": "GitHub issue #107 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-38",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_issue_number": 107,
+      "criterion_number": 2,
+      "source_item": "#107 item 2",
+      "source_text": "Enforce the earliest of protected maximum lifetime, requested expiry, evaluation completion, revocation and loss of handoff authority on every read and page. No renewal or revival of implementation rights. Require fresh authorization for regrant.",
+      "provenance": "GitHub issue #107 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-39",
+      "group": "remediation",
+      "source_issue": "#107",
+      "source_issue_number": 107,
+      "criterion_number": 3,
+      "source_item": "#107 item 3",
+      "source_text": "Use a synthetic 24-hour ceiling. Reject an overlong grant or clamp it explicitly. Deny at exactly 24 hours and after 25 hours. Prove that an accepted artifact with expired implementation rights permits a separately approved read until evaluation ends. Test races, reassignment, cancellation, stale replay, restart and payload-free allow/deny audits.",
+      "provenance": "GitHub issue #107 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-40",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_issue_number": 108,
+      "criterion_number": 1,
+      "source_item": "#108 item 1",
+      "source_text": "Define the minimum approved facts and scoped citations needed to answer both original questions about pinning a 12-character revision and whether the change shipped. Keep display abbreviations distinct from stored full revision IDs and acceptance distinct from release.",
+      "provenance": "GitHub issue #108 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-41",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_issue_number": 108,
+      "criterion_number": 2,
+      "source_item": "#108 item 2",
+      "source_text": "Bind each fact to an authorized source, revision and snapshot digest. Preserve the field allowlist. Require fresh preview, approval and grant for changed evidence. Exclude chat, private data, external lookups and unrestricted repository access.",
+      "provenance": "GitHub issue #108 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-42",
+      "group": "remediation",
+      "source_issue": "#108",
+      "source_issue_number": 108,
+      "criterion_number": 3,
+      "source_item": "#108 item 3",
+      "source_text": "Test a fresh reader using only the granted local MCP response. Assert correct answers with citations against an independent synthetic oracle. Missing, contradicted or out-of-scope evidence must never support an affirmative claim. Keep the original P11 checks intact.",
+      "provenance": "GitHub issue #108 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-43",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_issue_number": 109,
+      "criterion_number": 1,
+      "source_item": "#109 item 1",
+      "source_text": "Run the product lifecycle with synthetic principals and time. Include reservation, bounded internal sends, independent verification, observation, reconciliation and artifact acceptance. Expire implementation rights before separate owner handoff approval. Prove denial before grant, then answer both original trial questions with scoped citations, then deny after evaluation completion or expiry.",
+      "provenance": "GitHub issue #109 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-44",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_issue_number": 109,
+      "criterion_number": 2,
+      "source_item": "#109 item 2",
+      "source_text": "For missing authority, stale evidence, quota exhaustion, model substitution, unmatched charges, changed snapshot and revoked access, assert actual launch and internal sender counts and reopen the store after each trace. Check balances, held states and access decisions after restart.",
+      "provenance": "GitHub issue #109 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "REM-45",
+      "group": "remediation",
+      "source_issue": "#109",
+      "source_issue_number": 109,
+      "criterion_number": 3,
+      "source_item": "#109 item 3",
+      "source_text": "Map all 40 original criteria from #73 through #84 in order to product code, CI-discovered tests and residual limitations. Reassess D1–D7. Distinguish synthetic evidence, unsupported external capabilities and unperformed owner rehearsal. Preserve NO-GO and stop after merged-main CI.",
+      "provenance": "GitHub issue #109 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist; remediation order #118-#127 then #105-#109"
+    },
+    {
+      "position": "AC01-1",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_issue_number": 143,
+      "criterion_number": 1,
+      "source_item": "#143 item 1",
+      "source_text": "Use protected, version-bound capability evidence and a sender that mediates every request, or an independently enforced upper bound. Adapter declarations and observer hooks alone are insufficient. Hold unsupported routes before adapter invocation.",
+      "provenance": "GitHub issue #143 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC01-2",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_issue_number": 143,
+      "criterion_number": 2,
+      "source_item": "#143 item 2",
+      "source_text": "Reproduce a declared instrumented adapter that silently emits three fake sends under a cap of one. Also omit just the first or last callback. Count at an independent fake sink. Untrusted paths must make zero calls. On a mediated path at most one send may reach the sink. A post-send hold alone fails.",
+      "provenance": "GitHub issue #143 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC01-3",
+      "group": "ac",
+      "source_issue": "#143",
+      "source_issue_number": 143,
+      "criterion_number": 3,
+      "source_item": "#143 item 3",
+      "source_text": "Keep positive controls for opaque denial, a trusted bounded adapter and a mediated adapter. Exercise concurrent capacity claims and false caller estimates. Do not implement live transport.",
+      "provenance": "GitHub issue #143 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC02-1",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_issue_number": 144,
+      "criterion_number": 1,
+      "source_item": "#144 item 1",
+      "source_text": "Persist launch state, adapter invocation state and observed internal sends independently. Mark intent before crossing each irreversible boundary and record confirmation separately. Preserve unknown values without deriving a zero or launch count from another counter.",
+      "provenance": "GitHub issue #144 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC02-2",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_issue_number": 144,
+      "criterion_number": 2,
+      "source_item": "#144 item 2",
+      "source_text": "Replay a synthetic historical attempt with one invocation and missing notifications. The previous result changed from launches=1 to launches=0 on retry. Preserve known launch evidence, keep unknown sends unknown and never repeat the invocation. Verify immediate and reopened reads.",
+      "provenance": "GitHub issue #144 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC02-3",
+      "group": "ac",
+      "source_issue": "#144",
+      "source_issue_number": 144,
+      "criterion_number": 3,
+      "source_item": "#144 item 3",
+      "source_text": "Migrate populated legacy data conservatively. Apply one no-start predicate to inspection, reconciliation and release. Positive, conflicting or uncertain activity must retain exposure until authoritative resolution. Check service, CLI and minimal audit output.",
+      "provenance": "GitHub issue #144 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC03-1",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_issue_number": 145,
+      "criterion_number": 1,
+      "source_item": "#145 item 1",
+      "source_text": "Inject failures immediately before and after durable markers, during the fake call, after return and before classification. Reopen after each failure. Check monotonic evidence, retained uncertainty, slot state and every allowance window.",
+      "provenance": "GitHub issue #145 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC03-2",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_issue_number": 145,
+      "criterion_number": 2,
+      "source_item": "#145 item 2",
+      "source_text": "Race two authorized no-start resolutions on separate connections and race a late activity marker against release. Prove one valid outcome, no double credit, no implicit retry and no release on contradictory evidence.",
+      "provenance": "GitHub issue #145 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC03-3",
+      "group": "ac",
+      "source_issue": "#145",
+      "source_issue_number": 145,
+      "criterion_number": 3,
+      "source_item": "#145 item 3",
+      "source_text": "Cover migrated null markers, verified zero, stale authorization, duplicate commands and conflicts. Assert independent sender counts and balances after a second reopen.",
+      "provenance": "GitHub issue #145 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC04-1",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_issue_number": 146,
+      "criterion_number": 1,
+      "source_item": "#146 item 1",
+      "source_text": "Represent independent trusted coverage, identity, units, usage and cutoff for each active window. Reject missing, stale or ambiguous attribution. Accept a shared aggregate only with proof that it covers each affected window correctly.",
+      "provenance": "GitHub issue #146 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC04-2",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_issue_number": 146,
+      "criterion_number": 2,
+      "source_item": "#146 item 2",
+      "source_text": "Use overlapping fixed and rolling windows with capacity 100 and observed totals 20 and 99. A bound of 10 must fail in either ordering. Verify a valid control at 90, equal cutoffs, settlements on both sides of each cutoff and shared versus independent usage.",
+      "provenance": "GitHub issue #146 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC04-3",
+      "group": "ac",
+      "source_issue": "#146",
+      "source_issue_number": 146,
+      "criterion_number": 3,
+      "source_item": "#146 item 3",
+      "source_text": "Count outstanding, retained and confirmed amounts exactly once in every window. Recheck coverage and expiry at dispatch. Preserve single-window compatibility only where proven safe. Document the attribution contract.",
+      "provenance": "GitHub issue #146 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC05-1",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_issue_number": 147,
+      "criterion_number": 1,
+      "source_item": "#147 item 1",
+      "source_text": "Use the preceding window model with distinct observations. Race last-slot reservations on separate connections. Assert the slot and every window commit together or all remain unchanged.",
+      "provenance": "GitHub issue #147 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC05-2",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_issue_number": 147,
+      "criterion_number": 2,
+      "source_item": "#147 item 2",
+      "source_text": "Interrupt between writes, reopen, replay identical and conflicting operations and roll only one period forward. Check exact per-window balances before and after delayed settlement including retained unknown exposure.",
+      "provenance": "GitHub issue #147 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC05-3",
+      "group": "ac",
+      "source_issue": "#147",
+      "source_issue_number": 147,
+      "criterion_number": 3,
+      "source_item": "#147 item 3",
+      "source_text": "Migrate a populated preceding schema with held work, settled rows and an ambiguous old aggregate. Verify no new rights, no invented allocation, idempotent reopen, rollback and a documented resolution path.",
+      "provenance": "GitHub issue #147 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC06-1",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_issue_number": 148,
+      "criterion_number": 1,
+      "source_item": "#148 item 1",
+      "source_text": "Revalidate the current pool and product grants, approved policy, active windows, available capacity, pending exposure, hard limits and independent stops before resume becomes effective. A stale replay cannot clear a newer latch.",
+      "provenance": "GitHub issue #148 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC06-2",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_issue_number": 148,
+      "criterion_number": 2,
+      "source_item": "#148 item 2",
+      "source_text": "Use controlled separate-connection races for resume versus dispatch, new pause or overrun during preparation and authority expiry. Preserve the final serialized decision without holding a transaction across external work.",
+      "provenance": "GitHub issue #148 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC06-3",
+      "group": "ac",
+      "source_issue": "#148",
+      "source_issue_number": 148,
+      "criterion_number": 3,
+      "source_item": "#148 item 3",
+      "source_text": "Crash and reopen around the decision. Assert exact sender counts, latch state, balances and minimal reasons. Verify warning-only behavior, that resume cannot initiate work and that independent stops survive.",
+      "provenance": "GitHub issue #148 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC07-1",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_issue_number": 149,
+      "criterion_number": 1,
+      "source_item": "#149 item 1",
+      "source_text": "Build a table-driven test of missing, empty, partial and complete bindings at creation, amendment, replay and execution. Identify the protected authority and expected decision for each cell. Test invalid states at the earliest reachable boundary and document unreachable cells.",
+      "provenance": "GitHub issue #149 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC07-2",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_issue_number": 149,
+      "criterion_number": 2,
+      "source_item": "#149 item 2",
+      "source_text": "Cover unavailable pinned observations, supported synthetic observations, attempted overrides, incompatible namespaces, missing proof and confirmed substitution. Preserve original outcome and evidence provenance.",
+      "provenance": "GitHub issue #149 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC07-3",
+      "group": "ac",
+      "source_issue": "#149",
+      "source_issue_number": 149,
+      "criterion_number": 3,
+      "source_item": "#149 item 3",
+      "source_text": "Verify no unauthorized launch, no automatic acceptance or retry and durable holds after restart. Correct any discrepancy in the product and refresh D4 documentation.",
+      "provenance": "GitHub issue #149 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC08-1",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_issue_number": 150,
+      "criterion_number": 1,
+      "source_item": "#150 item 1",
+      "source_text": "Define the authoritative source and independently verified digest or equivalent protected reference for all seven kinds. Bind each to the attempt, record identity, scope and timing. A matching caller-supplied attempt ID alone is insufficient.",
+      "provenance": "GitHub issue #150 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC08-2",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_issue_number": 150,
+      "criterion_number": 2,
+      "source_item": "#150 item 2",
+      "source_text": "For each kind independently vary source, digest, attempt and scope. Include duplicate, orphan, cross-attempt reuse and missing legacy attribution. Require a durable hold or explicit rejection before settlement.",
+      "provenance": "GitHub issue #150 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC08-3",
+      "group": "ac",
+      "source_issue": "#150",
+      "source_issue_number": 150,
+      "criterion_number": 3,
+      "source_item": "#150 item 3",
+      "source_text": "Preserve evidence collection while held. Keep raw evidence private. Test valid joins, boundary timing, replay and restart through the product service. Document D5 and the reference contract for corrections.",
+      "provenance": "GitHub issue #150 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC09-1",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_issue_number": 151,
+      "criterion_number": 1,
+      "source_item": "#151 item 1",
+      "source_text": "Reproduce billing_timing_unknown with an authorized actor supplying a timestamp and arbitrary nonempty source text. Without independent evidence the result must never become matched or settle. Require a verified protected reference bound to the original digest, corrected fields, attempt, authority, reason and expected chain version.",
+      "provenance": "GitHub issue #151 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC09-2",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_issue_number": 151,
+      "criterion_number": 2,
+      "source_item": "#151 item 2",
+      "source_text": "Exercise a valid correction using an independently registered synthetic source. Preserve immutable history. Revalidate all joins and keep settled discrepancies held for explicit disposition. Never post a second charge, relaunch or grant acceptance.",
+      "provenance": "GitHub issue #151 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC09-3",
+      "group": "ac",
+      "source_issue": "#151",
+      "source_issue_number": 151,
+      "criterion_number": 3,
+      "source_item": "#151 item 3",
+      "source_text": "Test conflicting command replay, two competing corrections at the same version, stale or cyclic chains, forged scope, missing-time legacy rows, rollback and restart. Verify a single eligible effective chain and audit history.",
+      "provenance": "GitHub issue #151 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC10-1",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_issue_number": 152,
+      "criterion_number": 1,
+      "source_item": "#152 item 1",
+      "source_text": "Separate verified consumption on failed work from acceptance and retry authority. Retain unresolved exposure for unproven records, including corrections. Require an authorized disposition and preserve block_work for accounting-only settlement.",
+      "provenance": "GitHub issue #152 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC10-2",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_issue_number": 152,
+      "criterion_number": 2,
+      "source_item": "#152 item 2",
+      "source_text": "Enumerate every persistent write boundary in evidence join, ledger update and result publication. Inject interruptions before and after each, reopen and retry. Assert exact balances by window, at most one posting, stable outcome and zero new sends for matched and observed-only cases.",
+      "provenance": "GitHub issue #152 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC10-3",
+      "group": "ac",
+      "source_issue": "#152",
+      "source_issue_number": 152,
+      "criterion_number": 3,
+      "source_item": "#152 item 3",
+      "source_text": "Map every #66 reference case to a named CI-discovered product test. Cover delayed and zero billing, failed work, wrong artifact, identity and timing conflicts, stale replay, competing disposition and corrections. Add missing product tests and verify the mapping automatically.",
+      "provenance": "GitHub issue #152 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC11-1",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_issue_number": 153,
+      "criterion_number": 1,
+      "source_item": "#153 item 1",
+      "source_text": "Use the same logical operation and attempt throughout reservation, bounded fake sends, observed identity, independent verification, Contextist observation, seven-record reconciliation, settlement and artifact acceptance. Assert identifier and digest continuity at every transition.",
+      "provenance": "GitHub issue #153 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC11-2",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_issue_number": 153,
+      "criterion_number": 2,
+      "source_item": "#153 item 2",
+      "source_text": "Expire implementation authority and demonstrate actual execution denial. Require separate named owner approval of the frozen snapshot. Deny before approval and after approval alone. Grant read access explicitly without renewing implementation rights.",
+      "provenance": "GitHub issue #153 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC11-3",
+      "group": "ac",
+      "source_issue": "#153",
+      "source_issue_number": 153,
+      "criterion_number": 3,
+      "source_item": "#153 item 3",
+      "source_text": "Use a fresh reader with only the local MCP payload and scoped citations to answer both original trial questions. Verify full pin versus display prefix and acceptance versus shipment. Check evaluation completion and expiry independently, including after reopen. Preserve prior rehearsals.",
+      "provenance": "GitHub issue #153 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC12-1",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_issue_number": 154,
+      "criterion_number": 1,
+      "source_item": "#154 item 1",
+      "source_text": "Run seven isolated negative traces for missing authority, stale evidence, quota exhaustion, model substitution, unmatched charges, changed snapshot and revoked access. Close and reopen the database immediately after EACH trace, before checking durable outcomes. Include the revoked-access trace in CI.",
+      "provenance": "GitHub issue #154 acceptance item 1 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC12-2",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_issue_number": 154,
+      "criterion_number": 2,
+      "source_item": "#154 item 2",
+      "source_text": "For every trace independently assert launches, adapter invocations and actual fake sink sends, separating setup calls. Verify each balance, slot, hold, access decision and replay after restart. Assert absence where no record should exist. Do not infer sink counts from product counters.",
+      "provenance": "GitHub issue #154 acceptance item 2 (one-based), fetched from kousukekikuchi1984/Factorist"
+    },
+    {
+      "position": "AC12-3",
+      "group": "ac",
+      "source_issue": "#154",
+      "source_issue_number": 154,
+      "criterion_number": 3,
+      "source_item": "#154 item 3",
+      "source_text": "Update row 38 and audit both original 40 and remediation 45 positions, all follow-up criteria and D1–D7. Automate checks for missing or duplicate rows, broken source/test references and inconsistent table columns. Document remaining external dependencies, preserve NO-GO and stop after verified merged-main CI.",
+      "provenance": "GitHub issue #154 acceptance item 3 (one-based), fetched from kousukekikuchi1984/Factorist"
+    }
+  ]
+}
