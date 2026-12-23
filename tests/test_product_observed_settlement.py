@@ -106,16 +106,20 @@ class ObservedSettlementTest(BillingReconciliationTest):
             },
             NOW,
         )
+        _billing = {
+            "kind": "billing_line", "record_id": "billing:failed-rm09",
+            "account": "acct", "model": "m", "amount": 4, "currency": "USD",
+            "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
+            "window_start": 1767220000, "window_end": 1767230000,
+            "reported_at": REPORTED, "source": "provider_billing",
+        }
+        self.preload_external_fact(_billing, attempt["attempt_id"])
         self.store.record_reconciliation_evidence(
             actor, "cmd-ev-rm09-billing",
             {
                 "attempt_id": attempt["attempt_id"],
                 "claimed_attempt_id": attempt["attempt_id"],
-                "kind": "billing_line", "record_id": "billing:failed-rm09",
-                "account": "acct", "model": "m", "amount": 4, "currency": "USD",
-                "unit": "request", "status": "measured", "usage_scope": "whole_attempt",
-                "window_start": 1767220000, "window_end": 1767230000,
-                "reported_at": REPORTED, "source": "provider_billing",
+                **_billing,
             },
             NOW,
         )

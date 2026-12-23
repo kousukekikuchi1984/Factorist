@@ -153,6 +153,32 @@ authoritative source. Evidence collection remains available
 while held (including before verification exists); unresolved
 joins keep their reasons durably and settle nothing.
 
+## Independent source contents (P12-TB08)
+
+The two externally sourced kinds (`external_launch`,
+`billing_line`) are additionally verified against an
+independently captured host-resolver row: at record time the store
+resolves the record through the host-supplied read-only resolver
+(default unavailable) and durably captures the resolved fact in
+`resolved_facts` when the resolver returns one (collection itself
+never blocks — unresolved records are still stored). At evaluation
+the effective record's decision-bearing fields (launch:
+selector/account/interval; billing: amount/currency/unit/account/
+model/status/usage scope/window/reported time) must exactly match
+a captured fact for the same attempt and source authority: no
+capture is `external_source_unresolved:<kind>`, a field
+disagreement is `external_source_mismatch:<kind>`; both stay
+unresolved, preserve the reservation, and settle nothing. Source
+text plus claimed IDs alone therefore never match: with the same
+frozen billing row, only the supported amount matches (amounts 1
+and 7 in isolated databases), and with no independent row neither
+matches. Audited corrections supersede the original row and are
+bound by their registered-source proof (see TB09); the stale
+original capture is never used to settle a corrected record.
+Internal kinds continue to verify digest-for-digest against
+authoritative internal state (evaluations, admissions, attempt
+report, latest verification, context links).
+
 ## Existing behavior vs target
 
 | Aspect | Today | Target (this spec) |

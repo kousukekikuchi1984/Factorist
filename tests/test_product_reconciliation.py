@@ -209,6 +209,9 @@ class BillingReconciliationTest(VerificationTestCase):
             {"kind": "contextist_record", "record_id": "contextist:synthetic-001", "revision": (str(link["head_revision"]) if link and link["head_revision"] else "ctx-syn-7"), "source": "contextist"},
             {"kind": "billing_line", "record_id": "billing:synthetic-001", "account": "acct", "model": "m", "amount": billing_amount, "currency": "USD", "unit": "request", "status": "measured", "usage_scope": "whole_attempt", "window_start": WINDOW["start"], "window_end": WINDOW["end"], "reported_at": reported_at, "source": "provider_billing"},
         ]
+        for record in records:
+            if record["kind"] in ("external_launch", "billing_line") and record["kind"] not in skip_kinds:
+                self.preload_external_fact(record, attempt_id)
         for i, record in enumerate(records):
             if record["kind"] in skip_kinds:
                 continue

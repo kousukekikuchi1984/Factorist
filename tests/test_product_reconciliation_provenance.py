@@ -58,6 +58,9 @@ class ReconciliationProvenanceTest(BillingReconciliationTest):
 
     def _record_records(self, attempt, records, suffix, claimed=True):
         actor = self.actor("os:olga")
+        for record in records:
+            if record["kind"] in ("external_launch", "billing_line"):
+                self.preload_external_fact(record, attempt["attempt_id"])
         out = []
         for i, record in enumerate(records):
             payload = {"attempt_id": attempt["attempt_id"]}

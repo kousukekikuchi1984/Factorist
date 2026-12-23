@@ -18,11 +18,13 @@ from factorist.context import ContextService  # noqa: E402
 from factorist.contextist_adapter import ContextistAdapterError  # noqa: E402
 from factorist.execution import ExecutionService, HostAdapterBinding  # noqa: E402
 from factorist.oracle import VerificationService  # noqa: E402
+from factorist.evidence_resolver import PreloadedResolver  # noqa: E402
 from factorist.store import (  # noqa: E402
     PrerequisiteMissing,
     RequestStore,
     SelfReview,
     WrongDigest,
+    canonical_json,
     load_mapping,
     resolve_principal,
 )
@@ -179,7 +181,11 @@ class VerificationTestCase(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.store = RequestStore(self.db)
+        # P12-TB08: host resolver for independently captured external
+        # facts. Tests preload frozen rows via preload_external_fact;
+        # without a preload the external kinds stay unresolved.
+        self.evidence_resolver = PreloadedResolver()
+        self.store = RequestStore(self.db, evidence_resolver=self.evidence_resolver)
         self.addCleanup(self.store.close)
         self.approvals = ApprovalService(self.store)
         self.admission = AdmissionService(self.store, FakeAllocist(), CATALOG, max_snapshot_age_seconds=3600)
@@ -214,6 +220,40 @@ class VerificationTestCase(unittest.TestCase):
 
     def actor(self, external):
         return resolve_principal(load_mapping(self.mapping_path), external)
+
+    def preload_external_fact(self, record, attempt_id):
+        """Freeze one external evidence payload as an independent resolver row.
+
+        The frozen fields are the decision-bearing fields of the
+        record; recording mutated evidence afterwards must mismatch.
+        """
+        kind = record["kind"]
+        fields = {
+            f: record[f]
+            for f in RequestStore._EXTERNAL_DECISION_FIELDS[kind]
+            if f in record
+        }
+        _key = (kind, record["record_id"], attempt_id, canonical_json(fields))
+        _loaded = getattr(self, "_preloaded_external_keys", None)
+        if _loaded is None:
+            _loaded = self._preloaded_external_keys = set()
+        if _key in _loaded:
+            return
+        _loaded.add(_key)
+        digest = hashlib.sha256(canonical_json(fields).encode("utf-8")).hexdigest()
+        self.evidence_resolver.load({
+            "kind": kind,
+            "scope": {"product_id": "factorist", "attempt_id": attempt_id},
+            "subject": {"attempt_id": attempt_id, "product_id": "factorist"},
+            "source_authority": RequestStore._EVIDENCE_SOURCES[kind],
+            "source_id": record["record_id"],
+            "source_revision": "1",
+            "source_content_digest": digest,
+            "row_locator": f"locator:{record['record_id']}",
+            "normalized_row_digest": digest,
+            "observed_at": "2025-12-31T00:00:00.000000Z",
+            "fields": fields,
+        })
 
     def prepare(self):
         self.store.create_request(

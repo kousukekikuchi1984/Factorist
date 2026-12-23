@@ -122,7 +122,6 @@ class VectorFixtureStructureTest(unittest.TestCase):
             "TB-V01-resolver-unavailable": ("ImportError", "ModuleNotFoundError", "AttributeError"),
             "TB-V04-shared-aggregate-flag": ("AdmissionDenied", "AssertionError"),
             "TB-V05-legacy-latch-only-resume": ("AssertionError",),
-            "TB-V06-billing-amount-self-asserted": ("AssertionError",),
             "TB-V07-correction-amount-self-asserted": ("AssertionError",),
         }
         for vector in self.vectors:
@@ -244,17 +243,33 @@ class LegacyLatchProbeTest(unittest.TestCase):
 
 
 class BillingAmountProbeTest(unittest.TestCase):
-    @unittest.expectedFailure
     def test_self_asserted_billing_amount_unresolved(self):
         # TB08 (#175): amount 7 with no independent billing row
-        # must not match or settle.
-        from test_product_reconciliation import BillingReconciliationTest
+        # must not match or settle. The billing record is recorded
+        # directly WITHOUT freezing it as a resolver row (non-circular):
+        # only the launch row is independently captured via _record_all.
+        from test_product_reconciliation import REPORTED, WINDOW, BillingReconciliationTest
         t = BillingReconciliationTest("test_matched_reconciliation_settles_exactly_once")
         t.setUp()
         try:
             admitted = t._admit_w2_with_reservation()
             attempt, _verification = t._execute_and_verify_w2(admitted)
-            t._record_all(attempt, admitted, billing_amount=7)
+            t._record_all(attempt, admitted, skip_kinds=("billing_line",))
+            t.store.record_reconciliation_evidence(
+                t.actor("os:olga"), "cmd-tb01-billing7-record",
+                {
+                    "attempt_id": attempt["attempt_id"],
+                    "claimed_attempt_id": attempt["attempt_id"],
+                    "kind": "billing_line", "record_id": "billing:synthetic-001",
+                    "account": "acct", "model": "m", "amount": 7,
+                    "currency": "USD", "unit": "request", "status": "measured",
+                    "usage_scope": "whole_attempt",
+                    "window_start": WINDOW["start"], "window_end": WINDOW["end"],
+                    "reported_at": REPORTED, "source": "provider_billing",
+                }, NOW)
+            evaluation = t.store.evaluate_reconciliation(attempt["attempt_id"], NOW)
+            self.assertEqual(evaluation["status"], "unresolved", evaluation)
+            self.assertIn("external_source_unresolved:billing_line", evaluation["reasons"], evaluation)
             result = t.execution.reconcile_billing_evidence(
                 t.actor("os:olga"), "cmd-tb01-billing7", attempt["attempt_id"], NOW)
             self.assertEqual(result["status"], "unresolved", result)
