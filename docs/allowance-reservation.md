@@ -331,6 +331,24 @@ reservation for the pool is `retained_unknown`; resume never
 resubmits an attempt, clears product pauses, or overrides hard
 limits (admission/final gate revalidate).
 
+**P12-TB07 (#174) ordering proof:** `tests/test_product_tb07_dispatch_release_races.py`
+exercises both orderings on separate connections with deterministic
+barriers (resume vs dispatch decision, pause/overrun landing during
+preparation, authority expiry and late sender markers versus
+no-start release, and two competing release commands). Host-injected
+named fault points bracket the final dispatch decision
+(`before_dispatch_decision` / `after_dispatch_decision`, surrounding
+the gate transaction) and the sender boundary (`sender_boundary`,
+after durable launch/invocation intent and before `run_once`); they
+are inert by default and only host/test code may supply them.
+A late boundary/sender marker arriving after an attempt has been
+reconciled is rejected (`attempt_already_reconciled`) so release and
+a conflicting marker cannot both succeed; the reverse ordering
+(marker first) blocks release with preserved unknown exposure.
+Faults escape ordinary handling, leaving faithful durable state;
+replaying the same command after reopen performs no implicit retry
+or duplicate send.
+
 ## Multi-window capacity (P12-RM04)
 
 A policy window may be a list of entries (fixed calendar and/or
