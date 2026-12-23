@@ -70,8 +70,8 @@
       "given": "All seven records present; billing amount 7 supplied only by the caller with no independent row.",
       "when": "Reconciliation evaluates and would settle.",
       "expected_outcome": "unresolved",
-      "expected_detail": "Only the independently captured billing row value may match; self-asserted amount leaves the join unresolved and the reservation outstanding.",
-      "status": "outstanding",
+      "expected_detail": "Only the independently captured billing row value may match; self-asserted amount leaves the join unresolved (external_source_unresolved:billing_line) and the reservation outstanding. Verified by the non-circular BillingAmountProbeTest (TB08, #175).",
+      "status": "current",
       "probe": "BillingAmountProbeTest.test_self_asserted_billing_amount_unresolved"
     },
     {

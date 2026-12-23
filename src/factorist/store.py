@@ -5685,6 +5685,25 @@ class RequestStore:
         """Durably capture one resolved external fact (idempotent by identity)."""
         if resolved is None:
             return
+        # Defense in depth (mirrors capture_resolved_fact): the
+        # resolved row must be for this kind/authority and carry no
+        # raw/secret-like field keys, or it is never captured.
+        if resolved.get("kind") != kind:
+            return
+        if resolved.get("source_authority") != self._EVIDENCE_SOURCES.get(kind):
+            return
+        def _scan_keys(value):
+            if isinstance(value, dict):
+                for kk, vv in value.items():
+                    if any(tok in str(kk).lower() for tok in ("raw", "body", "prompt", "log", "secret", "credential", "password")):
+                        return False
+                    if not _scan_keys(vv):
+                        return False
+            elif isinstance(value, list):
+                return all(_scan_keys(vv) for vv in value)
+            return True
+        if not _scan_keys(resolved.get("fields", {})):
+            return
         try:
             observed_s = format_time(resolved["observed_at"])
         except Exception:
@@ -5778,6 +5797,10 @@ class RequestStore:
             ).fetchone()
             if _pre is not None:
                 _external_product = _pre["product_id"]
+                try:
+                    authorize(actor, "record_observation", _external_product, now)
+                except StoreError as exc:
+                    raise self._deny(actor, command_id, now, exc) from exc
                 _scope = {"product_id": _external_product, "attempt_id": attempt_id}
                 _candidate = self.resolve_evidence_fact(
                     kind=kind, scope=_scope,

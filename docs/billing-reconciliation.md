@@ -156,7 +156,7 @@ joins keep their reasons durably and settle nothing.
 ## Independent source contents (P12-TB08)
 
 The two externally sourced kinds (`external_launch`,
-`provider_billing`) are additionally verified against an
+`billing_line`) are additionally verified against an
 independently captured host-resolver row: at record time the store
 resolves the record through the host-supplied read-only resolver
 (default unavailable) and durably captures the resolved fact in
