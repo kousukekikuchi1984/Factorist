@@ -25,12 +25,18 @@ Scope: tests/test helpers/audit fixtures/documentation only. No live trial was r
   the TB15 bad-evidence mutation tests). It checks facet coverage
   and order, discoverability, facet-to-test allowance, exact
   subclaim/expected/coverage/residual equality with the expected
-  fixture, assertion-anchor presence in the mapped test class
-  source, the strict passed shape of the execution claim,
-  facet/test/assertion binding inside `observed_result`, global
-  uniqueness of `observed_result`, and the compatibility fields.
+  fixture, **complete** `assertion_refs` identity (normalized,
+  non-empty, no duplicates, no missing required anchors, no
+  unexpected additions/substitutions, and order equal to the
+  independent fixture anchors) plus anchor presence in the mapped
+  test class source, the strict passed shape of the execution claim,
+  and that `observed_result` is exactly the deterministic formatter
+  output derived from the validated structured execution fields,
+  facet identity, method, coverage and complete assertion refs.
   The same test method may be reused across positions, and across
   distinct facets of one position, but never for an unrelated facet.
+  `observed_result` is display text only; it is never a substitute
+  for execution.
 - `TB15ExecutionReconciliationTest` strictly runs every unique
   mapped test method once (grouped by class so class fixtures run
   once) and fails on any failure, error, skip, expected failure,
@@ -50,19 +56,32 @@ python3 -B -m unittest discover -s tests
 git diff --check
 ```
 
-In-memory diagnostic (reproduces the checkpoint defect and its fix):
+In-memory diagnostic (reproduces the checkpoint defects and fixes):
 load the index, deepcopy it, then for `AC06-3` (a) drop the last
 (warning-only) evidence item, (b) replace its `test_id` with the
 discoverable MCP discovery test, (c) set its `observed_result` to
-`FAIL`, patching `load_index` and running
-`TB15EvidenceSchemaTest` each time. At the checkpoint all three
-corrupted copies passed with the baseline. After this change the
-baseline passes and each corrupted copy is rejected by
-`validate_tb15_evidence` (facet coverage, facet allowance/assertion
-source, and observed-result binding respectively). The same
-mutations are permanent regression tests in `TB15BadEvidenceTest`,
-plus duplicate-facet, skipped-execution, invalid-second-method and
-other-position substitution mutations.
+`FAIL`, (d) keep only the first assertion ref and regenerate
+`observed_result` consistently for that reduced list (AST-TB-06),
+(e) keep refs/execution but replace the success clause in
+`observed_result` with a contradictory FAILED/0-runs/skipped claim
+(AST-TB-07), patching `load_index` and running
+`TB15EvidenceSchemaTest` each time. At checkpoint `600c861` the
+baseline passed and (a)-(c) were rejected but (d)-(e) were
+accepted. After this fix the baseline passes and (a)-(e) are all
+rejected by `validate_tb15_evidence` (facet coverage, facet
+allowance/assertion source, deterministic observed-result format,
+missing required assertion anchors, and deterministic
+observed-result format respectively). The same mutations are
+permanent regression tests in `TB15BadEvidenceTest`, plus
+duplicate/extra/non-priority anchor mutations and
+bad-count/skip/error/xfail/inconsistent structured execution
+mutations.
+
+Repository-local regression command (the same validator path used by CI):
+
+```sh
+python3 -B -m unittest tests.test_product_tb15_evidence
+```
 
 ## Totals (this head)
 

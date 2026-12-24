@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from tb_audit import (  # noqa: E402
     discover_test_id,
+    format_tb15_observed_result,
     resolve_test_class,
     run_case_strict,
     run_cases_strict,
@@ -196,6 +197,134 @@ class TB15BadEvidenceTest(unittest.TestCase):
 
         problems = self.problems_for(substitute, position="ORIG-04")
         self.assertTrue(any("ORIG-04.f1" in p and "not allowed for facet" in p for p in problems), problems)
+
+    def test_ast_tb06_missing_assertion_and_dropped_three_of_four(self):
+        def drop_one(evidence):
+            evidence[-1]["assertion_refs"] = list(evidence[-1]["assertion_refs"][:-1])
+            ev = evidence[-1]
+            ev["observed_result"] = format_tb15_observed_result(
+                ev["facet_id"], ev["test_id"], ev["coverage"], ev["assertion_refs"], ev["execution"]
+            )
+
+        problems = self.problems_for(drop_one)
+        self.assertTrue(any("AC06-3.f5" in p and "missing required assertion_refs" in p for p in problems), problems)
+
+        def drop_three(evidence):
+            evidence[-1]["assertion_refs"] = [evidence[-1]["assertion_refs"][0]]
+            ev = evidence[-1]
+            ev["observed_result"] = format_tb15_observed_result(
+                ev["facet_id"], ev["test_id"], ev["coverage"], ev["assertion_refs"], ev["execution"]
+            )
+
+        problems = self.problems_for(drop_three)
+        self.assertTrue(any("AC06-3.f5" in p and "missing required assertion_refs" in p for p in problems), problems)
+        missing = [p for p in problems if "missing required assertion_refs" in p][0]
+        self.assertIn("completed", missing)
+
+    def test_ast_tb06_duplicate_extra_invalid_and_nonpriority(self):
+        def duplicate_preserve_length(evidence):
+            refs = list(evidence[-1]["assertion_refs"])
+            refs[-1] = refs[0]
+            evidence[-1]["assertion_refs"] = refs
+            ev = evidence[-1]
+            ev["observed_result"] = format_tb15_observed_result(
+                ev["facet_id"], ev["test_id"], ev["coverage"], ev["assertion_refs"], ev["execution"]
+            )
+
+        problems = self.problems_for(duplicate_preserve_length)
+        self.assertTrue(any("duplicate assertion_refs" in p for p in problems), problems)
+        self.assertTrue(any("missing required assertion_refs" in p for p in problems), problems)
+
+        def extra_invalid(evidence):
+            refs = list(evidence[-1]["assertion_refs"]) + ['self.assertTrue(False, "invented")']
+            evidence[-1]["assertion_refs"] = refs
+            ev = evidence[-1]
+            ev["observed_result"] = format_tb15_observed_result(
+                ev["facet_id"], ev["test_id"], ev["coverage"], ev["assertion_refs"], ev["execution"]
+            )
+
+        problems = self.problems_for(extra_invalid)
+        self.assertTrue(any("unexpected assertion_refs" in p for p in problems), problems)
+
+        def nonpriority_drop(evidence):
+            evidence[0]["assertion_refs"] = list(evidence[0]["assertion_refs"][:-1])
+            ev = evidence[0]
+            ev["observed_result"] = format_tb15_observed_result(
+                ev["facet_id"], ev["test_id"], ev["coverage"], ev["assertion_refs"], ev["execution"]
+            )
+
+        problems = self.problems_for(nonpriority_drop, position="ORIG-01")
+        self.assertTrue(any("ORIG-01.f1" in p and "missing required assertion_refs" in p for p in problems), problems)
+
+    def test_ast_tb06_positive_control_unchanged_entry_passes(self):
+        data = load_index()
+        self.assertEqual(validate_tb15_evidence(data, self.expected, self.source), [])
+
+    def test_ast_tb07_contradictory_result_and_suffix(self):
+        def contradictory(evidence):
+            evidence[-1]["observed_result"] = evidence[-1]["observed_result"].replace(
+                "passed (1 run, no skips/failures/errors)", "FAILED (0 runs, skipped)"
+            )
+
+        problems = self.problems_for(contradictory)
+        self.assertTrue(any("does not match deterministic execution/identity format" in p for p in problems), problems)
+
+        def suffix(evidence):
+            evidence[-1]["observed_result"] = evidence[-1]["observed_result"] + " FAILED despite text"
+
+        problems = self.problems_for(suffix)
+        self.assertTrue(any("does not match deterministic execution/identity format" in p for p in problems), problems)
+
+    def test_ast_tb07_bad_counts_skip_error_xfail_and_inconsistent_struct(self):
+        def bad_counts(evidence):
+            evidence[-1]["execution"] = dict(evidence[-1]["execution"], tests_run=2)
+
+        problems = self.problems_for(bad_counts)
+        self.assertTrue(any("strict passed shape" in p for p in problems), problems)
+
+        def skipped(evidence):
+            evidence[-1]["execution"] = {
+                "status": "skipped", "tests_run": 1, "failures": 0, "errors": 0,
+                "skipped": 1, "expected_failures": 0, "unexpected_successes": 0,
+            }
+
+        problems = self.problems_for(skipped)
+        self.assertTrue(any("strict passed shape" in p for p in problems), problems)
+
+        def errored(evidence):
+            evidence[-1]["execution"] = dict(evidence[-1]["execution"], errors=1)
+
+        problems = self.problems_for(errored)
+        self.assertTrue(any("strict passed shape" in p for p in problems), problems)
+
+        def xfail(evidence):
+            evidence[-1]["execution"] = dict(evidence[-1]["execution"], expected_failures=1)
+
+        problems = self.problems_for(xfail)
+        self.assertTrue(any("strict passed shape" in p for p in problems), problems)
+
+        def inconsistent_struct(evidence):
+            evidence[-1]["execution"] = dict(evidence[-1]["execution"], status="failed")
+
+        problems = self.problems_for(inconsistent_struct)
+        self.assertTrue(any("strict passed shape" in p for p in problems), problems)
+
+    def test_old_three_negative_controls_still_rejected(self):
+        # preserved controls: dropped facet, irrelevant method, literal FAIL
+        def drop(evidence):
+            evidence.pop()
+
+        self.assertTrue(any("facet_coverage_mismatch" in p for p in self.problems_for(drop)), self.problems_for(drop))
+
+        def replace(evidence):
+            evidence[-1]["test_id"] = "tests.test_product_handoff_mcp.HandoffMcpTest.test_discovery_exposes_only_the_granted_read_tool"
+
+        self.assertTrue(any("not allowed for facet" in p for p in self.problems_for(replace)), self.problems_for(replace))
+
+        def literal_fail(evidence):
+            evidence[-1]["observed_result"] = "FAIL"
+
+        self.assertTrue(any("observed_result" in p for p in self.problems_for(literal_fail)), self.problems_for(literal_fail))
 
     def test_valid_reuse_across_positions_is_allowed(self):
         data = load_index()

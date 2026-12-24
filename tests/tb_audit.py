@@ -342,6 +342,54 @@ TB15_EXECUTION_FIELDS = {
     "unexpected_successes",
 }
 TB15_COVERAGES = {"proved_offline", "partial_offline"}
+TB15_STRICT_EXECUTION_PASSED = {
+    "status": "passed",
+    "tests_run": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "expected_failures": 0,
+    "unexpected_successes": 0,
+}
+
+
+def tb15_execution_is_strict_pass(execution) -> bool:
+    """True only for the strict one-run, no-skip/no-xfail/no-error pass shape."""
+    if not isinstance(execution, dict) or set(execution.keys()) != TB15_EXECUTION_FIELDS:
+        return False
+    for k in TB15_EXECUTION_FIELDS - {"status"}:
+        v = execution.get(k)
+        if not isinstance(v, int) or isinstance(v, bool):
+            return False
+    return execution == TB15_STRICT_EXECUTION_PASSED
+
+
+def format_tb15_observed_result(facet_id, test_id, coverage, assertion_refs, execution):
+    """Deterministic observed_result derived only from validated structured fields.
+
+    The text is a display form of the structured execution record; it is
+    never a substitute for the execution itself. The validator recomputes
+    this value and requires the persisted string to match exactly.
+    """
+    refs = "; ".join(_normalize_ws(r) for r in assertion_refs)
+    if execution == TB15_STRICT_EXECUTION_PASSED:
+        status = "passed (1 run, no skips/failures/errors)"
+        outcome = "is recorded from that execution, not from this text alone"
+    else:
+        def _count(name):
+            v = execution.get(name)
+            return v if isinstance(v, int) and not isinstance(v, bool) else "?"
+        status = (
+            f"NOT COUNTED AS EXECUTION (status={execution.get('status')!r}, "
+            f"runs={_count('tests_run')}, failures={_count('failures')}, errors={_count('errors')}, "
+            f"skipped={_count('skipped')}, expected_failures={_count('expected_failures')}, "
+            f"unexpected_successes={_count('unexpected_successes')})"
+        )
+        outcome = "must not be counted as passed execution"
+    return (
+        f"[{facet_id}] Strict offline execution of {test_id} {status}; "
+        f"the mapped test asserts: {refs} -- facet coverage {coverage} {outcome}."
+    )
 
 
 def validate_tb15_evidence(index_data, expected_data, source_data=None) -> list[str]:
@@ -437,41 +485,69 @@ def validate_tb15_evidence(index_data, expected_data, source_data=None) -> list[
             if tid not in facet.get("allowed_test_ids", []):
                 problems.append(f"{fid}: test_id not allowed for facet: {tid}")
             refs = ev.get("assertion_refs")
+            expected_anchors = facet.get("assertion_anchors", [])
+            norm_expected = [
+                _normalize_ws(a) for a in expected_anchors if isinstance(a, str) and a.strip()
+            ]
             if not isinstance(refs, list) or not refs:
                 problems.append(f"{fid}: assertion_refs empty")
                 refs = []
-            class_src = test_class_source_normalized(tid)
+            norm_refs = []
             for ref in refs:
                 if not isinstance(ref, str) or not ref.strip():
                     problems.append(f"{fid}: blank assertion_ref")
                     continue
-                if _normalize_ws(ref) not in facet.get("assertion_anchors", []):
-                    problems.append(f"{fid}: assertion_ref not in expected anchors: {ref[:80]}")
-                if _normalize_ws(ref) not in class_src:
-                    problems.append(f"{fid}: assertion_ref not in mapped test class source: {ref[:80]}")
+                norm_refs.append(_normalize_ws(ref))
+            if len(norm_refs) != len(set(norm_refs)):
+                problems.append(
+                    f"{fid}: duplicate assertion_refs after normalization: {norm_refs!r}"
+                )
+            missing = [a for a in norm_expected if a not in norm_refs]
+            unexpected = [r for r in norm_refs if r not in norm_expected]
+            if missing or unexpected or norm_refs != norm_expected:
+                if missing:
+                    problems.append(f"{fid}: missing required assertion_refs: {missing!r}")
+                if unexpected:
+                    problems.append(f"{fid}: unexpected assertion_refs: {unexpected!r}")
+                if not missing and not unexpected and norm_refs != norm_expected:
+                    problems.append(
+                        f"{fid}: assertion_refs order/identity mismatch expected={norm_expected!r} actual={norm_refs!r}"
+                    )
+            class_src = test_class_source_normalized(tid)
+            for ref in norm_refs:
+                if ref not in class_src:
+                    problems.append(
+                        f"{fid}: assertion_ref not in mapped test class source: {ref[:80]}"
+                    )
+
             execution = ev.get("execution")
             if not isinstance(execution, dict) or set(execution.keys()) != TB15_EXECUTION_FIELDS:
                 problems.append(f"{fid}: execution_fields_mismatch")
-            elif not (
-                execution["status"] == "passed"
-                and execution["tests_run"] == 1
-                and execution["failures"] == 0
-                and execution["errors"] == 0
-                and execution["skipped"] == 0
-                and execution["expected_failures"] == 0
-                and execution["unexpected_successes"] == 0
-                and all(isinstance(execution[k], int) and not isinstance(execution[k], bool) for k in TB15_EXECUTION_FIELDS - {"status"})
-            ):
-                problems.append(f"{fid}: execution claim is not the strict passed shape: {execution}")
+                execution = {}
+            else:
+                bad_shape = []
+                for k in TB15_EXECUTION_FIELDS - {"status"}:
+                    v = execution.get(k)
+                    if not isinstance(v, int) or isinstance(v, bool):
+                        bad_shape.append(k)
+                if not isinstance(execution.get("status"), str) or bad_shape:
+                    problems.append(
+                        f"{fid}: execution claim has invalid field types: status/type issues {bad_shape!r}"
+                    )
+                elif not tb15_execution_is_strict_pass(execution):
+                    problems.append(f"{fid}: execution claim is not the strict passed shape: {execution}")
+
             observed = ev.get("observed_result", "")
-            if isinstance(observed, str):
-                if len(observed.strip()) < 48:
-                    problems.append(f"{fid}: observed_result too short to bind facet/test/assertions")
-                if fid not in observed or tid not in observed:
-                    problems.append(f"{fid}: observed_result does not identify facet and test")
-                for ref in refs:
-                    if isinstance(ref, str) and _normalize_ws(ref) not in _normalize_ws(observed):
-                        problems.append(f"{fid}: observed_result does not cite assertion_ref: {ref[:80]}")
+            if not isinstance(observed, str) or not observed.strip():
+                problems.append(f"{fid}: bad_field:observed_result")
+            else:
+                expected_observed = format_tb15_observed_result(
+                    fid, tid, ev.get("coverage", ""), refs, execution
+                )
+                if observed != expected_observed:
+                    problems.append(
+                        f"{fid}: observed_result does not match deterministic execution/identity format"
+                    )
                 if observed in seen_observed:
                     problems.append(f"{fid}: observed_result duplicates {seen_observed[observed]}")
                 else:
