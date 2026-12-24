@@ -2,59 +2,139 @@
 
 This document records the TB15 offline evidence audit for #196.
 Scope: tests/test helpers/audit fixtures/documentation only. No live trial was run.
-#39 remains OPEN / BLOCKED / NO-GO. D1-D7 remain blocked.
+#39 remains OPEN / BLOCKED / NO-GO. D1-D7 remain blocked for live use.
 
-## What changed
+## Design
 
-- Extended `tests/fixtures/p12_audit_index.json` to schema v2.
-- Each of the 121 positions now carries an `evidence` list with one or more
-  discoverable test-method links. Each evidence item records `test_id`,
-  `subclaim`, `expected_observation`, and `observed_result` (from offline
-  execution on this branch).
-- Compatibility fields (`test_id`, `expected_observation`) are preserved and
-  validated to match the first evidence item for existing consumers.
-- Consumers updated/migrated: `tests/test_product_tb12_audit.py` (now validates
-  every evidence item and compat fields), `tests/test_product_tb15_evidence.py`
-  (new guard/replay test). Existing TB13/TB14 consumers remain valid because
-  compat fields and referenced test IDs remain discoverable.
+- `tests/fixtures/p12_audit_index.json` is schema v3. Each of the 121
+  positions carries facet-level `evidence` items. Every item records
+  `facet_id`, `test_id`, `subclaim`, `expected_observation`,
+  `assertion_refs`, `coverage`, `residual_limit`, `observed_result`
+  and a structured `execution` claim.
+- `tests/fixtures/p12_tb15_expected_evidence.json` is the independent
+  expectation fixture. It was authored from the original source
+  criteria in `tests/fixtures/p12_tb14_source_criteria.json` and the
+  actual assertions in the mapped tests: required facets per
+  position, the test methods allowed for each facet, the assertion
+  anchors that must occur in that test class, the expected
+  observation, coverage and residual limit. The five priority
+  positions are split into `proved_offline` facets; the other 116
+  positions carry one `partial_offline` facet each.
+- `tb_audit.validate_tb15_evidence` is the single validation entry
+  point used for the committed index (by the TB15 schema test and by
+  the TB15 bad-evidence mutation tests). It checks facet coverage
+  and order, discoverability, facet-to-test allowance, exact
+  subclaim/expected/coverage/residual equality with the expected
+  fixture, assertion-anchor presence in the mapped test class
+  source, the strict passed shape of the execution claim,
+  facet/test/assertion binding inside `observed_result`, global
+  uniqueness of `observed_result`, and the compatibility fields.
+  The same test method may be reused across positions, and across
+  distinct facets of one position, but never for an unrelated facet.
+- `TB15ExecutionReconciliationTest` strictly runs every unique
+  mapped test method once (grouped by class so class fixtures run
+  once) and fails on any failure, error, skip, expected failure,
+  unexpected success or missing run. Textual claims are never
+  counted as execution; the recorded `execution`/`observed_result`
+  fields are reconciled against those real runs. Mapped evidence
+  may not point back into the TB15 audit module (no recursive
+  discovery).
+
+## Exact offline commands
+
+```sh
+python3 -B -m unittest tests.test_product_tb15_evidence
+python3 -B -m unittest tests.test_product_tb11_audit tests.test_product_tb12_audit tests.test_product_tb13_audit tests.test_product_tb14_reconciliation tests.test_trust_boundary_vectors tests.test_product_negative_traces_ac12 tests.test_product_full_lifecycle_ac11 tests.test_product_handoff_scoped_evidence
+python3 -B -m unittest discover -s tests
+./scripts/check.sh
+git diff --check
+```
+
+In-memory diagnostic (reproduces the checkpoint defect and its fix):
+load the index, deepcopy it, then for `AC06-3` (a) drop the last
+(warning-only) evidence item, (b) replace its `test_id` with the
+discoverable MCP discovery test, (c) set its `observed_result` to
+`FAIL`, patching `load_index` and running
+`TB15EvidenceSchemaTest` each time. At the checkpoint all three
+corrupted copies passed with the baseline. After this change the
+baseline passes and each corrupted copy is rejected by
+`validate_tb15_evidence` (facet coverage, facet allowance/assertion
+source, and observed-result binding respectively). The same
+mutations are permanent regression tests in `TB15BadEvidenceTest`,
+plus duplicate-facet, skipped-execution, invalid-second-method and
+other-position substitution mutations.
 
 ## Totals (this head)
 
 - Positions: 121 (40 original + 45 remediation + 36 AC)
-- Evidence links (position,evidence pairs): 134
-- Unique test methods referenced: 77
-- Cross-position reuse: preserved (links > unique methods)
+- Facets / evidence links: 138
+- Unique test methods referenced: 77 (strictly executed once each in
+  the execution reconciliation)
+- Coverage: 22 `proved_offline` facets (the five priority positions)
+  and 116 `partial_offline` facets (one per remaining position)
+- Position breakdown: 5 proved_offline, 116 partial_offline,
+  0 without evidence. Every partial remainder beyond the cited
+  assertions, sibling `test_refs` files and live/external
+  dependencies remains unverified and is named in the facet
+  residual. No position is marked covered by aggregate CI or file
+  presence alone.
 
-All 134 evidence links were discovered as callable unittest methods. The
-mandatory TB13/TB14 replay controls and D1-D7/#39 NO-GO guards pass.
+## Five priority rows: before / after
 
-## Five partial mappings resolved (AC2)
+Before (checkpoint `bee7dca`): representative links existed, but
+subclaims were truncated prefixes for 62 links, 116 links shared one
+identical generic PASS statement, there was no facet identity or
+allowed-test association, and dropping/substituting/failing the
+AC06-3 warning-only link passed the schema tests.
 
-| Position | Behavior covered | Evidence (discoverable tests) | Observed result |
+After: facet-level proved_offline evidence. Assertion anchors are
+actual assert lines in the mapped test class; execution was
+reconciled by strictly running every unique mapped test.
+
+| Position | Facet | Mapped test (assertions cited) | Observed execution outcome |
 |---|---|---|---|
-| AC01-2 | Declared instrumented adapter omits first callback; 3 fake sends under cap 1; untrusted path zero sink calls | `FanoutCapabilityTest.test_declared_instrumented_omits_first_callback_zero_sink_calls` | PASS: held `fanout_unenforceable`, fake not invoked, sink 0 |
-| AC01-2 | Declared instrumented adapter omits last callback; untrusted path zero sink calls | `FanoutCapabilityTest.test_declared_instrumented_omits_last_callback_zero_sink_calls` | PASS: held `fanout_unenforceable`, fake not invoked, sink 0 |
-| AC01-2 | Mediated path caps at first send (max 1 reaches sink) under 3 attempted sends; post-send hold is not success | `FanoutCapabilityTest.test_mediated_adapter_caps_at_first_send_sink_sees_one` | PASS: held `fanout_exceeded`, sink.count==1, internal_calls==1 |
-| AC01-3 | Opaque denial before invocation | `FanoutCapabilityTest.test_opaque_denied_before_invocation` | PASS: held `fanout_unenforceable`, fake.calls==0, launches==0 |
-| AC01-3 | Trusted bounded adapter within bound accepted | `FanoutCapabilityTest.test_bounded_adapter_within_bound_is_accepted` | PASS: bounded adapter invoked once, no fanout refusal |
-| AC01-3 | Mediated adapter under cap succeeds | `FanoutCapabilityTest.test_mediated_adapter_under_cap_succeeds` | PASS: sink.count==3, internal_calls==3, no fanout_exceeded |
-| AC01-3 | Concurrent cap-1 mediated claims yield single arrival | `FanoutCapabilityTest.test_tb03_concurrent_mediated_claims_cap_one_single_arrival` | PASS: sum(fake.calls)==1, sink.count==1 |
-| AC01-3 | False caller estimate cannot relax bound | `FanoutCapabilityTest.test_false_caller_estimate_cannot_relax_bound` | PASS: held, sink.count==1, internal_calls==1 |
-| AC06-3 | Crash/reopen around resume decision preserves latch/balances/no work started | `ResumeDispatchTest.test_crash_reopen_around_resume_decision_preserves_state` | PASS: latch preserved, balances unchanged, fake.calls unchanged, command completes after reopen |
-| AC06-3 | Crash/reopen around dispatch keeps balances and no double send | `ResumeDispatchTest.test_dispatch_crash_reopen_keeps_balances_and_no_double_send` | PASS: no sender call on crash, outstanding/confirmed unchanged, reservation outstanding |
-| AC06-3 | Overrun/enforcement path asserts minimal reason and preserves counts/balances/latch | `ResumeDispatchTest.test_pause_or_overrun_during_preparation_denies_with_exact_counts` | PASS: held `insufficient_capacity`, fake.calls unchanged, latch empty, balances preserved |
-| AC06-3 | Resume cannot initiate work; independent stop survives | `ResumeDispatchTest.test_independent_stop_survives_resume_and_resume_does_not_start_work` | PASS: resume did not call sender, pause remained, dispatch denied |
-| AC06-3 | Warning-only behavior does not latch | `ResumeDispatchTest.test_warning_only_behavior_no_latch` | PASS: completed, fake.calls +1, no latch |
-| AC09-2 | Valid registered correction binds proof, preserves immutable history, revalidates joins, settles once, no relaunch/acceptance/double charge | `CorrectionProofTest.test_registered_proof_binds_correction_and_settles_once` | PASS: version 2 bound to registered source+digest+original digest, original row unchanged, matched then settled once, fake.calls unchanged, acceptances==0, replay idempotent |
-| AC09-2 | Settled discrepancy holds for explicit disposition without second charge/relaunch/acceptance | `CorrectionProofTest.test_settled_discrepancy_holds_without_second_charge` | PASS: unresolved `settled_correction_pending_disposition`, reservation settled confirmed_amount==3, balances unchanged, fake.calls unchanged |
-| AC10-1 | Failed-work observed consumption settles without acceptance/retry; unresolved exposure retained until authorized disposition; block_work preserved | `ObservedSettlementTest.test_failed_attempt_observed_consumption_settles_without_acceptance` | PASS: failed attempt, unresolved before disposition, observed_settled amount 4 with block_work true, replay idempotent, reopened balances confirmed==4 |
-| AC10-1 | Join reasons (wrong artifact/account mismatch) block observed settlement despite disposition | `ObservedSettlementTest.test_observed_settlement_blocked_by_join_reasons` | PASS: unresolved/blocked by join reason; no observed settle |
-| AC10-1 | Unproven correction keeps exposure unresolved and preserves block_work; acceptance remains separate | `SettlementRecoveryTest.test_observed_settlement_separates_acceptance_and_unproven_correction` | PASS: unresolved with block_work preserved, no acceptance, fake.calls unchanged |
+| AC01-2 | f1 omit-first callback, 3 attempted sends, zero untrusted invocations/arrivals | `test_declared_instrumented_omits_first_callback_zero_sink_calls` (`state held`, `fanout_unenforceable`, `fake.calls==0`, `sink.count==0`) | Strict PASS; held before invocation, sink 0 |
+| AC01-2 | f2 omit-last callback, 3 attempted sends, zero untrusted invocations/arrivals | `test_declared_instrumented_omits_last_callback_zero_sink_calls` (same four assertions) | Strict PASS; held before invocation, sink 0 |
+| AC01-2 | f3 mediated cap-one: at most one sink arrival, hold is failure not success | `test_mediated_adapter_caps_at_first_send_sink_sees_one` (`fanout_exceeded`, `sink.count==1`, `internal_calls==1`) | Strict PASS; exactly 1 of 3 sends delivered, outcome held |
+| AC01-3 | f1 opaque denial | `test_opaque_denied_before_invocation` (`fanout_unenforceable`, `fake.calls==0`, `launches==0`) | Strict PASS |
+| AC01-3 | f2 trusted bounded accepted | `test_bounded_adapter_within_bound_is_accepted` (`fake.calls==1`, no fanout refusal) | Strict PASS |
+| AC01-3 | f3 mediated success under cap | `test_mediated_adapter_under_cap_succeeds` (`sink.count==3`, `internal_calls==3`, no `fanout_exceeded`) | Strict PASS |
+| AC01-3 | f4 concurrent cap-one claims | `test_tb03_concurrent_mediated_claims_cap_one_single_arrival` (`sum(fake.calls)==1`, `sink.count==1`) | Strict PASS |
+| AC01-3 | f5 false caller estimate cannot relax bound | `test_false_caller_estimate_cannot_relax_bound` (held, `sink.count==1`, `internal_calls==1`) | Strict PASS |
+| AC06-3 | f1 crash/reopen at resume decision | `test_crash_reopen_around_resume_decision_preserves_state` (latch `{WINDOW_KEY}`, balances equal, `fake.calls` unchanged, `replayed==False`) | Strict PASS |
+| AC06-3 | f2 crash/reopen at dispatch decision | `test_dispatch_crash_reopen_keeps_balances_and_no_double_send` (`Boom`, counts/balances equal, reservation `outstanding`) | Strict PASS; no double send |
+| AC06-3 | f3 exact counts/latch/balances/minimal reason | `test_pause_or_overrun_during_preparation_denies_with_exact_counts` (`insufficient_capacity`, `fake.calls` unchanged, latch empty, `confirmed>=995`) | Strict PASS |
+| AC06-3 | f4 resume starts no work; independent stop survives | `test_independent_stop_survives_resume_and_resume_does_not_start_work` (`fake.calls` unchanged, `is_paused` true, `AdmissionDenied`) | Strict PASS |
+| AC06-3 | f5 warning-only, no latch | `test_warning_only_behavior_no_latch` (`allowance_warning`, completed, `fake.calls+1`, latch empty) | Strict PASS |
+| AC09-2 | f1 registered correction binds source/revision/digest/original digest | `test_registered_proof_binds_correction_and_settles_once` (`registered_source`, revision, digest, `provider_billing`) | Strict PASS |
+| AC09-2 | f2 immutable history preserved | same test (`version==2`, original `reported_at is None`, corrections length 1 after replay) | Strict PASS |
+| AC09-2 | f3 joins revalidated, settles once | same test (`matched` evaluation and settlement, `confirmed_amount==3`, balances confirmed 3) | Strict PASS |
+| AC09-2 | f4 no second charge/relaunch/acceptance; idempotent replay | same test (`fake.calls` unchanged, `acceptances==0`, `replayed`, same `correction_id`) | Strict PASS |
+| AC09-2 | f5 settled discrepancy held for disposition | `test_settled_discrepancy_holds_without_second_charge` (`unresolved`, `settled_correction_pending_disposition`, settled 3, calls unchanged) | Strict PASS |
+| AC10-1 | f1 failed-work consumption separated from acceptance | `test_failed_attempt_observed_consumption_settles_without_acceptance` (attempt `failed`, stored still `failed`) | Strict PASS |
+| AC10-1 | f2 unresolved exposure until authorized disposition; `block_work` preserved | same test (`unresolved`/outstanding before, `observed_settled` 4 with `block_work`, replay `already_settled`, reopened confirmed 4) | Strict PASS |
+| AC10-1 | f3 join reasons block settlement | `test_observed_settlement_blocked_by_join_reasons` (`unresolved`, reservation outstanding despite disposition) | Strict PASS |
+| AC10-1 | f4 unproven correction keeps exposure unresolved, launches nothing | `test_observed_settlement_separates_acceptance_and_unproven_correction` (`correction_proof_invalid:billing_line`, outstanding, calls unchanged) | Strict PASS |
+
+Full method IDs are `tests.<module>.<Class>.<method>` in the index
+and expected fixture; the table abbreviates the five priority
+modules (`test_product_fanout_capability`, `test_product_resume_dispatch`,
+`test_product_correction_proof`, `test_product_observed_settlement`,
+`test_product_settlement_recovery`).
 
 ## Residual / limits
 
-- No live provider/transport/billing correction source was exercised.
-- AC01-2 mediated cap case proves cap-at-first-send and that the resulting held
-  state is not success; it does not prove live transport behavior and does not
-  claim a post-send hold prevents the already-delivered first send.
-- D1-D7 remain blocked. #39 remains OPEN / BLOCKED / NO-GO.
+- Semantic relevance beyond automated checks (facet allowance,
+  anchor presence, execution) requires independent review of all
+  121 positions against source criteria and test assertions; that
+  review is a delivery gate for this PR, recorded in the PR body.
+- The 116 non-priority positions are `partial_offline`: the cited
+  representative test assertions prove only the stated part.
+  Sibling coverage in `test_refs` files and live/external
+  dependencies are not counted as proved by these links.
+- No live provider/transport/billing/correction source was
+  exercised. AC01-2's mediated facet proves cap-at-first-send and
+  a held (failure) outcome; it does not prove live transport and
+  does not claim a post-send hold prevents the delivered send.
+- D1-D7 remain BLOCKED for live use. #39 remains OPEN / BLOCKED /
+  NO-GO. No live trial took place.
