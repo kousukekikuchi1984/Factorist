@@ -185,11 +185,43 @@ class FanoutCapabilityTest(InternalFanoutTest):
     def test_mediated_adapter_caps_at_first_send_sink_sees_one(self):
         admitted, plan_id = self._admit_w2(cap=3, request_bound=1)
         sink = FakeSink()
-        fake = MediatedFake(send_count=3)
+        seen = []
+
+        class ThreeAttemptFake(MediatedFake):
+            def __init__(self):
+                super().__init__(send_count=3)
+                self.attempted = 0
+                self.refused = 0
+
+            def set_internal_sender(self, sender):
+                def counted(payload=None):
+                    seen.append(payload)
+                    return sender(payload)
+
+                super().set_internal_sender(counted)
+
+            def run_once(self, argv, env, timeout=600):
+                self.calls += 1
+                last = None
+                for i in range(self.send_count):
+                    self.attempted += 1
+                    try:
+                        self._sender(f"req-{i+1}")
+                    except Exception as exc:
+                        self.refused += 1
+                        last = exc
+                if last is not None:
+                    raise last
+                return CompletedProcess(0, json.dumps({"status": "completed", "id": "x", "report": None}))
+
+        fake = ThreeAttemptFake()
         outcome = self._execute_with(fake, admitted, plan_id, "cmd-ac01-mediated-cap1", internal_sink=sink)
         self.assertEqual(outcome["state"], "held", outcome)
         self.assertIn("fanout_exceeded", outcome["hold_reasons"])
+        self.assertEqual(fake.attempted, 3)
+        self.assertEqual(seen, ["req-1", "req-2", "req-3"])
         self.assertEqual(sink.count, 1)
+        self.assertEqual(fake.refused, 2)
         self.assertEqual(outcome["internal_calls"], 1)
 
     def test_opaque_denied_before_invocation(self):

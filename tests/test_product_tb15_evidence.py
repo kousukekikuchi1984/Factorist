@@ -369,6 +369,73 @@ class TB15ExecutionReconciliationTest(unittest.TestCase):
         self.assertEqual(executed, len(unique_ids))
         print(f"TB15 execution reconciliation: {executed} unique mapped tests passed strictly")
 
+    def test_unreachable_sibling_branch_reference_detected_by_trace(self):
+        # Focused negative control (no general tracing framework):
+        # an assertion ref in class source but in an unreachable
+        # sibling branch (same helper, different branch) is not hit.
+        # Legitimate helper assertions that ARE reached remain allowed.
+        import collections, inspect, sys as _sys, re as _re
+        from tb_audit import resolve_test_class
+
+        # Deterministic: omitted_inherits takes completed_inherited branch;
+        # the held_unsupported assertion exists in same helper but is not reached.
+        bad_tid = 'tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits'
+        bad_ref = 'self.assertEqual(outcome["state"], "held", (name, outcome))'
+        # Same assertion is legitimately reached by the partial (held) row.
+        good_tid = 'tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_partial'
+        good_ref = bad_ref
+
+        def reached(test_id, ref):
+            cls, name = resolve_test_class(test_id)
+            self.assertIsNotNone(cls)
+            files = {inspect.getfile(cls)}
+            lines, start = inspect.getsourcelines(cls)
+            src = ''.join(lines)
+            pat = r'\s+'.join(map(_re.escape, ref.split()))
+            possible = [start + src.count('\n', 0, x.start()) for x in _re.finditer(pat, src)]
+            self.assertTrue(possible, (test_id, ref))
+            hits = collections.defaultdict(set)
+
+            class R(unittest.TestResult):
+                active = None
+                def startTest(self, t):
+                    super().startTest(t); self.active = t.id()
+                def stopTest(self, t):
+                    self.active = None; super().stopTest(t)
+            r = R()
+            def monitor(code, line):
+                if code.co_filename in files and r.active:
+                    hits[r.active].add((code.co_filename, line))
+            mon = _sys.monitoring
+            tool = 5
+            mon.use_tool_id(tool, 'tb15reach')
+            mon.register_callback(tool, mon.events.LINE, monitor)
+            try:
+                for f in vars(cls).values():
+                    if hasattr(f, '__code__'):
+                        mon.set_local_events(tool, f.__code__, mon.events.LINE)
+                unittest.TestSuite([cls(name)]).run(r)
+            finally:
+                for f in vars(cls).values():
+                    if hasattr(f, '__code__'):
+                        try:
+                            mon.set_local_events(tool, f.__code__, 0)
+                        except Exception:
+                            pass
+                try:
+                    mon.register_callback(tool, mon.events.LINE, None)
+                except Exception:
+                    pass
+                try:
+                    mon.free_tool_id(tool)
+                except Exception:
+                    pass
+            self.assertTrue(r.wasSuccessful())
+            return any(any((inspect.getfile(cls), i) in hs for hs in hits.values()) for i in possible)
+
+        self.assertFalse(reached(bad_tid, bad_ref), 'unreachable sibling branch was reported as reached')
+        self.assertTrue(reached(good_tid, good_ref), 'legitimate reached helper assertion was not detected')
+
     def test_replay_ast_tb_controls_and_mandatory_evidence(self):
         from test_product_tb12_audit import TB12AuditStructuralTest
 

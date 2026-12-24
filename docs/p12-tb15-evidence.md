@@ -86,11 +86,11 @@ python3 -B -m unittest tests.test_product_tb15_evidence
 ## Totals (this head)
 
 - Positions: 121 (40 original + 45 remediation + 36 AC)
-- Facets / evidence links: 138
-- Unique test methods referenced: 77 (strictly executed once each in
+- Facets / evidence links: 141
+- Unique test methods referenced: 79 (strictly executed once each in
   the execution reconciliation)
 - Coverage: 22 `proved_offline` facets (the five priority positions)
-  and 116 `partial_offline` facets (one per remaining position)
+  and 119 `partial_offline` facets (116 positions)
 - Position breakdown: 5 proved_offline, 116 partial_offline,
   0 without evidence. Every partial remainder beyond the cited
   assertions, sibling `test_refs` files and live/external
@@ -114,7 +114,7 @@ reconciled by strictly running every unique mapped test.
 |---|---|---|---|
 | AC01-2 | f1 omit-first callback, 3 attempted sends, zero untrusted invocations/arrivals | `test_declared_instrumented_omits_first_callback_zero_sink_calls` (`state held`, `fanout_unenforceable`, `fake.calls==0`, `sink.count==0`) | Strict PASS; held before invocation, sink 0 |
 | AC01-2 | f2 omit-last callback, 3 attempted sends, zero untrusted invocations/arrivals | `test_declared_instrumented_omits_last_callback_zero_sink_calls` (same four assertions) | Strict PASS; held before invocation, sink 0 |
-| AC01-2 | f3 mediated cap-one: at most one sink arrival, hold is failure not success | `test_mediated_adapter_caps_at_first_send_sink_sees_one` (`fanout_exceeded`, `sink.count==1`, `internal_calls==1`) | Strict PASS; exactly 1 of 3 sends delivered, outcome held |
+| AC01-2 | f3 mediated cap-one: three actual sender entries, one delivered, two refused | `test_mediated_adapter_caps_at_first_send_sink_sees_one` (`attempted==3`, `seen==[req-1,req-2,req-3]`, `sink.count==1`, `refused==2`, `internal_calls==1`, `fanout_exceeded`) | Strict PASS; 3 sender entries, 1 delivered, 2 refused before delivery, outcome held |
 | AC01-3 | f1 opaque denial | `test_opaque_denied_before_invocation` (`fanout_unenforceable`, `fake.calls==0`, `launches==0`) | Strict PASS |
 | AC01-3 | f2 trusted bounded accepted | `test_bounded_adapter_within_bound_is_accepted` (`fake.calls==1`, no fanout refusal) | Strict PASS |
 | AC01-3 | f3 mediated success under cap | `test_mediated_adapter_under_cap_succeeds` (`sink.count==3`, `internal_calls==3`, no `fanout_exceeded`) | Strict PASS |
@@ -140,6 +140,15 @@ and expected fixture; the table abbreviates the five priority
 modules (`test_product_fanout_capability`, `test_product_resume_dispatch`,
 `test_product_correction_proof`, `test_product_observed_settlement`,
 `test_product_settlement_recovery`).
+
+
+## Astra REQUEST CHANGES fixes (this PR, same head chain)
+
+- **REM-23 / AC07-1 (unreachable held-branch assertions):** split by actual execution. `test_binding_matrix_omitted_inherits` now maps only to the `completed_inherited` branch it actually executes; `test_binding_matrix_partial` maps to the `held_unsupported` branch it actually executes. Assertion refs cite reached lines only.
+- **AC06-2 (nondeterministic race, unreachable sibling branch):** replaced the non-deterministic race test with deterministic TB07 barrier tests: `test_ac1_resume_commits_before_dispatch_decision` (resume commits before dispatch decision -> completed, launches==1) and `test_ac1_dispatch_decides_before_resume` (dispatch decides before resume -> held `threshold_pause_latched`, launches==0, then resume clears latch). Each cited assertion is reached in that test.
+- **AC01-2.f3 (attempt count inaccurate):** test now makes three actual mediated sender attempts (`attempted==3`), observes all three sender entries (`[req-1,req-2,req-3]`), confirms one independent sink arrival, two refusals, and propagates the cap exception so execution records `fanout_exceeded` (product limit unchanged).
+- **Focused negative control:** `TB15ExecutionReconciliationTest.test_unreachable_sibling_branch_reference_detected_by_trace` confirms an unreachable sibling-branch reference is not hit while a legitimate reached helper assertion is hit (deterministic, no general tracing framework).
+- Reachability diagnostic (external script, unchanged): `refs 447 missing 0` (run 79, ok). Focused review script: PASS.
 
 ## Residual / limits
 

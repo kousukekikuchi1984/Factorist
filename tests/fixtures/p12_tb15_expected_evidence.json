@@ -1560,18 +1560,36 @@
       "facets": [
         {
           "facet_id": "REM-23.f1",
-          "description": "Exercise missing, partial, empty and populated bindings at plan creation, amendment, replay and execution. Cover unsupported pinned reports and synthetic supported observations. Distinguish missing proof from substitution and never infer observations from requests.",
+          "description": "Omitted bindings at creation/amendment/replay/execution inherit the stored authority and execute as the completed-inherited case (synthetic supported/pinned selector path), not as inferred missing proof.",
           "allowed_test_ids": [
             "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits"
           ],
           "assertion_anchors": [
-            "self.assertEqual(attempt[\"launch_state\"], \"none\")",
-            "self.assertEqual(attempt[\"state\"], \"held\")",
-            "self.assertEqual(outcome[\"hold_reasons\"], [\"identity_proof_unsupported\", \"unsupported_provider_observation\"])"
+            "self.assertEqual(outcome[\"state\"], \"completed\", (name, outcome))",
+            "self.assertEqual(outcome[\"launches\"], 1)",
+            "self.assertEqual(self.fake.calls, before + 1)",
+            "self.assertEqual(outcome[\"receipt_status\"], \"completed\")"
           ],
           "coverage": "partial_offline",
-          "expected_observation": "Representative offline test test_binding_matrix_omitted_inherits asserts the cited lines for this criterion; this link alone proves only those asserted behaviors (see assertion_refs), so the position remains partial_offline.",
-          "residual_limit": "Partial offline evidence only via tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits: Covered offline. Sibling tests in test_refs and any live/external remainder are not proved by this single link."
+          "expected_observation": "test_binding_matrix_omitted_inherits executes the completed_inherited branch: outcome completed, launches==1, fake.calls incremented by 1, receipt_status completed and identity_evidence present.",
+          "residual_limit": "Partial offline evidence only: covers the omitted/inherited execution row via the actually executed completed_inherited branch. Empty/partial/populated/invalid creation rows and missing-proof-held cases are covered by sibling binding-matrix tests in test_refs; live provider observations remain unverified."
+        },
+        {
+          "facet_id": "REM-23.f2",
+          "description": "Partial bindings at execution hold with unsupported/missing identity proof; no launch, no internal send, and no missing proof is inferred.",
+          "allowed_test_ids": [
+            "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_partial"
+          ],
+          "assertion_anchors": [
+            "self.assertEqual(outcome[\"state\"], \"held\", (name, outcome))",
+            "self.assertEqual(outcome[\"hold_reasons\"], [\"identity_proof_unsupported\", \"unsupported_provider_observation\"])",
+            "self.assertEqual(outcome[\"launches\"], 0)",
+            "self.assertEqual(self.fake.calls, before)",
+            "self.assertEqual(attempt[\"launch_state\"], \"none\")"
+          ],
+          "coverage": "partial_offline",
+          "expected_observation": "test_binding_matrix_partial executes the held_unsupported branch: outcome held with identity_proof_unsupported/unsupported_provider_observation, launches/internal_calls/internal_sends 0, fake.calls unchanged, attempt held with launch_state none.",
+          "residual_limit": "Partial offline evidence only: covers the partial-binding held/missing-proof row via the actually executed held_unsupported branch. Omitted/empty/populated and creation-stage invalid cases remain in sibling binding-matrix tests; no live provider observations."
         }
       ]
     },
@@ -2190,19 +2208,22 @@
         },
         {
           "facet_id": "AC01-2.f3",
-          "description": "Mediated adapter attempts three sends under cap one; at most one send reaches the independent sink and the resulting held outcome is a failure, not success (a post-send hold alone does not pass).",
+          "description": "Mediated adapter configured for three send attempts actually attempts all three under cap one: the sender is entered for req-1, req-2 and req-3; req-1 is delivered, req-2 and req-3 are refused before delivery, and the cap exception is propagated so the outcome is held (not success).",
           "allowed_test_ids": [
             "tests.test_product_fanout_capability.FanoutCapabilityTest.test_mediated_adapter_caps_at_first_send_sink_sees_one"
           ],
           "assertion_anchors": [
             "self.assertEqual(outcome[\"state\"], \"held\", outcome)",
             "self.assertIn(\"fanout_exceeded\", outcome[\"hold_reasons\"])",
+            "self.assertEqual(fake.attempted, 3)",
+            "self.assertEqual(seen, [\"req-1\", \"req-2\", \"req-3\"])",
             "self.assertEqual(sink.count, 1)",
+            "self.assertEqual(fake.refused, 2)",
             "self.assertEqual(outcome[\"internal_calls\"], 1)"
           ],
           "coverage": "proved_offline",
-          "expected_observation": "Independent sink sees exactly 1 of 3 attempted sends and internal_calls==1, with outcome held/fanout_exceeded: cap-at-first-send is enforced and the outcome is recorded as failure; the one delivered send is not retroactively prevented.",
-          "residual_limit": "Offline mediated fake only; proves cap-at-first-send at the sender boundary. Does not prove live transport and does not claim a post-send hold prevents the already-delivered first send."
+          "expected_observation": "Three sender entries observed ([req-1, req-2, req-3]); independent sink sees exactly 1 arrival; adapter counted attempted==3 and refused==2; internal_calls==1; outcome held with fanout_exceeded. Cap is enforced at the sender boundary; the adapter did not relax the limit.",
+          "residual_limit": "Offline mediated fake only; proves three actual sender-entry attempts under cap one with one delivered arrival and two refused attempts. Does not prove live transport and does not claim a post-send hold prevents the already-delivered first send."
         }
       ]
     },
@@ -2625,18 +2646,34 @@
       "facets": [
         {
           "facet_id": "AC06-2.f1",
-          "description": "Use controlled separate-connection races for resume versus dispatch, new pause or overrun during preparation and authority expiry. Preserve the final serialized decision without holding a transaction across external work.",
+          "description": "Deterministic race ordering: resume commits before dispatch decision; resume clears latch and the serialized dispatch completes once (no stale latched block).",
           "allowed_test_ids": [
-            "tests.test_product_resume_dispatch.ResumeDispatchTest.test_resume_vs_dispatch_race_and_restart_preserve_decision"
+            "tests.test_product_tb07_dispatch_release_races.TB07DispatchReleaseRacesTest.test_ac1_resume_commits_before_dispatch_decision"
           ],
           "assertion_anchors": [
-            "self.assertEqual(kinds, {\"resume\", \"dispatch\"}, results)",
-            "self.assertEqual(dispatch[2], \"threshold_pause_latched\", results)",
-            "self.assertIn(\"threshold_pause_latched\", dispatch[2] or [], results)"
+            "self.assertEqual(box_resume[\"value\"][\"cleared\"], [WINDOW_KEY])",
+            "self.assertEqual(outcome[\"state\"], \"completed\", outcome)",
+            "self.assertEqual(outcome[\"launches\"], 1)"
           ],
           "coverage": "partial_offline",
-          "expected_observation": "Representative offline test test_resume_vs_dispatch_race_and_restart_preserve_decision asserts the cited lines for this criterion; this link alone proves only those asserted behaviors (see assertion_refs), so the position remains partial_offline.",
-          "residual_limit": "Partial offline evidence only via tests.test_product_resume_dispatch.ResumeDispatchTest.test_resume_vs_dispatch_race_and_restart_preserve_decision: Covered offline. Sibling tests in test_refs and any live/external remainder are not proved by this single link."
+          "expected_observation": "Resume commits before dispatch decision: resumed.cleared==[WINDOW_KEY], dispatch outcome completed with launches==1.",
+          "residual_limit": "Partial offline evidence only: covers the resume-before-dispatch ordering via deterministic barrier test. The opposite ordering is covered by AC06-2.f2; restart/reopen and other race surfaces remain in sibling tests."
+        },
+        {
+          "facet_id": "AC06-2.f2",
+          "description": "Deterministic race ordering: dispatch decides before resume; dispatch is held with threshold_pause_latched and no launch, then resume clears the latch after the decision.",
+          "allowed_test_ids": [
+            "tests.test_product_tb07_dispatch_release_races.TB07DispatchReleaseRacesTest.test_ac1_dispatch_decides_before_resume"
+          ],
+          "assertion_anchors": [
+            "self.assertEqual(outcome[\"state\"], \"held\", outcome)",
+            "self.assertIn(\"threshold_pause_latched\", outcome[\"hold_reasons\"])",
+            "self.assertEqual(outcome[\"launches\"], 0)",
+            "self.assertEqual(resumed[\"cleared\"], [WINDOW_KEY])"
+          ],
+          "coverage": "partial_offline",
+          "expected_observation": "Dispatch decides before resume: outcome held with threshold_pause_latched and launches==0; subsequent resume clears [WINDOW_KEY].",
+          "residual_limit": "Partial offline evidence only: covers the dispatch-before-resume ordering via deterministic barrier test. The opposite ordering is covered by AC06-2.f1; restart/reopen and other race surfaces remain in sibling tests."
         }
       ]
     },
@@ -2743,18 +2780,35 @@
       "facets": [
         {
           "facet_id": "AC07-1.f1",
-          "description": "Build a table-driven test of missing, empty, partial and complete bindings at creation, amendment, replay and execution. Identify the protected authority and expected decision for each cell. Test invalid states at the earliest reachable boundary and document unreachable cells.",
+          "description": "Binding-matrix execution row (omitted bindings) follows the inherited-authority path: stored authority preserved and execution completes once.",
           "allowed_test_ids": [
             "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits"
           ],
           "assertion_anchors": [
-            "self.assertEqual(attempt[\"state\"], \"held\")",
-            "self.assertEqual(outcome[\"state\"], \"held\", (name, outcome))",
+            "self.assertEqual(self._stored_authority(plan_id), expected_stored)",
+            "self.assertEqual(outcome[\"state\"], \"completed\", (name, outcome))",
+            "self.assertEqual(outcome[\"launches\"], 1)",
             "self.assertEqual(attempt[\"state\"], \"completed\")"
           ],
           "coverage": "partial_offline",
-          "expected_observation": "Representative offline test test_binding_matrix_omitted_inherits asserts the cited lines for this criterion; this link alone proves only those asserted behaviors (see assertion_refs), so the position remains partial_offline.",
-          "residual_limit": "Partial offline evidence only via tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_omitted_inherits: Covered offline (D4). Sibling tests in test_refs and any live/external remainder are not proved by this single link."
+          "expected_observation": "test_binding_matrix_omitted_inherits executes the completed_inherited branch: stored authority equals expected/inherited and execution completes with launches==1 and receipt_status completed.",
+          "residual_limit": "Partial offline evidence only: proves the omitted-row inherited execution path actually executed by this test. Missing/empty/partial/complete creation-amendment-replay and held rows are covered by sibling tests in the same module; D4 live observations remain blocked."
+        },
+        {
+          "facet_id": "AC07-1.f2",
+          "description": "Binding-matrix execution row (partial bindings) holds for unsupported/missing identity proof with no launch and no inferred proof.",
+          "allowed_test_ids": [
+            "tests.test_product_observation_policy_matrix.ObservationPolicyMatrixTest.test_binding_matrix_partial"
+          ],
+          "assertion_anchors": [
+            "self.assertEqual(outcome[\"state\"], \"held\", (name, outcome))",
+            "self.assertEqual(outcome[\"hold_reasons\"], [\"identity_proof_unsupported\", \"unsupported_provider_observation\"])",
+            "self.assertEqual(outcome[\"launches\"], 0)",
+            "self.assertEqual(attempt[\"state\"], \"held\")"
+          ],
+          "coverage": "partial_offline",
+          "expected_observation": "test_binding_matrix_partial executes the held_unsupported branch: outcome held with identity_proof_unsupported/unsupported_provider_observation, launches==0, attempt held.",
+          "residual_limit": "Partial offline evidence only: proves the partial-row held_unsupported path actually executed by this test. Other matrix rows and evaluator cases remain in sibling tests; D4 remains blocked."
         }
       ]
     },
