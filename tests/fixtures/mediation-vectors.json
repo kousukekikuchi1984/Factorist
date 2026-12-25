@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "description": "P12-MD01 target-behavior vectors for the offline mediation contract (docs/mediation-contract.md). Expected counts/states are authored independently of the product implementation; the harness oracle in tests/test_product_mediation_md01.py encodes the target contract and product probes are labeled separately as observed behavior. Counts are distinct: submitted, allocated (durable slot), started (send-start marker), sink_returned, arrived (independent endpoint), billed (reconciled from arrivals only), refused. Slot numbers are 1-based: slot 100 is the last eligible slot under cap 100; a 101st allocation is refused.",
+  "vectors": [
+    {
+      "id": "MD01-V1-normal",
+      "title": "Normal mediated lifecycle: submit, allocate, send-start, sink return, independent arrival, reconcile/bill",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "sender_return", "id": "r1", "arrived": true},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 1, "allocated": 1, "started": 1, "sink_returned": 1, "arrived": 1, "billed": 1, "refused": 0, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 99},
+        "states": {"r1": "billed"},
+        "refusals": []
+      }
+    },
+    {
+      "id": "MD01-V2-slot100-101",
+      "title": "Slot 100 remains eligible under cap 100; slot 101 is refused cap_exhausted",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit_many", "prefix": "r", "count": 100},
+        {"op": "submit", "id": "r101"},
+        {"op": "begin_send", "id": "r100"},
+        {"op": "sender_return", "id": "r100", "arrived": true},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 100, "allocated": 100, "started": 1, "sink_returned": 1, "arrived": 1, "billed": 1, "refused": 1, "warnings": 1, "unknown_exposure": 0, "remaining_cap": 0},
+        "states": {"r100": "billed", "r1": "allocated"},
+        "refusals": ["cap_exhausted"]
+      }
+    },
+    {
+      "id": "MD01-V3-warning-threshold",
+      "title": "Warning threshold reached at allocation 80 without refusing allocation",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit_many", "prefix": "w", "count": 80}
+      ],
+      "expected": {
+        "counts": {"submitted": 80, "allocated": 80, "started": 0, "sink_returned": 0, "arrived": 0, "billed": 0, "refused": 0, "warnings": 1, "unknown_exposure": 0, "remaining_cap": 20},
+        "states": {"w80": "allocated"},
+        "refusals": []
+      }
+    },
+    {
+      "id": "MD01-V4-duplicate-and-permit-reuse",
+      "title": "Duplicate submission refused; second in-flight refused; send permit is single-use",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "submit", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "sender_return", "id": "r1", "arrived": true},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "submit", "id": "r2"},
+        {"op": "begin_send", "id": "r2"},
+        {"op": "sender_return", "id": "r2", "arrived": false},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 2, "allocated": 2, "started": 2, "sink_returned": 2, "arrived": 1, "billed": 1, "refused": 3, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 98},
+        "states": {"r1": "billed", "r2": "returned_no_arrival"},
+        "refusals": ["duplicate", "in_flight_active", "permit_consumed"]
+      }
+    },
+    {
+      "id": "MD01-V5-stop-and-resume",
+      "title": "Independent stop refuses send-start; resume with wrong digest refused; resume starts no work",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "stop", "reason": "product_pause"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "resume", "policy_digest": "pd-wrong"},
+        {"op": "resume", "policy_digest": "pd1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "sender_return", "id": "r1", "arrived": true},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 1, "allocated": 1, "started": 1, "sink_returned": 1, "arrived": 1, "billed": 1, "refused": 2, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 99},
+        "states": {"r1": "billed"},
+        "refusals": ["stop_active", "authority_drift"]
+      }
+    },
+    {
+      "id": "MD01-V6-authority-drift",
+      "title": "Authority/policy drift after allocation refuses send-start before the marker",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "drift", "policy_digest": "pd2"},
+        {"op": "begin_send", "id": "r1"}
+      ],
+      "expected": {
+        "counts": {"submitted": 1, "allocated": 1, "started": 0, "sink_returned": 0, "arrived": 0, "billed": 0, "refused": 1, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 99},
+        "states": {"r1": "allocated"},
+        "refusals": ["authority_drift"]
+      }
+    },
+    {
+      "id": "MD01-V7-ambiguous-crash",
+      "title": "Crash after send-start marker preserves unknown exposure; permit cannot be reused; billing counts arrivals only",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "crash", "id": "r1"},
+        {"op": "submit", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "submit", "id": "r2"},
+        {"op": "begin_send", "id": "r2"},
+        {"op": "sender_return", "id": "r2", "arrived": true},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 2, "allocated": 2, "started": 2, "sink_returned": 1, "arrived": 1, "billed": 1, "refused": 2, "warnings": 0, "unknown_exposure": 1, "remaining_cap": 98},
+        "states": {"r1": "ambiguous", "r2": "billed"},
+        "refusals": ["duplicate", "permit_consumed"]
+      }
+    },
+    {
+      "id": "MD01-V8-adapter-claim-cannot-manufacture-arrival",
+      "title": "Adapter claimed arrivals do not create independent arrivals or billing",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 5000},
+        {"op": "submit", "id": "r1"},
+        {"op": "begin_send", "id": "r1"},
+        {"op": "adapter_claim", "id": "r1", "claimed_arrivals": 5},
+        {"op": "sender_return", "id": "r1", "arrived": false},
+        {"op": "reconcile"}
+      ],
+      "expected": {
+        "counts": {"submitted": 1, "allocated": 1, "started": 1, "sink_returned": 1, "arrived": 0, "billed": 0, "refused": 0, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 99},
+        "states": {"r1": "returned_no_arrival"},
+        "refusals": []
+      }
+    },
+    {
+      "id": "MD01-V9-expiry",
+      "title": "Expired generation refuses new submissions and send-starts",
+      "events": [
+        {"op": "open", "cap": 100, "warning_threshold": 80, "policy_digest": "pd1", "expires_at": 1100},
+        {"op": "submit", "id": "r1"},
+        {"op": "advance_clock", "to": 1101},
+        {"op": "submit", "id": "r2"},
+        {"op": "begin_send", "id": "r1"}
+      ],
+      "expected": {
+        "counts": {"submitted": 1, "allocated": 1, "started": 0, "sink_returned": 0, "arrived": 0, "billed": 0, "refused": 2, "warnings": 0, "unknown_exposure": 0, "remaining_cap": 99},
+        "states": {"r1": "allocated"},
+        "refusals": ["expired", "expired"]
+      }
+    }
+  ]
+}
