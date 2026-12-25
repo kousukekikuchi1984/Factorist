@@ -245,6 +245,321 @@ def run_case_strict(cls, method_name: str):
     return result
 
 
+def run_cases_strict(cls, method_names):
+    """Run several methods of one class as one suite (fixtures run once).
+
+    Requires exactly one executed run per named method and no
+    failures, errors, skips, expected failures or unexpected
+    successes. Returns the TestResult on success.
+    """
+    suite = unittest.TestSuite([cls(name) for name in method_names])
+    result = unittest.TestResult()
+    suite.run(result)
+    problems = []
+    if result.testsRun != len(method_names):
+        problems.append(f"testsRun={result.testsRun} (expected {len(method_names)})")
+    for label, items in [
+        ("failures", result.failures),
+        ("errors", result.errors),
+        ("skipped", result.skipped),
+        ("expectedFailures", result.expectedFailures),
+        ("unexpectedSuccesses", result.unexpectedSuccesses),
+    ]:
+        if items:
+            problems.append(f"{label}={len(items)}: {[str(t) for t, _ in items]}")
+    if problems or not result.wasSuccessful():
+        raise RuntimeError(
+            f"strict group run failed for {cls.__name__}: {problems or 'not successful'}"
+        )
+    return result
+
+
+def _normalize_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
+_CLASS_SOURCE_CACHE: dict[str, str] = {}
+
+
+def resolve_test_class(test_id: str):
+    """Return (cls, method_name) for a discoverable test ID, else (None, None)."""
+    ok, method_obj = discover_test_id(test_id)
+    if not ok:
+        return None, None
+    parts = test_id.split(".")
+    if len(parts) < 3:
+        return None, None
+    mod_name = ".".join(parts[:-2])
+    cls_name, method_name = parts[-2], parts[-1]
+    try:
+        mod = importlib.import_module(mod_name)
+    except Exception:
+        return None, None
+    cls = getattr(mod, cls_name, None)
+    if cls is None or not isinstance(cls, type):
+        return None, None
+    return cls, method_name
+
+
+def test_class_source_normalized(test_id: str) -> str:
+    """Normalized source text of the class defining a test ID (cached)."""
+    key = ".".join(test_id.split(".")[:-1])
+    if key in _CLASS_SOURCE_CACHE:
+        return _CLASS_SOURCE_CACHE[key]
+    cls, _ = resolve_test_class(test_id)
+    if cls is None:
+        _CLASS_SOURCE_CACHE[key] = ""
+        return ""
+    try:
+        import inspect
+
+        source = inspect.getsource(cls)
+    except (OSError, TypeError):
+        source = ""
+    normalized = _normalize_ws(source)
+    _CLASS_SOURCE_CACHE[key] = normalized
+    return normalized
+
+
+TB15_EVIDENCE_FIELDS = {
+    "facet_id",
+    "test_id",
+    "subclaim",
+    "expected_observation",
+    "assertion_refs",
+    "coverage",
+    "residual_limit",
+    "observed_result",
+    "execution",
+}
+TB15_EXECUTION_FIELDS = {
+    "status",
+    "tests_run",
+    "failures",
+    "errors",
+    "skipped",
+    "expected_failures",
+    "unexpected_successes",
+}
+TB15_COVERAGES = {"proved_offline", "partial_offline"}
+TB15_STRICT_EXECUTION_PASSED = {
+    "status": "passed",
+    "tests_run": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "expected_failures": 0,
+    "unexpected_successes": 0,
+}
+
+
+def tb15_execution_is_strict_pass(execution) -> bool:
+    """True only for the strict one-run, no-skip/no-xfail/no-error pass shape."""
+    if not isinstance(execution, dict) or set(execution.keys()) != TB15_EXECUTION_FIELDS:
+        return False
+    for k in TB15_EXECUTION_FIELDS - {"status"}:
+        v = execution.get(k)
+        if not isinstance(v, int) or isinstance(v, bool):
+            return False
+    return execution == TB15_STRICT_EXECUTION_PASSED
+
+
+def format_tb15_observed_result(facet_id, test_id, coverage, assertion_refs, execution):
+    """Deterministic observed_result derived only from validated structured fields.
+
+    The text is a display form of the structured execution record; it is
+    never a substitute for the execution itself. The validator recomputes
+    this value and requires the persisted string to match exactly.
+    """
+    refs = "; ".join(_normalize_ws(r) for r in assertion_refs)
+    if execution == TB15_STRICT_EXECUTION_PASSED:
+        status = "passed (1 run, no skips/failures/errors)"
+        outcome = "is recorded from that execution, not from this text alone"
+    else:
+        def _count(name):
+            v = execution.get(name)
+            return v if isinstance(v, int) and not isinstance(v, bool) else "?"
+        status = (
+            f"NOT COUNTED AS EXECUTION (status={execution.get('status')!r}, "
+            f"runs={_count('tests_run')}, failures={_count('failures')}, errors={_count('errors')}, "
+            f"skipped={_count('skipped')}, expected_failures={_count('expected_failures')}, "
+            f"unexpected_successes={_count('unexpected_successes')})"
+        )
+        outcome = "must not be counted as passed execution"
+    return (
+        f"[{facet_id}] Strict offline execution of {test_id} {status}; "
+        f"the mapped test asserts: {refs} -- facet coverage {coverage} {outcome}."
+    )
+
+
+def validate_tb15_evidence(index_data, expected_data, source_data=None) -> list[str]:
+    """Validate the TB15 evidence index against independent expectations.
+
+    The expected fixture (`p12_tb15_expected_evidence.json`) is authored
+    from the original source criteria and the actual assertions in the
+    mapped tests. This is the single validation entry point used for
+    the committed index: every required facet must be present, each
+    evidence item must name a facet-allowed discoverable test, its
+    cited assertion anchors must occur in that test class's source,
+    its claim fields must match the expected facet exactly, and its
+    execution claim must have the strict passed shape (reconciled
+    against real runs by the TB15 execution test). Cross-position
+    reuse of a test method remains allowed; reuse within a position
+    is allowed only across distinct facets.
+    """
+    problems: list[str] = []
+    expected_positions = expected_data.get("positions", [])
+    index_positions = index_data.get("positions", [])
+    if source_data is not None:
+        source_ids = [p["position"] for p in source_data.get("positions", [])]
+        if [p.get("position") for p in expected_positions] != source_ids:
+            problems.append("expected_fixture_position_order!=source_order")
+    if [p.get("position") for p in index_positions] != [
+        p.get("position") for p in expected_positions
+    ]:
+        problems.append("index_position_order!=expected_order")
+        return problems
+
+    expected_by_pos = {p["position"]: p for p in expected_positions}
+    seen_observed: dict[str, str] = {}
+    seen_facets: set[str] = set()
+    for pos in index_positions:
+        pos_id = pos["position"]
+        exp_pos = expected_by_pos[pos_id]
+        facets = exp_pos.get("facets", [])
+        if not facets:
+            problems.append(f"{pos_id}: expected fixture has no facets")
+            continue
+        exp_by_facet = {}
+        for facet in facets:
+            fid = facet.get("facet_id", "")
+            if fid in seen_facets:
+                problems.append(f"{fid}: duplicate facet in expected fixture")
+            seen_facets.add(fid)
+            exp_by_facet[fid] = facet
+            if facet.get("coverage") not in TB15_COVERAGES:
+                problems.append(f"{fid}: bad expected coverage {facet.get('coverage')!r}")
+            if not facet.get("allowed_test_ids"):
+                problems.append(f"{fid}: expected fixture has no allowed_test_ids")
+            if not facet.get("assertion_anchors"):
+                problems.append(f"{fid}: expected fixture has no assertion_anchors")
+        evidence = pos.get("evidence")
+        if not isinstance(evidence, list) or not evidence:
+            problems.append(f"{pos_id}: missing_or_empty_evidence")
+            continue
+        ev_facets = [ev.get("facet_id") if isinstance(ev, dict) else None for ev in evidence]
+        if ev_facets != [f["facet_id"] for f in facets]:
+            problems.append(
+                f"{pos_id}: facet_coverage_mismatch expected={[f['facet_id'] for f in facets]} actual={ev_facets}"
+            )
+        for ev in evidence:
+            if not isinstance(ev, dict):
+                problems.append(f"{pos_id}: evidence item is not an object")
+                continue
+            fid = ev.get("facet_id", "?")
+            facet = exp_by_facet.get(fid)
+            if facet is None:
+                problems.append(f"{pos_id}/{fid}: unknown_facet")
+                continue
+            if set(ev.keys()) != TB15_EVIDENCE_FIELDS:
+                problems.append(
+                    f"{fid}: evidence_fields_mismatch extra={sorted(set(ev.keys()) - TB15_EVIDENCE_FIELDS)} missing={sorted(TB15_EVIDENCE_FIELDS - set(ev.keys()))}"
+                )
+                continue
+            for field in ["test_id", "subclaim", "expected_observation", "coverage", "residual_limit", "observed_result"]:
+                if not isinstance(ev[field], str) or not ev[field].strip():
+                    problems.append(f"{fid}: bad_field:{field}")
+            if ev.get("subclaim") != facet.get("description"):
+                problems.append(f"{fid}: subclaim!=expected_facet_description")
+            if ev.get("expected_observation") != facet.get("expected_observation"):
+                problems.append(f"{fid}: expected_observation!=expected_facet")
+            if ev.get("coverage") != facet.get("coverage"):
+                problems.append(f"{fid}: coverage!=expected_facet")
+            if ev.get("residual_limit") != facet.get("residual_limit"):
+                problems.append(f"{fid}: residual_limit!=expected_facet")
+            tid = ev.get("test_id", "")
+            ok, reason = discover_test_id(tid)
+            if not ok:
+                problems.append(f"{fid}: test_id not discoverable: {reason}")
+                continue
+            if tid not in facet.get("allowed_test_ids", []):
+                problems.append(f"{fid}: test_id not allowed for facet: {tid}")
+            refs = ev.get("assertion_refs")
+            expected_anchors = facet.get("assertion_anchors", [])
+            norm_expected = [
+                _normalize_ws(a) for a in expected_anchors if isinstance(a, str) and a.strip()
+            ]
+            if not isinstance(refs, list) or not refs:
+                problems.append(f"{fid}: assertion_refs empty")
+                refs = []
+            norm_refs = []
+            for ref in refs:
+                if not isinstance(ref, str) or not ref.strip():
+                    problems.append(f"{fid}: blank assertion_ref")
+                    continue
+                norm_refs.append(_normalize_ws(ref))
+            if len(norm_refs) != len(set(norm_refs)):
+                problems.append(
+                    f"{fid}: duplicate assertion_refs after normalization: {norm_refs!r}"
+                )
+            missing = [a for a in norm_expected if a not in norm_refs]
+            unexpected = [r for r in norm_refs if r not in norm_expected]
+            if missing or unexpected or norm_refs != norm_expected:
+                if missing:
+                    problems.append(f"{fid}: missing required assertion_refs: {missing!r}")
+                if unexpected:
+                    problems.append(f"{fid}: unexpected assertion_refs: {unexpected!r}")
+                if not missing and not unexpected and norm_refs != norm_expected:
+                    problems.append(
+                        f"{fid}: assertion_refs order/identity mismatch expected={norm_expected!r} actual={norm_refs!r}"
+                    )
+            class_src = test_class_source_normalized(tid)
+            for ref in norm_refs:
+                if ref not in class_src:
+                    problems.append(
+                        f"{fid}: assertion_ref not in mapped test class source: {ref[:80]}"
+                    )
+
+            execution = ev.get("execution")
+            if not isinstance(execution, dict) or set(execution.keys()) != TB15_EXECUTION_FIELDS:
+                problems.append(f"{fid}: execution_fields_mismatch")
+                execution = {}
+            else:
+                bad_shape = []
+                for k in TB15_EXECUTION_FIELDS - {"status"}:
+                    v = execution.get(k)
+                    if not isinstance(v, int) or isinstance(v, bool):
+                        bad_shape.append(k)
+                if not isinstance(execution.get("status"), str) or bad_shape:
+                    problems.append(
+                        f"{fid}: execution claim has invalid field types: status/type issues {bad_shape!r}"
+                    )
+                elif not tb15_execution_is_strict_pass(execution):
+                    problems.append(f"{fid}: execution claim is not the strict passed shape: {execution}")
+
+            observed = ev.get("observed_result", "")
+            if not isinstance(observed, str) or not observed.strip():
+                problems.append(f"{fid}: bad_field:observed_result")
+            else:
+                expected_observed = format_tb15_observed_result(
+                    fid, tid, ev.get("coverage", ""), refs, execution
+                )
+                if observed != expected_observed:
+                    problems.append(
+                        f"{fid}: observed_result does not match deterministic execution/identity format"
+                    )
+                if observed in seen_observed:
+                    problems.append(f"{fid}: observed_result duplicates {seen_observed[observed]}")
+                else:
+                    seen_observed[observed] = fid
+        if evidence and isinstance(evidence[0], dict):
+            if pos.get("test_id") != evidence[0].get("test_id"):
+                problems.append(f"{pos_id}: compat test_id!=first evidence")
+            if pos.get("expected_observation") != evidence[0].get("expected_observation"):
+                problems.append(f"{pos_id}: compat expected_observation!=first evidence")
+    return problems
+
+
 def is_test_method(obj) -> bool:
     return callable(obj)
 

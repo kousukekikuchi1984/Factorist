@@ -338,9 +338,37 @@ class TB12AuditStructuralTest(unittest.TestCase):
             self.assertTrue(has_code or has_artifact, (p["position"], "missing code_refs/non_code_artifact"))
             if has_code:
                 self.assertTrue(all(isinstance(x, str) and x.strip() for x in p["code_refs"]), p["position"])
-            ok, obj = discover_test_id(p["test_id"])
-            self.assertTrue(ok, f"{p['position']}: {obj}")
-            self.assertTrue(callable(obj))
+
+            # TB15 (schema v3): one or more facet evidence items per
+            # position. The same test may prove distinct facets of one
+            # position; duplicate facets (or a duplicate facet+test
+            # pair) within a position are rejected here, and full
+            # facet/allowed-test/assertion validation lives in
+            # tb_audit.validate_tb15_evidence (exercised by TB15 tests).
+            evidence = p.get("evidence")
+            self.assertIsInstance(evidence, list, (p["position"], "evidence must be list"))
+            self.assertGreaterEqual(len(evidence), 1, (p["position"], "evidence empty"))
+            seen_facets = []
+            seen_pairs = []
+            for i, ev in enumerate(evidence):
+                self.assertIsInstance(ev, dict, (p["position"], i))
+                for ef in ["facet_id", "test_id", "subclaim", "expected_observation", "coverage", "residual_limit", "observed_result"]:
+                    self.assertIn(ef, ev, (p["position"], i, ef))
+                    self.assertTrue(isinstance(ev[ef], str) and ev[ef].strip(), (p["position"], i, ef))
+                self.assertIn("assertion_refs", ev, (p["position"], i))
+                self.assertIsInstance(ev["assertion_refs"], list, (p["position"], i))
+                self.assertTrue(ev["assertion_refs"], (p["position"], i))
+                self.assertIn("execution", ev, (p["position"], i))
+                ok, obj = discover_test_id(ev["test_id"])
+                self.assertTrue(ok, f"{p['position']} evidence[{i}]: {obj}")
+                self.assertTrue(callable(obj))
+                seen_facets.append(ev["facet_id"])
+                seen_pairs.append((ev["facet_id"], ev["test_id"]))
+            self.assertEqual(len(seen_facets), len(set(seen_facets)), (p["position"], "duplicate facet within position"))
+            self.assertEqual(len(seen_pairs), len(set(seen_pairs)), (p["position"], "duplicate facet/test pair"))
+            # compat field must match first evidence item
+            self.assertEqual(p["test_id"], evidence[0]["test_id"], (p["position"], "compat test_id"))
+            self.assertEqual(p["expected_observation"], evidence[0]["expected_observation"], (p["position"], "compat expected_observation"))
 
     def test_audit_index_rejects_missing_duplicate_shadowed_and_nonexistent_method(self):
         # duplicate
