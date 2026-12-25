@@ -46,7 +46,7 @@ accounts, or credentials.
 | `endpoint_crossing` | Independent endpoint (harness/host-owned) | matching started request still in flight | Records an independent arrival for that request. This is the **only** arrival-recording path; a sender return never implies it | `not_in_flight` (harness invariant) |
 | `sender_return` | Host sender | in-flight identity, exceptions from the endpoint call | Records sink return separately from arrival; never infers arrival or zero exposure; clears in-flight | `not_in_flight` (harness invariant) |
 | `billing_fact` | Independent synthetic billing source (host resolver) | request identity, billing id | Records a separate billing fact for later identity join; duplicate billing ids are refused. A fact alone bills nothing | `duplicate_billing_fact` |
-| `reconcile` | Host (independent observation) | independent endpoint arrivals, durable started/returned markers, billing facts joined by request identity | Bills only arrivals with a matching unconsumed billing fact; arrival without a fact is `billing_missing`, a fact without arrival is `billing_without_arrival`. Ambiguous started-but-unreturned exposure remains unknown, never zero, and blocks further allocation/start/resume | `billing_missing`, `billing_without_arrival`, `duplicate_billing_fact`, `outcome_unknown`; never auto-resend |
+| `reconcile` | Host (independent observation) | independent endpoint arrivals, durable started/returned markers, billing facts joined by request identity | Bills only arrivals with a matching unconsumed billing fact, and binds settlement to `(request, arrival)` exactly once: a second fact or reconcile replay (explicit or bulk) is held as `duplicate_settlement` with the extra fact preserved unconsumed as conflicting evidence. Arrival without a fact is `billing_missing`, a fact without arrival is `billing_without_arrival`. Ambiguous started-but-unreturned exposure remains unknown, never zero, and blocks further allocation/start/resume | `billing_missing`, `billing_without_arrival`, `duplicate_billing_fact`, `duplicate_settlement`, `outcome_unknown`; never auto-resend |
 
 Rules that hold across all operations:
 
@@ -65,6 +65,12 @@ Rules that hold across all operations:
   its spent permit; there is no implicit replay. Billing an
   independently confirmed arrival does not clear return
   ambiguity.
+- A sender return without an independent endpoint crossing
+  leaves delivery **unresolved** (`unresolved_delivery`): the
+  slot is retained and later submit/begin/resume are refused
+  until the endpoint independently confirms the crossing
+  (delayed confirmation resolves it; the return itself never
+  does, and never proves non-delivery either).
 - Authority drift is checked at `submit` (before any slot is
   consumed) and again at `begin_send`. Expiry is exclusive:
   `now >= expires_at` refuses both submission and send-start;
@@ -88,9 +94,10 @@ These counts are never conflated:
 | `started` | Send-start markers persisted (permit consumed) | Host marker |
 | `sink_returned` | Sender invocation returned (with or without exception observed by host) | Host sender wrapper |
 | `arrived` | Independently recorded endpoint arrivals (`endpoint_crossing` for the matching started request) | Independent endpoint/oracle only; never the sender return or an adapter claim |
-| `billed` | Reconciled/settled counts: arrivals joined to a matching billing fact by request identity | Host reconciliation over endpoint records + independent billing facts; arrival alone never bills |
+| `billed` | Reconciled/settled counts: arrivals joined to a matching billing fact by request identity, at most once per arrival | Host reconciliation over endpoint records + independent billing facts; arrival alone never bills; a second fact/replay is `duplicate_settlement` |
 | `refused` | Attempts refused before send-start (or sender-boundary cap refusals counted separately by the harness) | Host refusal records with durable reasons |
 | `unknown_exposure` | `started - sink_returned` (ambiguous in-flight/crashed sends). While > 0 from a crash, allocation/start/resume are blocked | Host markers; never inferred as zero from a return alone |
+| `unresolved_delivery` | Requests that returned without an independent endpoint crossing. A return alone cannot prove non-delivery, so delivery stays unresolved (distinct from `unknown_exposure`) and blocks allocation/start/resume until an independent endpoint confirmation (`endpoint_crossing`, possibly delayed) resolves it | Endpoint records; the slot is retained while unresolved |
 
 Slot rule (target and allowance-observed): slots are 1-based.
 Under cap 100, slot 100 remains eligible unless another stop
@@ -140,8 +147,8 @@ Authority: `policy_revision_mismatch` / `authority_drift`,
 `allowance_resume_reason_missing`.
 Harness/target: `not_open`, `already_open`, `duplicate`,
 `unknown_request`, `in_flight_active`, `permit_consumed`,
-`unresolved_exposure`, `unknown_stop`, `billing_missing`,
-`billing_without_arrival`, `duplicate_billing_fact`,
+`unresolved_exposure`, `unresolved_delivery`, `unknown_stop`, `billing_missing`,
+`billing_without_arrival`, `duplicate_billing_fact`, `duplicate_settlement`,
 `expired`, `not_in_flight`.
 Outcome: `outcome_unknown` (ambiguous), never auto-resend.
 
@@ -154,14 +161,23 @@ slot 100/101, warning threshold, duplicate + permit reuse,
 distinct-stop resume, authority drift at submit and begin_send,
 ambiguous crash blocking all downstream work, adapter-claim
 cannot manufacture arrival, exclusive-boundary expiry,
-arrival-then-crash without return, return without arrival,
-delayed billing (positive), duplicate billing fact, and
-wrong-request billing. Each vector asserts exact counts, states,
+arrival-then-crash without return, return without arrival
+(blocking unresolved delivery), delayed billing (positive),
+duplicate billing fact, wrong-request billing, double-settlement
+held (second fact and explicit+bulk replay), two facts before
+settlement, and delayed-crossing resolution of return-only
+unresolved delivery (positive control) — 17 scenarios. Each vector asserts exact counts, states,
 refusal sequences, and intermediate checkpoints. A mandatory
-vector-set test in the same module pins the scenario IDs and
-required events independently of the editable fixture (including
-the original nine scenarios), so deleting or duplicating a
-scenario fails CI.
+vector-set test in the same module pins the scenario IDs,
+required events with ordered distinct-occurrence counts (e.g.
+V4's duplicate submit, in-flight attempt, and post-return
+permit-reuse attempt are three separate ordered occurrences),
+and critical pinned outcomes (counts + refusal sequences)
+independently of the editable fixture, including the original
+nine scenarios; a mutation test proves the reduced V4 reuse case
+(delete post-return begin_send, decrement refused, drop
+`permit_consumed`) is rejected. Deleting, duplicating, or
+gutting a mandatory scenario therefore fails CI.
 
 Product probes in the same module are labeled OBSERVED PRODUCT
 BEHAVIOR and exercise current surfaces: mediated cap with three

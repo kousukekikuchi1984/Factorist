@@ -111,11 +111,17 @@ class MediationOracle:
     def _drifted(self):
         return self.current_policy_digest != self.generation["policy_digest"]
 
+    def _unresolved_reason(self):
+        # Crash-type ambiguity (started, not returned) outranks
+        # return-only delivery ambiguity (returned, never confirmed).
+        if any(r["state"] == "ambiguous" or r.get("unresolved_return") for r in self.requests.values()):
+            return "unresolved_exposure"
+        if any(r.get("delivery_unresolved") for r in self.requests.values()):
+            return "unresolved_delivery"
+        return None
+
     def _has_unresolved(self):
-        return any(
-            r["state"] == "ambiguous" or r.get("unresolved_return")
-            for r in self.requests.values()
-        )
+        return self._unresolved_reason() is not None
 
     def apply(self, ev):
         op = ev["op"]
@@ -137,8 +143,8 @@ class MediationOracle:
                 self._refuse("not_open")
             elif rid in self.requests:
                 self._refuse("duplicate")
-            elif self._has_unresolved():
-                self._refuse("unresolved_exposure")
+            elif self._unresolved_reason() is not None:
+                self._refuse(self._unresolved_reason())
             elif self.stops:
                 self._refuse("stop_active")
             elif self._expired():
@@ -152,6 +158,7 @@ class MediationOracle:
                     "state": "allocated", "slot": self.counts["allocated"] + 1,
                     "permit_consumed": False, "arrived": False,
                     "returned": False, "unresolved_return": False,
+                    "delivery_unresolved": False, "billed_flag": False,
                 }
                 self.counts["submitted"] += 1
                 self.counts["allocated"] += 1
@@ -168,8 +175,8 @@ class MediationOracle:
                 self._refuse("permit_consumed")
             elif self.in_flight is not None:
                 self._refuse("in_flight_active")
-            elif self._has_unresolved():
-                self._refuse("unresolved_exposure")
+            elif self._unresolved_reason() is not None:
+                self._refuse(self._unresolved_reason())
             elif self.stops:
                 self._refuse("stop_active")
             elif self._expired():
@@ -183,12 +190,16 @@ class MediationOracle:
                 self.in_flight = rid
         elif op == "endpoint_crossing":
             rid = ev["id"]
-            if self.in_flight != rid:
-                raise AssertionError(f"endpoint_crossing without matching started in-flight: {rid}")
+            req = self.requests.get(rid)
+            if req is None or not req["permit_consumed"] or req["arrived"]:
+                raise AssertionError(f"endpoint_crossing without matching started request: {rid}")
+            if self.in_flight != rid and not req["returned"]:
+                raise AssertionError(f"endpoint_crossing without started in-flight/returned request: {rid}")
             self.endpoint.receive(rid)
             self.counts["arrived"] = self.endpoint.count
-            self.requests[rid]["arrived"] = True
-            self.requests[rid]["state"] = "arrived"
+            req["arrived"] = True
+            req["delivery_unresolved"] = False
+            req["state"] = "arrived"
         elif op == "sender_return":
             rid = ev["id"]
             if self.in_flight != rid:
@@ -197,6 +208,7 @@ class MediationOracle:
             self.requests[rid]["returned"] = True
             if not self.requests[rid]["arrived"]:
                 self.requests[rid]["state"] = "returned_no_arrival"
+                self.requests[rid]["delivery_unresolved"] = True
             self.in_flight = None
         elif op == "adapter_claim":
             # Claims are recorded nowhere in counts/endpoint/billing by design.
@@ -217,8 +229,8 @@ class MediationOracle:
         elif op == "stop":
             self.stops.add(ev.get("reason", "stop"))
         elif op == "resume":
-            if self._has_unresolved():
-                self._refuse("unresolved_exposure")
+            if self._unresolved_reason() is not None:
+                self._refuse(self._unresolved_reason())
             elif ev["policy_digest"] != self.current_policy_digest:
                 self._refuse("authority_drift")
             elif ev.get("clears") not in self.stops:
@@ -234,9 +246,7 @@ class MediationOracle:
                 self._reconcile_one(ev["id"])
             else:
                 for rid in list(self.requests):
-                    if self.requests[rid]["arrived"] and self.requests[rid]["state"] in (
-                        "arrived", "arrived_no_return",
-                    ):
+                    if self.requests[rid]["arrived"]:
                         self._reconcile_one(rid)
         else:
             raise AssertionError(f"unknown oracle op {op}")
@@ -245,6 +255,13 @@ class MediationOracle:
         req = self.requests.get(rid)
         if req is None:
             self._refuse("unknown_request")
+            return
+        if req.get("billed_flag"):
+            # Settlement is bound to (request, arrival): a second fact
+            # or replay can never settle the same arrival twice. Any
+            # extra fact remains preserved unconsumed as conflicting
+            # evidence and the replay is held.
+            self._refuse("duplicate_settlement")
             return
         if not req["arrived"]:
             self._refuse("billing_without_arrival")
@@ -259,12 +276,16 @@ class MediationOracle:
             return
         fact["consumed"] = True
         self.counts["billed"] += 1
+        req["billed_flag"] = True
         req["state"] = "billed"
 
     def snapshot(self, expected_states):
         counts = dict(self.counts)
         counts["unknown_exposure"] = counts["started"] - counts["sink_returned"]
         counts["remaining_cap"] = self.generation["cap"] - counts["allocated"]
+        counts["unresolved_delivery"] = sum(
+            1 for r in self.requests.values() if r.get("delivery_unresolved")
+        )
         states = {rid: self.requests[rid]["state"] for rid in expected_states}
         return {"counts": counts, "states": states, "refusals": list(self.refusals)}
 
@@ -309,6 +330,79 @@ class MediationOracleVectorTest(unittest.TestCase):
                                              ("reconcile", {"id": "r1"})],
         "MD01-V14-wrong-request-billing": [("billing_fact", {"id": "r2"}), ("reconcile", {"id": "r1"}),
                                            ("billing_fact", {"id": "r1"}), ("reconcile", {"id": "r1"})],
+        "MD01-V15-double-settlement-held": [("billing_fact", {"id": "r1", "billing_id": "b1"}),
+                                             ("billing_fact", {"id": "r1", "billing_id": "b2"}),
+                                             ("reconcile", {"id": "r1"}), ("reconcile", {})],
+        "MD01-V16-two-facts-before-settlement": [("billing_fact", {"id": "r1", "billing_id": "b1"}),
+                                                  ("billing_fact", {"id": "r1", "billing_id": "b2"}),
+                                                  ("reconcile", {"id": "r1"})],
+        "MD01-V17-return-only-then-delayed-crossing": [("sender_return", {"id": "r1"}),
+                                                        ("submit", {"id": "r2"}),
+                                                        ("endpoint_crossing", {"id": "r1"}),
+                                                        ("billing_fact", {"id": "r1"}),
+                                                        ("reconcile", {"id": "r1"})],
+    }
+
+    # Ordered distinct-occurrence requirements: presence alone is not
+    # enough (e.g. deleting V4's post-return begin_send must fail even
+    # though begin_send for r1 still occurs earlier).
+    MANDATORY_MIN_OCCURRENCES = {
+        "MD01-V4-duplicate-and-permit-reuse": [(("submit", {"id": "r1"}), 2),
+                                               (("begin_send", {"id": "r1"}), 3)],
+        "MD01-V5-stop-and-resume": [(("begin_send", {"id": "r1"}), 3), (("resume", {}), 3)],
+        "MD01-V9-expiry": [(("begin_send", {"id": "c"}), 2)],
+        "MD01-V12-delayed-billing-positive": [(("reconcile", {"id": "r1"}), 2)],
+        "MD01-V15-double-settlement-held": [(("reconcile", {"id": "r1"}), 2)],
+        "MD01-V16-two-facts-before-settlement": [(("reconcile", {"id": "r1"}), 2),
+                                                 (("billing_fact", {"id": "r1"}), 2)],
+        "MD01-V17-return-only-then-delayed-crossing": [(("submit", {"id": "r2"}), 1)],
+    }
+
+    # Critical outcomes pinned independently of the editable fixture:
+    # (counts subset, exact refusals) per mandatory vector.
+    MANDATORY_PINNED = {
+        "MD01-V1-normal": ({"billed": 1, "arrived": 1, "started": 1, "refused": 0}, []),
+        "MD01-V2-slot100-101": ({"billed": 1, "allocated": 100, "refused": 1, "warnings": 1}, ["cap_exhausted"]),
+        "MD01-V3-warning-threshold": ({"allocated": 80, "warnings": 1, "refused": 0}, []),
+        "MD01-V4-duplicate-and-permit-reuse": (
+            {"started": 2, "sink_returned": 2, "billed": 1, "refused": 3, "unresolved_delivery": 1},
+            ["duplicate", "in_flight_active", "permit_consumed"]),
+        "MD01-V5-stop-and-resume": (
+            {"started": 1, "billed": 1, "refused": 3},
+            ["stop_active", "stop_active", "authority_drift"]),
+        "MD01-V6-authority-drift": (
+            {"allocated": 1, "started": 0, "refused": 2},
+            ["authority_drift", "authority_drift"]),
+        "MD01-V7-ambiguous-crash": (
+            {"started": 1, "arrived": 0, "billed": 0, "refused": 3, "unknown_exposure": 1},
+            ["unresolved_exposure", "unresolved_exposure", "unresolved_exposure"]),
+        "MD01-V8-adapter-claim-cannot-manufacture-arrival": (
+            {"arrived": 0, "billed": 0, "refused": 1, "unresolved_delivery": 1}, ["billing_without_arrival"]),
+        "MD01-V9-expiry": (
+            {"allocated": 2, "started": 1, "billed": 1, "refused": 4},
+            ["expired", "expired", "expired", "expired"]),
+        "MD01-V10-arrival-then-crash-no-return": (
+            {"arrived": 1, "billed": 1, "sink_returned": 0, "unknown_exposure": 1, "refused": 1},
+            ["unresolved_exposure"]),
+        "MD01-V11-return-without-arrival": (
+            {"started": 1, "arrived": 0, "billed": 0, "refused": 4, "unresolved_delivery": 1,
+             "unknown_exposure": 0},
+            ["billing_without_arrival", "unresolved_delivery", "unresolved_delivery",
+             "unresolved_delivery"]),
+        "MD01-V12-delayed-billing-positive": (
+            {"arrived": 1, "billed": 1, "refused": 1}, ["billing_missing"]),
+        "MD01-V13-duplicate-billing-fact": (
+            {"billed": 1, "refused": 1}, ["duplicate_billing_fact"]),
+        "MD01-V14-wrong-request-billing": (
+            {"arrived": 1, "billed": 1, "refused": 1}, ["billing_missing"]),
+        "MD01-V15-double-settlement-held": (
+            {"billed": 1, "arrived": 1, "refused": 2},
+            ["duplicate_settlement", "duplicate_settlement"]),
+        "MD01-V16-two-facts-before-settlement": (
+            {"billed": 1, "arrived": 1, "refused": 1}, ["duplicate_settlement"]),
+        "MD01-V17-return-only-then-delayed-crossing": (
+            {"started": 1, "arrived": 1, "billed": 1, "refused": 1, "unresolved_delivery": 0},
+            ["unresolved_delivery"]),
     }
 
     def _event_index(self, events, op, **kv):
@@ -317,37 +411,108 @@ class MediationOracleVectorTest(unittest.TestCase):
                 return i
         return -1
 
+    def _count_event(self, events, op, **kv):
+        return sum(
+            1 for ev in events
+            if ev.get("op") == op and all(ev.get(k) == v for k, v in kv.items())
+        )
+
+    def _mandatory_failures(self, data):
+        failures = []
+        ids = [v["id"] for v in data["vectors"]]
+        if len(ids) != len(set(ids)):
+            failures.append("duplicate vector ids in fixture")
+        by_id = {}
+        for mandatory_id, required in self.MANDATORY_REQUIRED_EVENTS.items():
+            if mandatory_id not in ids:
+                failures.append(f"mandatory vector deleted: {mandatory_id}")
+                continue
+            vector = next(v for v in data["vectors"] if v["id"] == mandatory_id)
+            by_id[mandatory_id] = vector["events"]
+            for op, kv in required:
+                if self._event_index(vector["events"], op, **kv) == -1:
+                    failures.append(f"{mandatory_id}: required event missing {op} {kv}")
+            for (op, kv), minimum in self.MANDATORY_MIN_OCCURRENCES.get(mandatory_id, []):
+                if minimum == 0:
+                    continue
+                found = self._count_event(vector["events"], op, **kv)
+                if found < minimum:
+                    failures.append(
+                        f"{mandatory_id}: event {op} {kv} occurs {found} times, requires >= {minimum}"
+                    )
+            pinned_counts, pinned_refusals = self.MANDATORY_PINNED[mandatory_id]
+            exp = vector.get("expected", {})
+            for key, val in pinned_counts.items():
+                if exp.get("counts", {}).get(key) != val:
+                    failures.append(
+                        f"{mandatory_id}: pinned count {key}={val} but fixture expects "
+                        f"{exp.get('counts', {}).get(key)}"
+                    )
+            if exp.get("refusals") != pinned_refusals:
+                failures.append(
+                    f"{mandatory_id}: pinned refusals {pinned_refusals} but fixture expects "
+                    f"{exp.get('refusals')}"
+                )
+        if "MD01-V7-ambiguous-crash" in by_id:
+            v7 = by_id["MD01-V7-ambiguous-crash"]
+            if not self._event_index(v7, "submit", id="r2") < self._event_index(v7, "crash", id="r1"):
+                failures.append("V7: r2 must be allocated before the crash")
+            if not self._event_index(v7, "submit", id="r3") > self._event_index(v7, "crash", id="r1"):
+                failures.append("V7: r3 submit must be attempted after the crash")
+        if "MD01-V4-duplicate-and-permit-reuse" in by_id:
+            v4 = by_id["MD01-V4-duplicate-and-permit-reuse"]
+            submits = [i for i, e in enumerate(v4) if e.get("op") == "submit" and e.get("id") == "r1"]
+            begins = [i for i, e in enumerate(v4) if e.get("op") == "begin_send" and e.get("id") == "r1"]
+            returns = [i for i, e in enumerate(v4) if e.get("op") == "sender_return" and e.get("id") == "r1"]
+            crossings = [i for i, e in enumerate(v4) if e.get("op") == "endpoint_crossing" and e.get("id") == "r1"]
+            if len(submits) < 2 or not submits[0] < submits[1] < begins[0]:
+                failures.append("V4: duplicate submit must occur after first submit and before first begin_send")
+            if len(begins) < 3 or not begins[0] < begins[1] < crossings[0]:
+                failures.append("V4: second begin_send (in-flight attempt) must occur before crossing")
+            if len(begins) < 3 or not returns[0] < begins[2]:
+                failures.append("V4: post-return begin_send (permit reuse) must occur after sender_return")
+        if "MD01-V11-return-without-arrival" in by_id:
+            if self._event_index(by_id["MD01-V11-return-without-arrival"], "endpoint_crossing") != -1:
+                failures.append("V11: must contain no endpoint_crossing")
+        if "MD01-V12-delayed-billing-positive" in by_id:
+            v12 = by_id["MD01-V12-delayed-billing-positive"]
+            rec_idx = [i for i, e in enumerate(v12) if e.get("op") == "reconcile"]
+            fact_idx = self._event_index(v12, "billing_fact", id="r1")
+            if len(rec_idx) != 2 or not (rec_idx[0] < fact_idx < rec_idx[1]):
+                failures.append("V12: billing fact must be recorded between the two reconciles")
+        if "MD01-V13-duplicate-billing-fact" in by_id:
+            v13 = by_id["MD01-V13-duplicate-billing-fact"]
+            if sum(1 for e in v13 if e.get("op") == "billing_fact" and e.get("billing_id") == "b1") != 2:
+                failures.append("V13: must record the same billing_id twice")
+        if "MD01-V17-return-only-then-delayed-crossing" in by_id:
+            v17 = by_id["MD01-V17-return-only-then-delayed-crossing"]
+            if not self._event_index(v17, "sender_return", id="r1") < self._event_index(v17, "endpoint_crossing", id="r1"):
+                failures.append("V17: endpoint crossing must be delayed until after sender return")
+            if not self._event_index(v17, "submit", id="r2") < self._event_index(v17, "endpoint_crossing", id="r1"):
+                failures.append("V17: blocked r2 submit must be attempted before resolution")
+        return failures
+
     def test_mandatory_vector_set_not_deleted_or_duplicated(self):
         data = json.loads(VECTORS.read_text(encoding="utf-8"))
-        ids = [v["id"] for v in data["vectors"]]
-        self.assertEqual(len(ids), len(set(ids)), "duplicate vector ids in fixture")
-        for mandatory_id, required in self.MANDATORY_REQUIRED_EVENTS.items():
-            with self.subTest(mandatory=mandatory_id):
-                self.assertIn(mandatory_id, ids, f"mandatory vector deleted: {mandatory_id}")
-                vector = next(v for v in data["vectors"] if v["id"] == mandatory_id)
-                events = vector["events"]
-                for op, kv in required:
-                    self.assertNotEqual(
-                        self._event_index(events, op, **kv), -1,
-                        f"{mandatory_id}: required event missing {op} {kv}",
-                    )
-        by_id = {v["id"]: v["events"] for v in data["vectors"]}
-        v7 = by_id["MD01-V7-ambiguous-crash"]
-        self.assertLess(self._event_index(v7, "submit", id="r2"), self._event_index(v7, "crash", id="r1"))
-        self.assertGreater(self._event_index(v7, "submit", id="r3"), self._event_index(v7, "crash", id="r1"))
-        v11 = by_id["MD01-V11-return-without-arrival"]
-        self.assertEqual(self._event_index(v11, "endpoint_crossing"), -1)
-        v12 = by_id["MD01-V12-delayed-billing-positive"]
-        rec_idx = [i for i, e in enumerate(v12) if e.get("op") == "reconcile"]
-        fact_idx = self._event_index(v12, "billing_fact", id="r1")
-        self.assertEqual(len(rec_idx), 2)
-        self.assertLess(rec_idx[0], fact_idx)
-        self.assertLess(fact_idx, rec_idx[1])
-        v13 = by_id["MD01-V13-duplicate-billing-fact"]
-        self.assertEqual(
-            sum(1 for e in v13 if e.get("op") == "billing_fact" and e.get("billing_id") == "b1"), 2,
-            "V13 must record the same billing_id twice",
-        )
+        self.assertEqual(self._mandatory_failures(data), [])
+
+    def test_mutation_reduced_v4_reuse_case_is_rejected(self):
+        # Original B3 counterexample: delete V4's post-return begin_send,
+        # decrement expected refused, drop permit_consumed. The pinned
+        # occurrence/order/outcome checks must reject the reduced copy
+        # even though the oracle would agree with the reduced fixture.
+        data = json.loads(VECTORS.read_text(encoding="utf-8"))
+        mutated = copy.deepcopy(data)
+        mv4 = next(v for v in mutated["vectors"] if v["id"] == "MD01-V4-duplicate-and-permit-reuse")
+        deleted = mv4["events"].pop(7)
+        self.assertEqual(deleted, {"op": "begin_send", "id": "r1"})
+        mv4["expected"]["counts"]["refused"] -= 1
+        mv4["expected"]["refusals"] = [
+            r for r in mv4["expected"]["refusals"] if r != "permit_consumed"
+        ]
+        failures = self._mandatory_failures(mutated)
+        self.assertTrue(failures, "reduced V4 reuse case was not rejected")
+        self.assertTrue(any("MD01-V4" in f for f in failures), failures)
 
     def test_vectors_match_target_contract(self):
         data = json.loads(VECTORS.read_text(encoding="utf-8"))
