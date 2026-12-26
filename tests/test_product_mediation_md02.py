@@ -1,0 +1,298 @@
+"""P12-MD02 (#199): mediation ledger persistence (offline, synthetic).
+
+Smallest compatible store migration (schema v21 -> v22): trial
+generations bound to existing admission/reservation identities,
+unique request identities with monotonic allocated sequences, and
+append-only mediation events. No dispatch is enabled here.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import sys
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from factorist.store import (  # noqa: E402
+    AdmissionDenied,
+    ChangedPayload,
+    DuplicateRequest,
+    RequestStore,
+)
+from test_product_capacity_windows import KEY, CapacityWindowsTest  # noqa: E402
+from test_product_verification import NOW  # noqa: E402
+
+EXPIRES = "2029-01-01T00:00:00Z"
+
+
+def _digest(label):
+    return hashlib.sha256(label.encode()).hexdigest()
+
+
+class MediationLedgerTest(CapacityWindowsTest):
+    def setUp(self):
+        super().setUp()
+        doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        for entry in doc["principals"]:
+            if entry["external_id"] == "os:olga":
+                entry["operations"] = sorted(
+                    set(entry["operations"])
+                    | {"open_mediation_generation", "register_mediation_request"}
+                )
+        self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
+
+    def _admitted(self, operation_id="op-md02-1", command_id="cmd-md02-admit"):
+        admitted = self._admit(operation_id=operation_id, command_id=command_id, max_bound=10)
+        self.assertTrue(admitted["admitted"], admitted)
+        reservation = self.store.get_allowance_reservation(KEY, operation_id)
+        return admitted, reservation
+
+    def _open_payload(self, admitted, reservation, **overrides):
+        payload = {
+            "generation_id": "gen-md02-1",
+            "trial_ref": "trial-md02-1",
+            "approval_ref": "approval-md02-1",
+            "product_id": "factorist",
+            "plan_revision_digest": _digest("md02-plan-rev"),
+            "policy_digest": _digest("md02-policy"),
+            "admission_id": admitted["admission_id"],
+            "reservation_id": reservation["reservation_id"],
+            "allowance_key": reservation["allowance_key"],
+            "window_key": reservation["window_key"],
+            "route_digest": _digest("md02-route"),
+            "expires_at": EXPIRES,
+        }
+        payload.update(overrides)
+        return payload
+
+    def _open(self, admitted, reservation, command_id="cmd-md02-open", **overrides):
+        return self.store.open_mediation_generation(
+            self.actor("os:olga"), command_id,
+            self._open_payload(admitted, reservation, **overrides), NOW,
+        )
+
+    def _register(self, generation_id, request_id, command_id):
+        return self.store.register_mediation_request(
+            self.actor("os:olga"), command_id,
+            {"generation_id": generation_id, "request_id": request_id,
+             "product_id": "factorist"},
+            NOW,
+        )
+
+    def _activate(self, generation_id, request_id, command_id, active=True, store=None):
+        return (store or self.store).set_mediation_request_active(
+            self.actor("os:olga"), command_id,
+            {"generation_id": generation_id, "request_id": request_id,
+             "product_id": "factorist"},
+            NOW, active=active,
+        )
+
+    def test_fresh_open_register_sequence_events_and_no_double_debit(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        before_bal = {
+            wk: self.store.allowance_balances(KEY, wk)
+            for wk in {reservation["window_key"]}
+        }
+        opened = self._open(admitted, reservation)
+        self.assertEqual(opened["state"], "open")
+        self.assertFalse(opened["replayed"])
+        replay = self._open(admitted, reservation)
+        self.assertTrue(replay["replayed"])
+        with self.assertRaises(ChangedPayload):
+            self._open(admitted, reservation, generation_id="gen-md02-other")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._open(admitted, reservation, command_id="cmd-md02-open-2",
+                       generation_id="gen-md02-2")
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_trial_exists")
+
+        r1 = self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
+        r2 = self._register("gen-md02-1", "req-md02-2", "cmd-md02-reg-2")
+        self.assertEqual((r1["allocated_seq"], r2["allocated_seq"]), (1, 2))
+        reg_replay = self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
+        self.assertTrue(reg_replay["replayed"])
+        self.assertEqual(reg_replay["allocated_seq"], 1)
+        with self.assertRaises(DuplicateRequest):
+            self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-3")
+        with self.assertRaises(ChangedPayload):
+            self.store.register_mediation_request(
+                self.actor("os:olga"), "cmd-md02-reg-1",
+                {"generation_id": "gen-md02-1", "request_id": "req-md02-9",
+                 "product_id": "factorist"},
+                NOW,
+            )
+
+        events = self.store.list_mediation_events("gen-md02-1")
+        self.assertEqual([e["event_kind"] for e in events],
+                         ["generation_opened", "request_registered", "request_registered"])
+        self.assertEqual([e["seq"] for e in events], [1, 2, 3])
+        self.assertTrue(all(len(e["payload_digest"]) == 64 for e in events))
+        gen = self.store.get_mediation_generation("gen-md02-1")
+        self.assertEqual(gen["admission_id"], admitted["admission_id"])
+        self.assertEqual(gen["reservation_id"], reservation["reservation_id"])
+        self.assertEqual(gen["principal_id"], "olga")
+        after_bal = {
+            wk: self.store.allowance_balances(KEY, wk)
+            for wk in {reservation["window_key"]}
+        }
+        self.assertEqual(after_bal, before_bal, "ledger writes must not debit allowances")
+
+    def test_cross_scope_stale_and_rollback_leave_no_rows(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._open(admitted, reservation, window_key="bogus:window")
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_scope_mismatch")
+        self.assertIsNone(self.store.get_mediation_generation("gen-md02-1"))
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._open(admitted, reservation, command_id="cmd-md02-open-bad-rsv",
+                       reservation_id="rsv-does-not-exist")
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_scope_mismatch")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._open(admitted, reservation, command_id="cmd-md02-open-expired",
+                       expires_at=NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "stale_generation")
+        self.assertIsNone(self.store.get_mediation_generation("gen-md02-1"))
+        self.assertEqual(self.store.list_mediation_events("gen-md02-1"), [])
+
+        opened = self._open(admitted, reservation, command_id="cmd-md02-open-good")
+        self.assertEqual(opened["state"], "open")
+        # Register after expiry (now == expires_at is already stale/exclusive via <= check vs stored expiry)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.register_mediation_request(
+                self.actor("os:olga"), "cmd-md02-reg-late",
+                {"generation_id": "gen-md02-1", "request_id": "req-late",
+                 "product_id": "factorist"},
+                EXPIRES,
+            )
+        self.assertEqual(ctx.exception.fields["reason"], "stale_generation")
+        self.assertIsNone(self.store.get_mediation_request("gen-md02-1", "req-late"))
+
+    def test_one_active_enforced_across_connections(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        self._open(admitted, reservation)
+        self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
+        self._register("gen-md02-1", "req-md02-2", "cmd-md02-reg-2")
+
+        act1 = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-act-1")
+        self.assertEqual(act1["state"], "active")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-2")
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_active_exists")
+
+        other = RequestStore(self.db)
+        self.addCleanup(other.close)
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-3", store=other)
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_active_exists")
+        deact = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-deact-1",
+                               active=False, store=other)
+        self.assertEqual(deact["state"], "registered")
+        act2 = self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-4", store=other)
+        self.assertEqual(act2["state"], "active")
+
+        active = [r for r in self.store.list_mediation_requests("gen-md02-1")
+                  if r["state"] == "active"]
+        self.assertEqual([r["request_id"] for r in active], ["req-md02-2"])
+        events = self.store.list_mediation_events("gen-md02-1")
+        self.assertEqual([e["seq"] for e in events], list(range(1, len(events) + 1)))
+
+    def test_conflicting_open_across_connections_exactly_one_wins(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def worker(idx):
+            store = RequestStore(self.db)
+            try:
+                barrier.wait(timeout=10)
+                result = store.open_mediation_generation(
+                    self.actor("os:olga"), f"cmd-md02-race-{idx}",
+                    self._open_payload(
+                        admitted, reservation,
+                        generation_id=f"gen-md02-race-{idx}",
+                    ),
+                    NOW,
+                )
+                outcomes.append(("ok", result))
+            except AdmissionDenied as exc:
+                outcomes.append(("denied", exc.fields.get("reason")))
+            finally:
+                store.close()
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        self.assertFalse(any(t.is_alive() for t in threads))
+        oks = [o for o in outcomes if o[0] == "ok"]
+        denied = [o for o in outcomes if o[0] == "denied"]
+        self.assertEqual(len(oks), 1, outcomes)
+        self.assertEqual(len(denied), 1, outcomes)
+        self.assertEqual(denied[0][1], "mediation_trial_exists")
+        rows = self.store._conn.execute(
+            "SELECT COUNT(*) FROM mediation_generations WHERE trial_ref = 'trial-md02-1'"
+        ).fetchone()[0]
+        self.assertEqual(rows, 1)
+
+    def test_upgrade_from_preceding_schema_v21_and_reopen_stability(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        self._open(admitted, reservation)
+        self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
+        before_bal = self.store.allowance_balances(KEY, reservation["window_key"])
+        self.store.close()
+
+        raw = sqlite3.connect(self.db)
+        raw.execute("DROP TABLE mediation_events")
+        raw.execute("DROP TABLE mediation_requests")
+        raw.execute("DROP TABLE mediation_generations")
+        raw.execute("PRAGMA user_version=21")
+        raw.commit()
+        raw.close()
+
+        reopened = RequestStore(self.db)
+        self.addCleanup(reopened.close)
+        self.store = reopened
+        version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
+        self.assertEqual(version, 22)
+        self.assertEqual(self.store.list_mediation_events("gen-md02-1"), [])
+        after_bal = reopened.allowance_balances(KEY, reservation["window_key"])
+        self.assertEqual(after_bal, before_bal, "upgrade must not double-debit or lose reservations")
+
+        reopened2 = RequestStore(self.db)
+        self.addCleanup(reopened2.close)
+        self.assertEqual(
+            reopened2._conn.execute("PRAGMA user_version").fetchone()[0], 22)
+        # Idempotent reopen + repeat open still works on the upgraded schema.
+        opened = self._open(admitted, reservation, command_id="cmd-md02-open-after-upgrade")
+        self.assertEqual(opened["state"], "open")
+
+    def test_events_append_only_triggers(self):
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        self._open(admitted, reservation)
+        with self.assertRaises(sqlite3.Error):
+            self.store._conn.execute(
+                "UPDATE mediation_events SET event_kind = 'tampered'"
+            )
+        with self.assertRaises(sqlite3.Error):
+            self.store._conn.execute("DELETE FROM mediation_events")
+        with self.assertRaises(sqlite3.Error):
+            self.store._conn.execute("DELETE FROM mediation_generations")
+        events = self.store.list_mediation_events("gen-md02-1")
+        self.assertEqual(len(events), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
