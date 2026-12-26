@@ -95,11 +95,21 @@ class MediationLedgerTest(CapacityWindowsTest):
         )
 
     def _activate(self, generation_id, request_id, command_id, active=True, store=None):
-        return (store or self.store).set_mediation_request_active(
+        # MD08 compatibility: bookkeeping activation can no longer
+        # mint the active state; activation goes through the
+        # protected delivery path (begin_mediation_send), while
+        # deactivation stays on the bookkeeping primitive.
+        target_store = store or self.store
+        if active:
+            return target_store.begin_mediation_send(
+                self.actor("os:olga"), command_id,
+                {"generation_id": generation_id, "request_id": request_id,
+                 "product_id": "factorist"}, NOW)
+        return target_store.set_mediation_request_active(
             self.actor("os:olga"), command_id,
             {"generation_id": generation_id, "request_id": request_id,
              "product_id": "factorist"},
-            NOW, active=active,
+            NOW, active=False,
         )
 
     def test_fresh_open_register_sequence_events_and_no_double_debit(self):
@@ -190,20 +200,41 @@ class MediationLedgerTest(CapacityWindowsTest):
         self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
         self._register("gen-md02-1", "req-md02-2", "cmd-md02-reg-2")
 
+        # MD08: bookkeeping activation requires a durable allocation.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._activate("gen-md02-1", "req-md02-1", "cmd-md02-act-early")
+        self.assertEqual(ctx.exception.fields["reason"], "not_allocated")
+        for rid, cmd in (("req-md02-1", "cmd-md02-alloc-1"), ("req-md02-2", "cmd-md02-alloc-2")):
+            self.store.allocate_mediation_request(
+                self.actor("os:olga"), cmd,
+                {"generation_id": "gen-md02-1", "request_id": rid,
+                 "product_id": "factorist"}, NOW)
         act1 = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-act-1")
         self.assertEqual(act1["state"], "active")
         with self.assertRaises(AdmissionDenied) as ctx:
             self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-2")
-        self.assertEqual(ctx.exception.fields["reason"], "mediation_active_exists")
+        self.assertEqual(ctx.exception.fields["reason"], "unresolved_exposure")
 
         other = RequestStore(self.db)
         self.addCleanup(other.close)
         with self.assertRaises(AdmissionDenied) as ctx:
             self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-3", store=other)
-        self.assertEqual(ctx.exception.fields["reason"], "mediation_active_exists")
-        deact = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-deact-1",
-                               active=False, store=other)
-        self.assertEqual(deact["state"], "registered")
+        self.assertEqual(ctx.exception.fields["reason"], "unresolved_exposure")
+        # MD08: deactivating an active request is a refused rewind;
+        # sender return (complete) is the only way out of active.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._activate("gen-md02-1", "req-md02-1", "cmd-md02-deact-1",
+                           active=False, store=other)
+        self.assertEqual(ctx.exception.fields["reason"], "mediation_rewind_refused")
+        other.record_mediation_arrival(
+            self.actor("os:olga"), "cmd-md02-arrive-1",
+            {"generation_id": "gen-md02-1", "request_id": "req-md02-1",
+             "product_id": "factorist", "endpoint_id": "endpoint-md02",
+             "endpoint_digest": hashlib.sha256(b"md02-endpoint").hexdigest()}, NOW)
+        other.complete_mediation_send(
+            self.actor("os:olga"), "cmd-md02-complete-1",
+            {"generation_id": "gen-md02-1", "request_id": "req-md02-1",
+             "product_id": "factorist"}, NOW)
         act2 = self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-4", store=other)
         self.assertEqual(act2["state"], "active")
 

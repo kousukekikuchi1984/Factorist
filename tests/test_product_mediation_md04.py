@@ -242,7 +242,7 @@ class MediationAllocationTest(MediationLedgerTest):
         self.assertEqual(
             kinds,
             ["generation_opened", "request_registered", "request_allocated",
-             "request_activated"],
+             "send_started"],
         )
 
     def _ivan_generation(self, olga_reservation):

@@ -2007,11 +2007,19 @@ class RequestStore:
             raise
 
     def set_mediation_request_active(self, actor, command_id, payload, now, active=True):
-        """Activate/deactivate one registered request (at most one active).
+        """Bookkeeping activation/deactivation transition table (MD08).
 
-        MD02 persistence primitive only; serialized delivery ownership
-        is MD05. The partial unique index enforces one active request
-        per generation even across connections.
+        This MD02 primitive is ledger bookkeeping only: it must never
+        mint a send permit or stand in for a send-start. Activation
+        is allowed only from the durable ``allocated`` state (or as a
+        recorded no-op when already active); activation from
+        ``registered`` is refused, and activation from ``allocated``
+        is refused as well (a slot is not permission to send).
+        Deactivation is a recorded no-op
+        only from ``registered``/``allocated``; deactivating an
+        active/returned/arrived/ambiguous/billed/released request is
+        a refused rewind. Only ``begin_mediation_send`` (MD05) may
+        authorize a fresh crossing.
         """
         kind = "request_activated" if active else "request_deactivated"
         target_state = "active" if active else "registered"
@@ -2081,12 +2089,45 @@ class RequestStore:
             if active and (gen["state"] != "open" or parse_time(gen["expires_at"]) <= parse_time(now)):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation generation is not open", reason="stale_generation"))
+            # MD08 transition table (see docstring): bookkeeping
+            # activation never creates a send permit from a merely
+            # registered request, and deactivation never rewinds a
+            # request that has started, returned, arrived, or reached
+            # a terminal state. Refusals write nothing. A slot is not
+            # permission to send: activation from ``allocated`` via
+            # bookkeeping alone is also refused — only the protected
+            # delivery path (begin_mediation_send) may authorize a
+            # fresh crossing.
+            current = req["state"]
+            if active:
+                if current == "registered":
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "bookkeeping activation requires a durable slot allocation first",
+                        reason="mediation_activation_requires_allocation"))
+                if current == "allocated":
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "a durable slot is not permission to send; use begin_mediation_send",
+                        reason="mediation_activation_not_authorized"))
+                if current != "active":
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "bookkeeping activation cannot revive a terminal/progressed request",
+                        reason="mediation_rewind_refused"))
+            elif current not in ("registered", "allocated"):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "bookkeeping deactivation cannot rewind a progressed request",
+                    reason="mediation_rewind_refused"))
             # A fresh command that finds the request already in the
             # target state is still recorded (event + idempotency) as
             # an auditable no-op outcome; it must never return an
             # unrecorded "replayed" success that leaves the command
             # id available for a different later mutation.
-            if req["state"] != target_state:
+            # Activation never changes state in this bookkeeping
+            # path (allocated->active is refused above; already-active
+            # is a recorded no-op), and deactivation is only ever a
+            # recorded no-op. The UPDATE below is therefore unreachable
+            # for state changes today and is retained only as a guard
+            # that no bookkeeping path can move a request backward.
+            if active and req["state"] != target_state:
                 try:
                     conn.execute(
                         "UPDATE mediation_requests SET state = ?, updated_at = ?"
@@ -2108,7 +2149,9 @@ class RequestStore:
             conn.execute("COMMIT")
             return {
                 "generation_id": payload["generation_id"], "request_id": payload["request_id"],
-                "allocated_seq": req["allocated_seq"], "state": target_state, "replayed": False,
+                "allocated_seq": req["allocated_seq"],
+                "state": target_state if active else req["state"],
+                "replayed": False,
             }
         except StoreError:
             raise
