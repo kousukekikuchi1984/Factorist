@@ -1,0 +1,1439 @@
+{
+  "schema_version": 2,
+  "description": "P12-MD01 target-behavior vectors for the offline mediation contract (docs/mediation-contract.md), v2 after Astra REQUEST CHANGES: endpoint arrival is separate from sender return (only endpoint_crossing for the matching started request records arrival), billing requires a separate billing fact joined by request id, ambiguous started-not-returned exposure blocks all further allocation/start/resume, distinct stop reasons clear independently, authority drift is rejected at submit and at begin_send, and expiry is exclusive (now >= expires_at refuses). Expected counts/states/refusals are authored independently; checkpoints assert intermediate counts. Slot numbers are 1-based: slot 100 is the last eligible slot under cap 100; a 101st allocation is refused.",
+  "vectors": [
+    {
+      "id": "MD01-V1-normal",
+      "title": "Normal lifecycle: submit, allocate, send-start, endpoint crossing, sink return, billing fact joined, reconcile/bill",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 3,
+          "counts": {
+            "started": 1,
+            "sink_returned": 0,
+            "arrived": 1,
+            "billed": 0,
+            "unknown_exposure": 1
+          },
+          "states": {
+            "r1": "arrived"
+          },
+          "refusals": []
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 0,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": []
+      }
+    },
+    {
+      "id": "MD01-V2-slot100-101",
+      "title": "Slot 100 remains eligible under cap 100; slot 101 is refused cap_exhausted without consuming a slot",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit_many",
+          "prefix": "r",
+          "count": 100
+        },
+        {
+          "op": "submit",
+          "id": "r101"
+        },
+        {
+          "op": "begin_send",
+          "id": "r100"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r100"
+        },
+        {
+          "op": "sender_return",
+          "id": "r100"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r100",
+          "billing_id": "b100"
+        },
+        {
+          "op": "reconcile",
+          "id": "r100"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 1,
+          "counts": {
+            "submitted": 100,
+            "allocated": 100,
+            "warnings": 1,
+            "refused": 0,
+            "remaining_cap": 0
+          },
+          "states": {
+            "r100": "allocated"
+          },
+          "refusals": []
+        },
+        {
+          "after": 2,
+          "counts": {
+            "submitted": 100,
+            "allocated": 100,
+            "refused": 1
+          },
+          "states": {
+            "r100": "allocated"
+          },
+          "refusals": [
+            "cap_exhausted"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 100,
+          "allocated": 100,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 1,
+          "unknown_exposure": 0,
+          "remaining_cap": 0,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r100": "billed",
+          "r1": "allocated"
+        },
+        "refusals": [
+          "cap_exhausted"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V3-warning-threshold",
+      "title": "Warning threshold reached at allocation 80 without refusing allocation",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit_many",
+          "prefix": "w",
+          "count": 80
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 80,
+          "allocated": 80,
+          "started": 0,
+          "sink_returned": 0,
+          "arrived": 0,
+          "billed": 0,
+          "refused": 0,
+          "warnings": 1,
+          "unknown_exposure": 0,
+          "remaining_cap": 20,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "w80": "allocated"
+        },
+        "refusals": []
+      }
+    },
+    {
+      "id": "MD01-V4-duplicate-and-permit-reuse",
+      "title": "Duplicate submission refused; second in-flight refused; send permit is single-use",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "begin_send",
+          "id": "r2"
+        },
+        {
+          "op": "sender_return",
+          "id": "r2"
+        },
+        {
+          "op": "reconcile"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 3,
+          "counts": {
+            "submitted": 1,
+            "allocated": 1,
+            "started": 1,
+            "sink_returned": 0,
+            "arrived": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "sending"
+          },
+          "refusals": [
+            "duplicate"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 2,
+          "allocated": 2,
+          "started": 2,
+          "sink_returned": 2,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 3,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 98,
+          "unresolved_delivery": 1
+        },
+        "states": {
+          "r1": "billed",
+          "r2": "returned_no_arrival"
+        },
+        "refusals": [
+          "duplicate",
+          "in_flight_active",
+          "permit_consumed"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V5-stop-and-resume",
+      "title": "Distinct independent stops: clearing one does not clear another; resume starts no work",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "stop",
+          "reason": "pause_a"
+        },
+        {
+          "op": "stop",
+          "reason": "pause_b"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "resume",
+          "policy_digest": "pd1",
+          "clears": "pause_a"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "resume",
+          "policy_digest": "pd-wrong",
+          "clears": "pause_b"
+        },
+        {
+          "op": "resume",
+          "policy_digest": "pd1",
+          "clears": "pause_b"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 5,
+          "counts": {
+            "allocated": 1,
+            "started": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "allocated"
+          },
+          "refusals": [
+            "stop_active"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 3,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "stop_active",
+          "stop_active",
+          "authority_drift"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V6-authority-drift",
+      "title": "Authority drift refused before slot allocation and again before send-start; no slot consumed on refused submission",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "drift",
+          "policy_digest": "pd2"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 3,
+          "counts": {
+            "submitted": 1,
+            "allocated": 1,
+            "started": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "allocated"
+          },
+          "refusals": [
+            "authority_drift"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 0,
+          "sink_returned": 0,
+          "arrived": 0,
+          "billed": 0,
+          "refused": 2,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "allocated"
+        },
+        "refusals": [
+          "authority_drift",
+          "authority_drift"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V7-ambiguous-crash",
+      "title": "Crash after send-start marker: ambiguous exposure blocks all further allocation/start/resume (including already-allocated), keeps slot+spent permit, zero additional starts/arrivals/billing",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "crash",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r3"
+        },
+        {
+          "op": "begin_send",
+          "id": "r2"
+        },
+        {
+          "op": "resume",
+          "policy_digest": "pd1",
+          "clears": "product_pause"
+        },
+        {
+          "op": "reconcile"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 4,
+          "counts": {
+            "submitted": 2,
+            "allocated": 2,
+            "started": 1,
+            "sink_returned": 0,
+            "arrived": 0,
+            "billed": 0,
+            "refused": 0,
+            "unknown_exposure": 1,
+            "remaining_cap": 98
+          },
+          "states": {
+            "r1": "ambiguous",
+            "r2": "allocated"
+          },
+          "refusals": []
+        },
+        {
+          "after": 5,
+          "counts": {
+            "submitted": 2,
+            "allocated": 2,
+            "started": 1,
+            "arrived": 0,
+            "billed": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "ambiguous",
+            "r2": "allocated"
+          },
+          "refusals": [
+            "unresolved_exposure"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 2,
+          "allocated": 2,
+          "started": 1,
+          "sink_returned": 0,
+          "arrived": 0,
+          "billed": 0,
+          "refused": 3,
+          "warnings": 0,
+          "unknown_exposure": 1,
+          "remaining_cap": 98,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "ambiguous",
+          "r2": "allocated"
+        },
+        "refusals": [
+          "unresolved_exposure",
+          "unresolved_exposure",
+          "unresolved_exposure"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V8-adapter-claim-cannot-manufacture-arrival",
+      "title": "Adapter claimed arrivals plus a billing fact without endpoint crossing bill nothing",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "adapter_claim",
+          "id": "r1",
+          "claimed_arrivals": 5
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 0,
+          "billed": 0,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 1
+        },
+        "states": {
+          "r1": "returned_no_arrival"
+        },
+        "refusals": [
+          "billing_without_arrival"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V9-expiry",
+      "title": "Expiry is exclusive (now >= expires_at): before expiry submits/starts succeed; at and after expiry both refuse with no slot consumed and no crossing",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 1100
+        },
+        {
+          "op": "advance_clock",
+          "to": 1099
+        },
+        {
+          "op": "submit",
+          "id": "a"
+        },
+        {
+          "op": "submit",
+          "id": "c"
+        },
+        {
+          "op": "begin_send",
+          "id": "a"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "a"
+        },
+        {
+          "op": "sender_return",
+          "id": "a"
+        },
+        {
+          "op": "billing_fact",
+          "id": "a",
+          "billing_id": "ba"
+        },
+        {
+          "op": "reconcile",
+          "id": "a"
+        },
+        {
+          "op": "advance_clock",
+          "to": 1100
+        },
+        {
+          "op": "submit",
+          "id": "b"
+        },
+        {
+          "op": "begin_send",
+          "id": "c"
+        },
+        {
+          "op": "advance_clock",
+          "to": 1101
+        },
+        {
+          "op": "submit",
+          "id": "d"
+        },
+        {
+          "op": "begin_send",
+          "id": "c"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 4,
+          "counts": {
+            "submitted": 2,
+            "allocated": 2,
+            "started": 1,
+            "refused": 0
+          },
+          "states": {
+            "a": "sending",
+            "c": "allocated"
+          },
+          "refusals": []
+        },
+        {
+          "after": 10,
+          "counts": {
+            "submitted": 2,
+            "allocated": 2,
+            "started": 1,
+            "refused": 1
+          },
+          "states": {
+            "a": "billed",
+            "c": "allocated"
+          },
+          "refusals": [
+            "expired"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 2,
+          "allocated": 2,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 4,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 98,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "a": "billed",
+          "c": "allocated"
+        },
+        "refusals": [
+          "expired",
+          "expired",
+          "expired",
+          "expired"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V10-arrival-then-crash-no-return",
+      "title": "Endpoint arrival followed by crash without sender return: arrival is known and billable via billing fact, return exposure stays unresolved and blocks later submissions",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "crash",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 4,
+          "counts": {
+            "started": 1,
+            "sink_returned": 0,
+            "arrived": 1,
+            "billed": 0,
+            "unknown_exposure": 1
+          },
+          "states": {
+            "r1": "arrived_no_return"
+          },
+          "refusals": []
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 0,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 1,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "unresolved_exposure"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V11-return-without-arrival",
+      "title": "Sender return without confirmed endpoint arrival leaves delivery unresolved: blocks later submit/begin/resume, bills nothing",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r3"
+        },
+        {
+          "op": "begin_send",
+          "id": "r2"
+        },
+        {
+          "op": "resume",
+          "policy_digest": "pd1",
+          "clears": "product_pause"
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 2,
+          "allocated": 2,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 0,
+          "billed": 0,
+          "refused": 4,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "unresolved_delivery": 1,
+          "remaining_cap": 98
+        },
+        "states": {
+          "r1": "returned_no_arrival",
+          "r2": "allocated"
+        },
+        "refusals": [
+          "billing_without_arrival",
+          "unresolved_delivery",
+          "unresolved_delivery",
+          "unresolved_delivery"
+        ]
+      },
+      "checkpoints": [
+        {
+          "after": 4,
+          "counts": {
+            "started": 1,
+            "sink_returned": 1,
+            "arrived": 0,
+            "billed": 0,
+            "unknown_exposure": 0,
+            "unresolved_delivery": 1
+          },
+          "states": {
+            "r1": "returned_no_arrival",
+            "r2": "allocated"
+          },
+          "refusals": []
+        }
+      ]
+    },
+    {
+      "id": "MD01-V12-delayed-billing-positive",
+      "title": "Delayed billing positive case: reconcile before the billing fact bills nothing (billing_missing), after the fact the same arrival bills exactly once",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 5,
+          "counts": {
+            "arrived": 1,
+            "billed": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "arrived"
+          },
+          "refusals": [
+            "billing_missing"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "billing_missing"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V13-duplicate-billing-fact",
+      "title": "Duplicate billing fact for the same arrival is refused and the arrival bills exactly once",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 99,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "duplicate_billing_fact"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V14-wrong-request-billing",
+      "title": "Billing fact for a different request does not join this arrival (billing_missing); the matching fact then bills it",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r2",
+          "billing_id": "b-wrong"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 7,
+          "counts": {
+            "arrived": 1,
+            "billed": 0,
+            "refused": 1
+          },
+          "states": {
+            "r1": "arrived",
+            "r2": "allocated"
+          },
+          "refusals": [
+            "billing_missing"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 2,
+          "allocated": 2,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "remaining_cap": 98,
+          "unresolved_delivery": 0
+        },
+        "states": {
+          "r1": "billed",
+          "r2": "allocated"
+        },
+        "refusals": [
+          "billing_missing"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V15-double-settlement-held",
+      "title": "Settlement is bound to (request, arrival): a second billing fact and explicit+bulk reconcile replays are held as duplicate_settlement, billed stays 1",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b2"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "reconcile"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 6,
+          "counts": {
+            "billed": 1,
+            "refused": 0
+          },
+          "states": {
+            "r1": "billed"
+          },
+          "refusals": []
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 2,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "unresolved_delivery": 0,
+          "remaining_cap": 99
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "duplicate_settlement",
+          "duplicate_settlement"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V16-two-facts-before-settlement",
+      "title": "Two different billing facts before settlement: first reconcile bills once, second reconcile is held duplicate_settlement",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b2"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "unresolved_delivery": 0,
+          "remaining_cap": 99
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "duplicate_settlement"
+        ]
+      }
+    },
+    {
+      "id": "MD01-V17-return-only-then-delayed-crossing",
+      "title": "Return-only unresolved delivery blocks next submit; delayed independent endpoint crossing resolves it and billing then succeeds (positive control)",
+      "events": [
+        {
+          "op": "open",
+          "cap": 100,
+          "warning_threshold": 80,
+          "policy_digest": "pd1",
+          "expires_at": 5000
+        },
+        {
+          "op": "submit",
+          "id": "r1"
+        },
+        {
+          "op": "begin_send",
+          "id": "r1"
+        },
+        {
+          "op": "sender_return",
+          "id": "r1"
+        },
+        {
+          "op": "submit",
+          "id": "r2"
+        },
+        {
+          "op": "endpoint_crossing",
+          "id": "r1"
+        },
+        {
+          "op": "billing_fact",
+          "id": "r1",
+          "billing_id": "b1"
+        },
+        {
+          "op": "reconcile",
+          "id": "r1"
+        }
+      ],
+      "checkpoints": [
+        {
+          "after": 3,
+          "counts": {
+            "started": 1,
+            "sink_returned": 1,
+            "arrived": 0,
+            "billed": 0,
+            "unknown_exposure": 0,
+            "unresolved_delivery": 1
+          },
+          "states": {
+            "r1": "returned_no_arrival"
+          },
+          "refusals": []
+        },
+        {
+          "after": 5,
+          "counts": {
+            "arrived": 1,
+            "unresolved_delivery": 0,
+            "billed": 0
+          },
+          "states": {
+            "r1": "arrived"
+          },
+          "refusals": [
+            "unresolved_delivery"
+          ]
+        }
+      ],
+      "expected": {
+        "counts": {
+          "submitted": 1,
+          "allocated": 1,
+          "started": 1,
+          "sink_returned": 1,
+          "arrived": 1,
+          "billed": 1,
+          "refused": 1,
+          "warnings": 0,
+          "unknown_exposure": 0,
+          "unresolved_delivery": 0,
+          "remaining_cap": 99
+        },
+        "states": {
+          "r1": "billed"
+        },
+        "refusals": [
+          "unresolved_delivery"
+        ]
+      }
+    }
+  ]
+}
