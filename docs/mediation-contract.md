@@ -331,3 +331,17 @@ evidence are preserved untouched for diagnosis and refuse with
 edited. Settlement rechecks the prerequisite inside its
 transaction and binds at most one effective billing fact to the
 arrival.
+
+## 15. MD10 durable exposure derivation (implemented)
+
+Unresolved exposure is derived from scoped durable events, never
+from the mutable state label alone: a committed `send_started`
+without `sender_returned` (and without a verified non-start
+release) is `unresolved_exposure` even after arrival/billing; a
+`sender_returned` without an independent arrival row is
+`unresolved_delivery` even if a historical label was rewound to
+`registered`. Allocation, send-start, resume, release and closure
+all consult the same derivation; release additionally refuses
+when send-start evidence contradicts the non-start proof
+(`contradictory_evidence`). Delayed independent arrival resolves
+only the matching request's delivery uncertainty.
