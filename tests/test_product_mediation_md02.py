@@ -40,12 +40,20 @@ class MediationLedgerTest(CapacityWindowsTest):
     def setUp(self):
         super().setUp()
         doc = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        olga_ops = None
         for entry in doc["principals"]:
             if entry["external_id"] == "os:olga":
                 entry["operations"] = sorted(
                     set(entry["operations"])
                     | {"open_mediation_generation", "register_mediation_request"}
                 )
+                olga_ops = list(entry["operations"])
+        doc["principals"].append({
+            "external_id": "os:ivan", "principal_id": "ivan", "kind": "human",
+            "grant_id": "grant-ivan", "operations": olga_ops,
+            "products": ["factorist"], "expires_at": "2030-01-01T00:00:00Z",
+            "revoked": False,
+        })
         self.mapping_path.write_text(json.dumps(doc), encoding="utf-8")
 
     def _admitted(self, operation_id="op-md02-1", command_id="cmd-md02-admit"):
@@ -292,6 +300,76 @@ class MediationLedgerTest(CapacityWindowsTest):
             self.store._conn.execute("DELETE FROM mediation_generations")
         events = self.store.list_mediation_events("gen-md02-1")
         self.assertEqual(len(events), 1)
+
+    def test_cross_principal_same_command_replays_own_row(self):
+        # Iceman R1 B1 regression: replay lookup must be principal-scoped.
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        # Ivan's own admission/reservation rows (store-level fixture;
+        # AdmissionService would refuse a second intent for W2).
+        conn = self.store._conn
+        conn.execute(
+            "INSERT INTO admissions (admission_id, evaluation_id, request_id, plan_id,"
+            " work_id, product_id, resource, agent, selector, model, provider, account,"
+            " profile, launcher_agent, adapter_executable, adapter_version, state,"
+            " created_by, grant_id, created_at)"
+            " VALUES ('adm-md02-ivan', 'eval-md02-ivan', 'R1', ?, 'W2', 'factorist',"
+            " 'res', 'codex', 'demo/m', 'm', 'prov', 'acct', 'prof', 'codex',"
+            " 'codex-acp', '2.13.0', 'admitted', 'ivan', 'grant-ivan', ?)",
+            (self.plan_id, NOW),
+        )
+        conn.execute(
+            "INSERT INTO allowance_reservations (reservation_id, admission_id,"
+            " operation_id, allowance_key, actor_id, grant_id, budget_digest, unit,"
+            " denominator, windows_json, window_key, max_bound, state, created_at,"
+            " updated_at) VALUES ('rsv-md02-ivan', 'adm-md02-ivan', 'op-md02-ivan', ?,"
+            " 'ivan', 'grant-ivan', ?, 'request', 100, ?, ?, 10, 'outstanding', ?, ?)",
+            (KEY, reservation["budget_digest"], reservation["windows_json"],
+             reservation["window_key"], NOW, NOW),
+        )
+        ivan_admitted = {"admission_id": "adm-md02-ivan"}
+        ivan_reservation = self.store.get_allowance_reservation(KEY, "op-md02-ivan")
+
+        olga_open = self._open(admitted, reservation, command_id="cmd-md02-shared")
+        self.assertEqual(olga_open["generation_id"], "gen-md02-1")
+        ivan_payload = self._open_payload(
+            ivan_admitted, ivan_reservation,
+            generation_id="gen-md02-ivan", trial_ref="trial-md02-ivan",
+            approval_ref="approval-md02-ivan",
+        )
+        ivan_open = self.store.open_mediation_generation(
+            self.actor("os:ivan"), "cmd-md02-shared", ivan_payload, NOW)
+        self.assertFalse(ivan_open["replayed"])
+        self.assertEqual(ivan_open["generation_id"], "gen-md02-ivan")
+
+        ivan_replay = self.store.open_mediation_generation(
+            self.actor("os:ivan"), "cmd-md02-shared", ivan_payload, NOW)
+        self.assertTrue(ivan_replay["replayed"])
+        self.assertEqual(ivan_replay["generation_id"], "gen-md02-ivan")
+        self.assertEqual(ivan_replay["trial_ref"], "trial-md02-ivan")
+
+    def test_noop_deactivate_consumes_command_id(self):
+        # Iceman R1 B2 regression: a fresh no-op must record its outcome.
+        self._amend_and_approve(self._policy(self._two_windows()))
+        admitted, reservation = self._admitted()
+        self._open(admitted, reservation)
+        self._register("gen-md02-1", "req-md02-1", "cmd-md02-reg-1")
+        events_before = len(self.store.list_mediation_events("gen-md02-1"))
+
+        noop = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-noop", active=False)
+        self.assertFalse(noop["replayed"])
+        self.assertEqual(noop["state"], "registered")
+        self.assertEqual(len(self.store.list_mediation_events("gen-md02-1")), events_before + 1)
+
+        replay = self._activate("gen-md02-1", "req-md02-1", "cmd-md02-noop", active=False)
+        self.assertTrue(replay["replayed"])
+
+        with self.assertRaises(ChangedPayload):
+            self._activate("gen-md02-1", "req-md02-1", "cmd-md02-noop", active=True)
+        self.assertEqual(
+            self.store.get_mediation_request("gen-md02-1", "req-md02-1")["state"],
+            "registered",
+        )
 
 
 if __name__ == "__main__":

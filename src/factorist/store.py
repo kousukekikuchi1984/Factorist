@@ -1752,8 +1752,8 @@ class RequestStore:
                     )
                 row = conn.execute(
                     "SELECT generation_id, trial_ref, state FROM mediation_generations"
-                    " WHERE command_id = ?",
-                    (command_id,),
+                    " WHERE command_id = ? AND created_by = ?",
+                    (command_id, actor.principal_id),
                 ).fetchone()
                 conn.execute("COMMIT")
                 return {
@@ -1870,8 +1870,8 @@ class RequestStore:
                     )
                 row = conn.execute(
                     "SELECT generation_id, request_id, allocated_seq, state"
-                    " FROM mediation_requests WHERE command_id = ?",
-                    (command_id,),
+                    " FROM mediation_requests WHERE command_id = ? AND created_by = ?",
+                    (command_id, actor.principal_id),
                 ).fetchone()
                 conn.execute("COMMIT")
                 return {
@@ -1958,7 +1958,10 @@ class RequestStore:
         except StoreError as exc:
             audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
             raise self._deny(actor, audit_id, now, exc) from exc
-        digest = payload_digest(payload, 0)
+        # The active/deactivate mode is part of the command identity:
+        # reusing a command id for the opposite transition is a
+        # changed payload, never a replay.
+        digest = payload_digest({**payload, "active": active}, 0)
         now_s = format_time(now)
         conn = self._conn
         conn.execute("BEGIN IMMEDIATE")
@@ -1974,10 +1977,14 @@ class RequestStore:
                         conn, actor, command_id, now,
                         ChangedPayload(f"command {command_id} already used with a changed payload"),
                     )
+                # The request row's command_id is its registration
+                # command, so an activate/deactivate replay must fetch
+                # by the payload identity, not by this command id.
                 row = conn.execute(
                     "SELECT generation_id, request_id, allocated_seq, state"
-                    " FROM mediation_requests WHERE command_id = ?",
-                    (command_id,),
+                    " FROM mediation_requests"
+                    " WHERE generation_id = ? AND request_id = ? AND created_by = ?",
+                    (payload["generation_id"], payload["request_id"], actor.principal_id),
                 ).fetchone()
                 conn.execute("COMMIT")
                 return {
@@ -2002,28 +2009,22 @@ class RequestStore:
             if active and (gen["state"] != "open" or parse_time(gen["expires_at"]) <= parse_time(now)):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation generation is not open", reason="stale_generation"))
-            if active and req["state"] == "active":
-                conn.execute("COMMIT")
-                return {
-                    "generation_id": payload["generation_id"], "request_id": payload["request_id"],
-                    "allocated_seq": req["allocated_seq"], "state": "active", "replayed": True,
-                }
-            if not active and req["state"] != "active":
-                conn.execute("COMMIT")
-                return {
-                    "generation_id": payload["generation_id"], "request_id": payload["request_id"],
-                    "allocated_seq": req["allocated_seq"], "state": req["state"], "replayed": True,
-                }
-            try:
-                conn.execute(
-                    "UPDATE mediation_requests SET state = ?, updated_at = ?"
-                    " WHERE generation_id = ? AND request_id = ?",
-                    (target_state, now_s, payload["generation_id"], payload["request_id"]),
-                )
-            except Exception:
-                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
-                    "another mediation request is already active in this generation",
-                    reason="mediation_active_exists"))
+            # A fresh command that finds the request already in the
+            # target state is still recorded (event + idempotency) as
+            # an auditable no-op outcome; it must never return an
+            # unrecorded "replayed" success that leaves the command
+            # id available for a different later mutation.
+            if req["state"] != target_state:
+                try:
+                    conn.execute(
+                        "UPDATE mediation_requests SET state = ?, updated_at = ?"
+                        " WHERE generation_id = ? AND request_id = ?",
+                        (target_state, now_s, payload["generation_id"], payload["request_id"]),
+                    )
+                except Exception:
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "another mediation request is already active in this generation",
+                        reason="mediation_active_exists"))
             seq = self._mediation_append_event(
                 conn, payload["generation_id"], payload["request_id"],
                 kind, None, digest, actor, command_id, now_s)
