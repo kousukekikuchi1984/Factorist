@@ -181,6 +181,79 @@ class MediationProvenanceTest(MediationRecoveryTest):
                        corrects_billing_id="bill-md11-b")
         self.assertEqual(ctx.exception.fields["reason"], "correction_after_settlement")
 
+    def test_backdated_arrival_observed_at_refused(self):
+        # Iceman R1 blocker: caller-supplied timing must bind to the
+        # verified fact's observed_at.
+        self._begin_arrive_ready()
+        self._preload_arrival_fact("req-md05-1")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.record_mediation_arrival(
+                self.actor("os:olga"), "cmd-md11-arrive-backdated",
+                {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                 "product_id": "factorist", "endpoint_id": "endpoint-synthetic-1",
+                 "arrival_ref": "arrival-req-md05-1",
+                 "endpoint_digest": _digest("endpoint-req-md05-1"),
+                 "observed_at": "2020-01-01T00:00:00Z"}, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "arrival_provenance_unverified")
+        self.assertIsNone(self.store.get_mediation_arrival("gen-md03-1", "req-md05-1"))
+
+    def test_backdated_billing_observed_at_refused(self):
+        self._begin_arrive_ready()
+        self._arrive("req-md05-1", "cmd-md11-arrive-1")
+        self._complete("req-md05-1", "cmd-md11-complete-1")
+        self._preload_arrival_fact("req-md05-1")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._fact("req-md05-1", "bill-md11-backdated", "cmd-md11-fact-backdated",
+                       observed_at="2020-01-01T00:00:00Z")
+        self.assertEqual(ctx.exception.fields["reason"], "billing_provenance_unverified")
+        self.assertEqual(
+            self.store.list_mediation_billing_facts("gen-md03-1", "req-md05-1"), [])
+
+    def test_reconcile_refuses_when_resolved_arrival_timing_conflicts(self):
+        # Iceman R1 blocker follow-up: point-of-use re-verification must
+        # bind stored arrival timing to the verified fact timing.
+        self._begin_arrive_ready()
+        self._arrive("req-md05-1", "cmd-md11-arrive-1")
+        self._complete("req-md05-1", "cmd-md11-complete-1")
+        self._fact("req-md05-1", "bill-md11-1", "cmd-md11-fact-1")
+        # Replace resolver fact with same identity/fields but conflicting
+        # observed_at; reconcile must refuse rather than settle.
+        self.evidence_resolver._facts.clear()
+        if hasattr(self.evidence_resolver, "_md11_loaded"):
+            self.evidence_resolver._md11_loaded.clear()
+        # Restore billing fact provenance (already recorded) without
+        # recording a new billing row.
+        self.evidence_resolver.load({
+            "kind": "mediation_billing",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {}, "source_authority": "synthetic_billing",
+            "source_id": "bill-md11-1", "source_revision": "1",
+            "source_content_digest": _digest("billing-src-bill-md11-1"),
+            "row_locator": "synthetic:billing:bill-md11-1",
+            "normalized_row_digest": _digest("billing-norm-bill-md11-1"),
+            "observed_at": NOW,
+            "fields": {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                       "amount": 0, "currency": "USD",
+                       "source_digest": _digest("billing-bill-md11-1")},
+        })
+        self.evidence_resolver.load({
+            "kind": "mediation_arrival",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {}, "source_authority": "synthetic_endpoint",
+            "source_id": "arrival-req-md05-1", "source_revision": "2",
+            "source_content_digest": _digest("arrival-req-md05-1-r2"),
+            "row_locator": "synthetic:arrival:req-md05-1",
+            "normalized_row_digest": _digest("arrival-norm-req-md05-1-r2"),
+            "observed_at": "2020-01-01T00:00:00Z",
+            "fields": {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                       "endpoint_id": "endpoint-synthetic-1",
+                       "endpoint_digest": _digest("endpoint-req-md05-1")},
+        })
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._reconcile("req-md05-1", "cmd-md11-reconcile-timing-conflict")
+        self.assertEqual(ctx.exception.fields["reason"], "arrival_provenance_unverified")
+        self.assertIsNone(self.store.get_mediation_settlement("gen-md03-1", "req-md05-1"))
+
 
 if __name__ == "__main__":
     unittest.main()

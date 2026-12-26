@@ -2518,7 +2518,7 @@ class RequestStore:
 
     def _mediation_verify_provenance(self, conn, actor, command_id, generation_id,
                                      kind, reference, expected_fields, now,
-                                     authority, reason):
+                                     authority, reason, expected_observed_at=None):
         """Resolve+verify a typed fact at the point of use (MD11).
 
         Returns the resolved fact dict; raises AdmissionDenied with
@@ -2556,6 +2556,16 @@ class RequestStore:
             if fields.get(key) != expected:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     f"provenance field mismatch: {key}", reason=reason))
+        if expected_observed_at is not None:
+            try:
+                timing_ok = format_time(resolved.get("observed_at")) == \
+                    format_time(expected_observed_at)
+            except Exception:
+                timing_ok = False
+            if not timing_ok:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "provenance timing mismatch: observed_at is not bound to the verified fact",
+                    reason=reason))
         return resolved
 
     def mediation_unresolved_reason(self, generation_id):
@@ -3006,7 +3016,8 @@ class RequestStore:
                  "request_id": payload["request_id"],
                  "endpoint_id": payload["endpoint_id"],
                  "endpoint_digest": payload["endpoint_digest"]},
-                now, "synthetic_endpoint", "arrival_provenance_unverified")
+                now, "synthetic_endpoint", "arrival_provenance_unverified",
+                expected_observed_at=observed_at)
             arrival_id = f"arr-{payload['generation_id']}-{payload['request_id']}"
             conn.execute(
                 "INSERT INTO mediation_arrivals (arrival_id, generation_id, request_id,"
@@ -3096,7 +3107,8 @@ class RequestStore:
                  "request_id": payload["request_id"],
                  "amount": amount, "currency": payload["currency"],
                  "source_digest": payload["source_digest"]},
-                now, "synthetic_billing", "billing_provenance_unverified")
+                now, "synthetic_billing", "billing_provenance_unverified",
+                expected_observed_at=observed_at)
             version = 1
             corrects = payload.get("corrects_billing_id")
             if corrects:
@@ -3217,7 +3229,8 @@ class RequestStore:
                  "request_id": payload["request_id"],
                  "endpoint_id": arrival_row["endpoint_id"],
                  "endpoint_digest": arrival_row["endpoint_digest"]},
-                now, "synthetic_endpoint", "arrival_provenance_unverified")
+                now, "synthetic_endpoint", "arrival_provenance_unverified",
+                expected_observed_at=arrival_row["observed_at"])
             fact = conn.execute(
                 "SELECT * FROM mediation_billing_facts"
                 " WHERE generation_id = ? AND request_id = ? AND effective = 1"
@@ -3231,7 +3244,8 @@ class RequestStore:
                      "request_id": payload["request_id"],
                      "amount": int(fact["amount"]), "currency": fact["currency"],
                      "source_digest": fact["source_digest"]},
-                    now, "synthetic_billing", "billing_provenance_unverified")
+                    now, "synthetic_billing", "billing_provenance_unverified",
+                    expected_observed_at=fact["observed_at"])
             if fact is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "no effective billing fact for arrival", reason="billing_missing"))
