@@ -2047,34 +2047,6 @@ class RequestStore:
                 pass
             raise
 
-    def _stop_mediation_generation(self, actor, generation_id, reason_code, now_s):
-        """Durably stop a generation in its own transaction (conflict path)."""
-        conn = self._conn
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            gen = conn.execute(
-                "SELECT * FROM mediation_generations WHERE generation_id = ?",
-                (generation_id,),
-            ).fetchone()
-            if gen is not None and gen["state"] == "open":
-                conn.execute(
-                    "UPDATE mediation_generations SET state = 'stopped', updated_at = ?"
-                    " WHERE generation_id = ?",
-                    (now_s, generation_id),
-                )
-                digest = payload_digest(
-                    {"generation_id": generation_id, "reason": reason_code}, 0)
-                self._mediation_append_event(
-                    conn, generation_id, None, "generation_stopped", reason_code,
-                    digest, actor, "mediation-conflict-stop", now_s)
-            conn.execute("COMMIT")
-        except Exception:
-            try:
-                conn.execute("ROLLBACK")
-            except Exception:
-                pass
-            raise
-
     def allocate_mediation_request(self, actor, command_id, payload, now):
         """Atomically allocate one durable slot for a registered request.
 
@@ -2113,9 +2085,35 @@ class RequestStore:
             ).fetchone()
             if seen is not None:
                 if seen["payload_digest"] != digest:
-                    conn.execute("ROLLBACK")
-                    self._stop_mediation_generation(
-                        actor, payload["generation_id"], "conflicting_reuse", now_s)
+                    # Atomic conflict stop: still inside this write
+                    # transaction, durably stop the caller's own
+                    # generation (if it is theirs) before releasing
+                    # the lock, so no concurrent allocation can slip
+                    # in between detection and stop. Another
+                    # principal's generation is never side-effected.
+                    target = conn.execute(
+                        "SELECT * FROM mediation_generations WHERE generation_id = ?",
+                        (payload["generation_id"],),
+                    ).fetchone()
+                    if (
+                        target is not None
+                        and target["principal_id"] == actor.principal_id
+                        and target["state"] == "open"
+                    ):
+                        conn.execute(
+                            "UPDATE mediation_generations SET state = 'stopped', updated_at = ?"
+                            " WHERE generation_id = ?",
+                            (now_s, payload["generation_id"]),
+                        )
+                        self._mediation_append_event(
+                            conn, payload["generation_id"], None,
+                            "generation_stopped", "conflicting_reuse",
+                            payload_digest({"generation_id": payload["generation_id"],
+                                            "reason": "conflicting_reuse"}, 0),
+                            actor, command_id, now_s)
+                        conn.execute("COMMIT")
+                    else:
+                        conn.execute("ROLLBACK")
                     raise self._deny(
                         actor, command_id, now,
                         ChangedPayload(
@@ -2126,6 +2124,9 @@ class RequestStore:
                     " WHERE generation_id = ? AND request_id = ? AND created_by = ?",
                     (payload["generation_id"], payload["request_id"], actor.principal_id),
                 ).fetchone()
+                if row is None:
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                        "mediation request not found for recorded command"))
                 conn.execute("COMMIT")
                 return {
                     "generation_id": row["generation_id"], "request_id": row["request_id"],
@@ -2168,7 +2169,7 @@ class RequestStore:
             if req["state"] != "registered":
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation request is not in registrable state for allocation",
-                    reason="mediation_scope_mismatch"))
+                    reason="mediation_request_not_registered"))
             reservation = conn.execute(
                 "SELECT * FROM allowance_reservations WHERE reservation_id = ?",
                 (gen["reservation_id"],),
@@ -2176,6 +2177,10 @@ class RequestStore:
             if reservation is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "generation reservation missing", reason="mediation_scope_mismatch"))
+            if reservation["state"] != "outstanding":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "generation reservation is not outstanding",
+                    reason="reservation_not_outstanding"))
             denominator = reservation["denominator"]
             hard_limit = reservation["hard_limit"]
             caps = [v for v in (denominator, hard_limit) if isinstance(v, int) and not isinstance(v, bool)]
@@ -2201,11 +2206,19 @@ class RequestStore:
             try:
                 window_entries = json.loads(reservation["windows_json"] or "[]")
             except ValueError:
-                window_entries = []
+                window_entries = None
+            if not isinstance(window_entries, list):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "reservation window evidence is malformed",
+                    reason="missing_window_coverage"))
             window_keys = [
                 e["key"] for e in window_entries
                 if isinstance(e, dict) and isinstance(e.get("key"), str)
-            ] or [reservation["window_key"]]
+            ]
+            if not window_keys:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "reservation window evidence is malformed",
+                    reason="missing_window_coverage"))
             for wk in window_keys:
                 sums = self._allowance_sums(
                     conn, reservation["allowance_key"], wk,
