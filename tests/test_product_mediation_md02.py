@@ -215,7 +215,7 @@ class MediationLedgerTest(CapacityWindowsTest):
             self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-2")
         self.assertEqual(ctx.exception.fields["reason"], "unresolved_exposure")
 
-        other = RequestStore(self.db)
+        other = RequestStore(self.db, evidence_resolver=self.evidence_resolver)
         self.addCleanup(other.close)
         with self.assertRaises(AdmissionDenied) as ctx:
             self._activate("gen-md02-1", "req-md02-2", "cmd-md02-act-3", store=other)
@@ -226,10 +226,24 @@ class MediationLedgerTest(CapacityWindowsTest):
             self._activate("gen-md02-1", "req-md02-1", "cmd-md02-deact-1",
                            active=False, store=other)
         self.assertEqual(ctx.exception.fields["reason"], "mediation_rewind_refused")
+        self.evidence_resolver.load({
+            "kind": "mediation_arrival",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {}, "source_authority": "synthetic_endpoint",
+            "source_id": "arrival-md02-1", "source_revision": "1",
+            "source_content_digest": hashlib.sha256(b"md02-arrival").hexdigest(),
+            "row_locator": "synthetic:arrival:md02-1",
+            "normalized_row_digest": hashlib.sha256(b"md02-arrival-norm").hexdigest(),
+            "observed_at": NOW,
+            "fields": {"generation_id": "gen-md02-1", "request_id": "req-md02-1",
+                       "endpoint_id": "endpoint-md02",
+                       "endpoint_digest": hashlib.sha256(b"md02-endpoint").hexdigest()},
+        })
         other.record_mediation_arrival(
             self.actor("os:olga"), "cmd-md02-arrive-1",
             {"generation_id": "gen-md02-1", "request_id": "req-md02-1",
              "product_id": "factorist", "endpoint_id": "endpoint-md02",
+             "arrival_ref": "arrival-md02-1",
              "endpoint_digest": hashlib.sha256(b"md02-endpoint").hexdigest()}, NOW)
         other.complete_mediation_send(
             self.actor("os:olga"), "cmd-md02-complete-1",
@@ -304,7 +318,7 @@ class MediationLedgerTest(CapacityWindowsTest):
         self.addCleanup(reopened.close)
         self.store = reopened
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 23)
+        self.assertEqual(version, 24)
         self.assertEqual(self.store.list_mediation_events("gen-md02-1"), [])
         after_bal = reopened.allowance_balances(KEY, reservation["window_key"])
         self.assertEqual(after_bal, before_bal, "upgrade must not double-debit or lose reservations")
@@ -312,7 +326,7 @@ class MediationLedgerTest(CapacityWindowsTest):
         reopened2 = RequestStore(self.db)
         self.addCleanup(reopened2.close)
         self.assertEqual(
-            reopened2._conn.execute("PRAGMA user_version").fetchone()[0], 23)
+            reopened2._conn.execute("PRAGMA user_version").fetchone()[0], 24)
         # Idempotent reopen + repeat open still works on the upgraded schema.
         opened = self._open(admitted, reservation, command_id="cmd-md02-open-after-upgrade")
         self.assertEqual(opened["state"], "open")

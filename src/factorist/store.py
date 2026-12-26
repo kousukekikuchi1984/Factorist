@@ -1017,6 +1017,7 @@ CREATE TABLE IF NOT EXISTS mediation_arrivals (
     arrival_id TEXT PRIMARY KEY,
     generation_id TEXT NOT NULL,
     request_id TEXT NOT NULL,
+    arrival_ref TEXT NOT NULL DEFAULT '',
     endpoint_id TEXT NOT NULL,
     endpoint_digest TEXT NOT NULL,
     observed_at TEXT NOT NULL,
@@ -1134,9 +1135,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 23:
+        if existing_version > 24:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 23"
+                f"store schema version {existing_version} is newer than supported version 24"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -1155,10 +1156,11 @@ class RequestStore:
         self._migrate_reconciliation_evidence_columns()
         self._migrate_reconciliation_correction_columns()
         self._migrate_resolved_facts_columns()
+        self._migrate_mediation_arrival_ref()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 23:
-            self._conn.execute("PRAGMA user_version=23")
+        if version < 24:
+            self._conn.execute("PRAGMA user_version=24")
 
 
 
@@ -1523,6 +1525,19 @@ class RequestStore:
                 time.sleep(delay)
                 delay = min(delay * 2, 0.5)
 
+    def _migrate_mediation_arrival_ref(self):
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(mediation_arrivals)")
+        }
+        if columns and "arrival_ref" not in columns:
+            try:
+                self._conn.execute(
+                    "ALTER TABLE mediation_arrivals ADD COLUMN arrival_ref TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
     def _check_schema_columns(self):
         expected = {
             "requests": {
@@ -1714,7 +1729,8 @@ class RequestStore:
                 "grant_id", "command_id", "created_at",
             },
             "mediation_arrivals": {
-                "arrival_id", "generation_id", "request_id", "endpoint_id",
+                "arrival_id", "generation_id", "request_id", "arrival_ref",
+                "endpoint_id",
                 "endpoint_digest", "observed_at", "command_id", "created_by",
                 "grant_id", "created_at",
             },
@@ -2500,6 +2516,48 @@ class RequestStore:
                 return False
         return True
 
+    def _mediation_verify_provenance(self, conn, actor, command_id, generation_id,
+                                     kind, reference, expected_fields, now,
+                                     authority, reason):
+        """Resolve+verify a typed fact at the point of use (MD11).
+
+        Returns the resolved fact dict; raises AdmissionDenied with
+        the given reason on unresolved/mismatched evidence. Fail
+        closed: unavailable resolver or any field mismatch refuses.
+        """
+        from .evidence_resolver import resolve_fact as _resolve_fact
+
+        gen = conn.execute(
+            "SELECT * FROM mediation_generations WHERE generation_id = ?",
+            (generation_id,),
+        ).fetchone()
+        admission = conn.execute(
+            "SELECT plan_id FROM admissions WHERE admission_id = ?",
+            (gen["admission_id"],),
+        ).fetchone() if gen is not None else None
+        if admission is None:
+            raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                "provenance scope unavailable", reason=reason))
+        resolved = _resolve_fact(
+            kind=kind,
+            scope={"product_id": gen["product_id"], "plan_id": admission["plan_id"]},
+            reference=reference,
+            now=now,
+            resolver=self._evidence_resolver,
+        )
+        if resolved.get("status") != "resolved":
+            raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                f"provenance unresolved: {resolved.get('reason')}", reason=reason))
+        if resolved.get("source_authority") != authority:
+            raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                "provenance authority mismatch", reason=reason))
+        fields = resolved.get("fields") or {}
+        for key, expected in expected_fields.items():
+            if fields.get(key) != expected:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    f"provenance field mismatch: {key}", reason=reason))
+        return resolved
+
     def mediation_unresolved_reason(self, generation_id):
         return self._mediation_unresolved_reason(self._conn, generation_id)
 
@@ -2890,9 +2948,11 @@ class RequestStore:
             actor, command_id, payload, now, "register_mediation_request")
         try:
             if set(payload) - {"generation_id", "request_id", "product_id",
-                               "endpoint_id", "endpoint_digest", "observed_at"}:
+                               "endpoint_id", "endpoint_digest", "observed_at",
+                               "arrival_ref"}:
                 raise InvalidPayload("unknown payload fields")
-            for field in ("generation_id", "request_id", "product_id", "endpoint_id"):
+            for field in ("generation_id", "request_id", "product_id", "endpoint_id",
+                          "arrival_ref"):
                 self._mediation_require_str(payload, field)
             self._mediation_validate_digest(payload.get("endpoint_digest"), "endpoint_digest")
             observed_at = payload.get("observed_at", now_s)
@@ -2939,12 +2999,21 @@ class RequestStore:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "no authentic committed send-start for this request",
                     reason="send_start_missing"))
+            self._mediation_verify_provenance(
+                conn, actor, command_id, payload["generation_id"], "mediation_arrival",
+                {"source_id": payload["arrival_ref"]},
+                {"generation_id": payload["generation_id"],
+                 "request_id": payload["request_id"],
+                 "endpoint_id": payload["endpoint_id"],
+                 "endpoint_digest": payload["endpoint_digest"]},
+                now, "synthetic_endpoint", "arrival_provenance_unverified")
             arrival_id = f"arr-{payload['generation_id']}-{payload['request_id']}"
             conn.execute(
                 "INSERT INTO mediation_arrivals (arrival_id, generation_id, request_id,"
-                " endpoint_id, endpoint_digest, observed_at, command_id, created_by,"
-                " grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " arrival_ref, endpoint_id, endpoint_digest, observed_at, command_id,"
+                " created_by, grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (arrival_id, payload["generation_id"], payload["request_id"],
+                 payload["arrival_ref"],
                  payload["endpoint_id"], payload["endpoint_digest"],
                  format_time(observed_at), command_id, actor.principal_id,
                  actor.grant_id, now_s))
@@ -3020,6 +3089,14 @@ class RequestStore:
                 (payload["billing_id"],)).fetchone() is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "billing fact id already recorded", reason="duplicate_billing_fact"))
+            self._mediation_verify_provenance(
+                conn, actor, command_id, payload["generation_id"], "mediation_billing",
+                {"source_id": payload["billing_id"]},
+                {"generation_id": payload["generation_id"],
+                 "request_id": payload["request_id"],
+                 "amount": amount, "currency": payload["currency"],
+                 "source_digest": payload["source_digest"]},
+                now, "synthetic_billing", "billing_provenance_unverified")
             version = 1
             corrects = payload.get("corrects_billing_id")
             if corrects:
@@ -3123,11 +3200,38 @@ class RequestStore:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "no authentic committed send-start for this arrival",
                     reason="send_start_missing"))
+            # Point-of-use provenance re-verification (MD11): both
+            # the arrival and the candidate billing fact must still
+            # resolve to matching protected observations.
+            arrival_row = conn.execute(
+                "SELECT * FROM mediation_arrivals"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if not arrival_row["arrival_ref"]:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "arrival lacks provenance reference", reason="arrival_provenance_unverified"))
+            self._mediation_verify_provenance(
+                conn, actor, command_id, payload["generation_id"], "mediation_arrival",
+                {"source_id": arrival_row["arrival_ref"]},
+                {"generation_id": payload["generation_id"],
+                 "request_id": payload["request_id"],
+                 "endpoint_id": arrival_row["endpoint_id"],
+                 "endpoint_digest": arrival_row["endpoint_digest"]},
+                now, "synthetic_endpoint", "arrival_provenance_unverified")
             fact = conn.execute(
                 "SELECT * FROM mediation_billing_facts"
                 " WHERE generation_id = ? AND request_id = ? AND effective = 1"
                 " AND consumed = 0 ORDER BY version DESC, rowid ASC LIMIT 1",
                 (payload["generation_id"], payload["request_id"])).fetchone()
+            if fact is not None:
+                self._mediation_verify_provenance(
+                    conn, actor, command_id, payload["generation_id"], "mediation_billing",
+                    {"source_id": fact["billing_id"]},
+                    {"generation_id": payload["generation_id"],
+                     "request_id": payload["request_id"],
+                     "amount": int(fact["amount"]), "currency": fact["currency"],
+                     "source_digest": fact["source_digest"]},
+                    now, "synthetic_billing", "billing_provenance_unverified")
             if fact is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "no effective billing fact for arrival", reason="billing_missing"))
