@@ -6,7 +6,7 @@ a route assessment and an operator rehearsal each confer zero live authority.
 
 ## Scope and baseline
 
-Start from MD07 at `555095e6ce4fd924e6c4f86bafddf20dc409841b`.
+The historical MD07 baseline is `555095e6ce4fd924e6c4f86bafddf20dc409841b`.
 The [mediation audit](mediation-audit.md) recorded 37 offline claims and
 53 unique methods. Preserve that evidence and its limitations. Follow the
 [workspace pins](../workspace/manifest.json), including Delegist SHA-256,
@@ -30,6 +30,17 @@ At most 100 request slots with one warning at 80 if reached, subject to
 tighter authorized limits. One attempt can contain multiple requests.
 Expiry is exclusive at the earlier of approval plus 24 hours and completion.
 Follow the [mediation contract](mediation-contract.md) for stop and recovery.
+
+### Blocking dependencies discovered after MD07
+
+MD07 is insufficient for readiness. Resolve the existing series in order:
+#212 (legal transitions), #213 (durable send-start), #214 (unresolved
+exposure), #215 (independent provenance), #216 (independent re-audit).
+Keep LR01–LR09 queued until all five have passed their own gates, including
+exact merged-main push CI, and the re-audit has no open blocking finding.
+Use the resulting reviewed revision for LR01. Repeat the design review
+on the current base if it changes. This plan does not authorize work
+outside the LR series or supersede any prior stop for Astra review.
 
 ## Evidence model
 
