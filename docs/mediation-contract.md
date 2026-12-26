@@ -317,3 +317,17 @@ keep MD02 command-consumption guarantees. No schema change;
 existing sequences and immutable history are preserved. MD09
 additionally requires durable send-start evidence at the
 arrival/settlement readers for historical rows.
+
+## 14. MD09 send-start evidence at consumers (implemented)
+
+Arrival recording, settlement, and generation closure now require
+authentic committed send-start evidence: a durable `send_started`
+event scoped to the same generation and request (and, when an
+arrival exists, an `arrival_recorded` event ordered after it).
+A mutable `active` flag, bookkeeping activation, sender return, or
+billing fact cannot substitute. Historical rows lacking that
+evidence are preserved untouched for diagnosis and refuse with
+`send_start_missing`; no markers are inferred or retroactively
+edited. Settlement rechecks the prerequisite inside its
+transaction and binds at most one effective billing fact to the
+arrival.
