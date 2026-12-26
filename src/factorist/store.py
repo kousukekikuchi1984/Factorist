@@ -2192,9 +2192,12 @@ class RequestStore:
             if not isinstance(warning_slot, int) or isinstance(warning_slot, bool) or warning_slot <= 0:
                 warning_slot = 80
             warning_slot = min(warning_slot, cap)
+            # Every request that has ever allocated counts toward the
+            # trial cap (allocated/active/returned/...), so completing
+            # a send can never refresh the trial limit.
             allocated_count = conn.execute(
                 "SELECT COUNT(*) FROM mediation_requests"
-                " WHERE generation_id = ? AND state IN ('allocated', 'active')",
+                " WHERE generation_id = ? AND state != 'registered'",
                 (payload["generation_id"],),
             ).fetchone()[0]
             if allocated_count >= cap:
@@ -2272,6 +2275,350 @@ class RequestStore:
                 "warning_emitted": warning_emitted,
                 "replayed": False,
             }
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def _mediation_active_stops(self, conn, generation_id):
+        """Distinct stop reasons raised and not yet cleared (from events)."""
+        rows = conn.execute(
+            "SELECT event_kind, reason_code FROM mediation_events"
+            " WHERE generation_id = ? AND event_kind IN"
+            " ('generation_stop_raised', 'generation_resumed') ORDER BY seq",
+            (generation_id,),
+        ).fetchall()
+        active = []
+        for row in rows:
+            if row["event_kind"] == "generation_stop_raised" and row["reason_code"] not in active:
+                active.append(row["reason_code"])
+            elif row["event_kind"] == "generation_resumed" and row["reason_code"] in active:
+                active.remove(row["reason_code"])
+        return active
+
+    def mediation_active_stops(self, generation_id):
+        return self._mediation_active_stops(self._conn, generation_id)
+
+    def _mediation_tx_begin_common(self, actor, command_id, payload, now, op):
+        try:
+            if not (isinstance(command_id, str) and command_id.strip()) or len(command_id) > 200:
+                raise InvalidPayload("command_id must be a non-empty string of at most 200 chars")
+            if not isinstance(payload, dict):
+                raise InvalidPayload("payload must be an object")
+            authorize(actor, op, payload.get("product_id"), now)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        return payload_digest(payload, 0), format_time(now)
+
+    def _mediation_replay_check(self, conn, actor, command_id, digest, now):
+        """Return replay outcome row or None; raise on changed payload. Caller holds tx."""
+        seen = conn.execute(
+            "SELECT payload_digest FROM idempotencies"
+            " WHERE principal_id = ? AND command_id = ?",
+            (actor.principal_id, command_id),
+        ).fetchone()
+        if seen is None:
+            return None
+        if seen["payload_digest"] != digest:
+            conn.execute("ROLLBACK")
+            raise self._deny(
+                actor, command_id, now,
+                ChangedPayload(f"command {command_id} already used with a changed payload"))
+        return seen
+
+    def raise_mediation_stop(self, actor, command_id, payload, now):
+        """Durably raise one distinct stop reason for a generation."""
+        import re as _re
+
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "product_id", "reason"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "product_id", "reason"):
+                self._mediation_require_str(payload, field)
+            if not _re.fullmatch(r"[a-z][a-z0-9_]{0,63}", payload["reason"]):
+                raise InvalidPayload("stop reason must be a bounded snake_case code")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT generation_id, state FROM mediation_generations"
+                    " WHERE generation_id = ?", (payload["generation_id"],)).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": row["generation_id"], "state": row["state"],
+                        "reason": payload["reason"], "replayed": True}
+            gen = conn.execute(
+                "SELECT * FROM mediation_generations WHERE generation_id = ?",
+                (payload["generation_id"],),
+            ).fetchone()
+            if gen is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation generation not found"))
+            if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "stop scope does not match generation", reason="mediation_scope_mismatch"))
+            if payload["reason"] in self._mediation_active_stops(conn, payload["generation_id"]):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "stop reason already active", reason="duplicate_stop"))
+            conn.execute(
+                "UPDATE mediation_generations SET state = 'stopped', updated_at = ?"
+                " WHERE generation_id = ?", (now_s, payload["generation_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], None, "generation_stop_raised",
+                payload["reason"], digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["generation_id"], seq))
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"], "state": "stopped",
+                    "reason": payload["reason"], "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def resume_mediation_generation(self, actor, command_id, payload, now):
+        """Clear exactly one named stop reason; never launches work."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "product_id", "clears"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "product_id", "clears"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT generation_id, state FROM mediation_generations"
+                    " WHERE generation_id = ?", (payload["generation_id"],)).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": row["generation_id"], "state": row["state"],
+                        "cleared": payload["clears"], "replayed": True}
+            gen = conn.execute(
+                "SELECT * FROM mediation_generations WHERE generation_id = ?",
+                (payload["generation_id"],),
+            ).fetchone()
+            if gen is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation generation not found"))
+            if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "resume scope does not match generation", reason="mediation_scope_mismatch"))
+            active_stops = self._mediation_active_stops(conn, payload["generation_id"])
+            if payload["clears"] not in active_stops:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "stop reason is not active", reason="unknown_stop"))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], None, "generation_resumed",
+                payload["clears"], digest, actor, command_id, now_s)
+            remaining = [r for r in active_stops if r != payload["clears"]]
+            new_state = "stopped" if remaining else "open"
+            conn.execute(
+                "UPDATE mediation_generations SET state = ?, updated_at = ?"
+                " WHERE generation_id = ?",
+                (new_state, now_s, payload["generation_id"]))
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["generation_id"], seq))
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"], "state": new_state,
+                    "cleared": payload["clears"], "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def begin_mediation_send(self, actor, command_id, payload, now):
+        """Persist the send-start marker atomically (MD05).
+
+        Revalidates generation state/stops/expiry, reservation state,
+        and request state inside one write transaction serialized
+        with stop/resume/allocation. No external call happens here;
+        the sink crossing is performed by the caller afterwards.
+        """
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT generation_id, request_id, allocated_seq, state"
+                    " FROM mediation_requests"
+                    " WHERE generation_id = ? AND request_id = ? AND created_by = ?",
+                    (payload["generation_id"], payload["request_id"], actor.principal_id),
+                ).fetchone()
+                if row is None:
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                        "mediation request not found"))
+                conn.execute("COMMIT")
+                return {"generation_id": row["generation_id"], "request_id": row["request_id"],
+                        "allocated_seq": row["allocated_seq"], "state": row["state"],
+                        "replayed": True}
+            gen = conn.execute(
+                "SELECT * FROM mediation_generations WHERE generation_id = ?",
+                (payload["generation_id"],),
+            ).fetchone()
+            if gen is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation generation not found"))
+            if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "send scope does not match generation", reason="mediation_scope_mismatch"))
+            if self._mediation_active_stops(conn, payload["generation_id"]):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "generation stop is active", reason="stop_active"))
+            if gen["state"] != "open":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "mediation generation is not open", reason="stale_generation"))
+            if parse_time(gen["expires_at"]) <= parse_time(now):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "mediation generation expired", reason="expired"))
+            reservation = conn.execute(
+                "SELECT state FROM allowance_reservations WHERE reservation_id = ?",
+                (gen["reservation_id"],),
+            ).fetchone()
+            if reservation is None or reservation["state"] != "outstanding":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "generation reservation is not outstanding",
+                    reason="reservation_not_outstanding"))
+            req = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"]),
+            ).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            if req["state"] in ("active", "returned"):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "send permit already consumed", reason="permit_consumed"))
+            if req["state"] != "allocated":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "mediation request is not allocated", reason="not_allocated"))
+            other_active = conn.execute(
+                "SELECT request_id FROM mediation_requests"
+                " WHERE generation_id = ? AND state = 'active' LIMIT 1",
+                (payload["generation_id"],),
+            ).fetchone()
+            if other_active is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "another mediation request is already in flight", reason="in_flight_active"))
+            conn.execute(
+                "UPDATE mediation_requests SET state = 'active', updated_at = ?"
+                " WHERE generation_id = ? AND request_id = ?",
+                (now_s, payload["generation_id"], payload["request_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                "send_started", None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"],
+                    "allocated_seq": req["allocated_seq"], "state": "active",
+                    "event_seq": seq, "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def complete_mediation_send(self, actor, command_id, payload, now):
+        """Record sender return for the in-flight request (no arrival claim)."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT generation_id, request_id, allocated_seq, state"
+                    " FROM mediation_requests"
+                    " WHERE generation_id = ? AND request_id = ? AND created_by = ?",
+                    (payload["generation_id"], payload["request_id"], actor.principal_id),
+                ).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": row["generation_id"], "request_id": row["request_id"],
+                        "allocated_seq": row["allocated_seq"], "state": row["state"],
+                        "replayed": True}
+            req = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"]),
+            ).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            if req["created_by"] != actor.principal_id:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "complete scope does not match request", reason="mediation_scope_mismatch"))
+            if req["state"] != "active":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "mediation request is not in flight", reason="not_in_flight"))
+            conn.execute(
+                "UPDATE mediation_requests SET state = 'returned', updated_at = ?"
+                " WHERE generation_id = ? AND request_id = ?",
+                (now_s, payload["generation_id"], payload["request_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                "sender_returned", None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"],
+                    "allocated_seq": req["allocated_seq"], "state": "returned",
+                    "event_seq": seq, "replayed": False}
         except StoreError:
             raise
         except Exception:
