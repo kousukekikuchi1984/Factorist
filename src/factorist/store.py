@@ -2435,6 +2435,39 @@ class RequestStore:
                 return "unresolved_delivery"
         return None
 
+    def _mediation_send_start_ok(self, conn, generation_id, request_id):
+        """Authentic committed send-start evidence for (generation, request).
+
+        Requires a durable ``send_started`` event scoped to the same
+        generation+request. A mutable active flag, bookkeeping
+        activation, sender return, or billing fact cannot substitute.
+        When an arrival row exists, its ``arrival_recorded`` event
+        must also exist and follow the start in sequence (historical
+        row-only or out-of-order arrivals are refused, preserved).
+        """
+        start = conn.execute(
+            "SELECT seq FROM mediation_events"
+            " WHERE generation_id = ? AND request_id = ? AND event_kind = 'send_started'"
+            " ORDER BY seq LIMIT 1",
+            (generation_id, request_id),
+        ).fetchone()
+        if start is None:
+            return False
+        has_arrival = conn.execute(
+            "SELECT 1 FROM mediation_arrivals"
+            " WHERE generation_id = ? AND request_id = ?",
+            (generation_id, request_id)).fetchone() is not None
+        if has_arrival:
+            arr_ev = conn.execute(
+                "SELECT seq FROM mediation_events"
+                " WHERE generation_id = ? AND request_id = ?"
+                " AND event_kind = 'arrival_recorded' ORDER BY seq LIMIT 1",
+                (generation_id, request_id),
+            ).fetchone()
+            if arr_ev is None or arr_ev["seq"] < start["seq"]:
+                return False
+        return True
+
     def mediation_unresolved_reason(self, generation_id):
         return self._mediation_unresolved_reason(self._conn, generation_id)
 
@@ -2854,6 +2887,11 @@ class RequestStore:
             if existing is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "arrival already recorded for request", reason="duplicate_arrival"))
+            if not self._mediation_send_start_ok(
+                    conn, payload["generation_id"], payload["request_id"]):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "no authentic committed send-start for this request",
+                    reason="send_start_missing"))
             arrival_id = f"arr-{payload['generation_id']}-{payload['request_id']}"
             conn.execute(
                 "INSERT INTO mediation_arrivals (arrival_id, generation_id, request_id,"
@@ -3033,10 +3071,15 @@ class RequestStore:
             if arrival is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "no independent arrival to settle", reason="billing_without_arrival"))
+            if not self._mediation_send_start_ok(
+                    conn, payload["generation_id"], payload["request_id"]):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "no authentic committed send-start for this arrival",
+                    reason="send_start_missing"))
             fact = conn.execute(
                 "SELECT * FROM mediation_billing_facts"
                 " WHERE generation_id = ? AND request_id = ? AND effective = 1"
-                " AND consumed = 0 ORDER BY version DESC LIMIT 1",
+                " AND consumed = 0 ORDER BY version DESC, rowid ASC LIMIT 1",
                 (payload["generation_id"], payload["request_id"])).fetchone()
             if fact is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
@@ -3272,6 +3315,15 @@ class RequestStore:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "unresolved mediation exposure blocks closure",
                     reason=self._mediation_unresolved_reason(conn, payload["generation_id"])))
+            for req_row in conn.execute(
+                "SELECT request_id FROM mediation_requests"
+                " WHERE generation_id = ? AND state IN ('billed', 'arrived')",
+                (payload["generation_id"],)).fetchall():
+                if not self._mediation_send_start_ok(
+                        conn, payload["generation_id"], req_row["request_id"]):
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "terminal request lacks authentic send-start evidence",
+                        reason="send_start_missing"))
             pending = conn.execute(
                 "SELECT COUNT(*) FROM mediation_requests"
                 " WHERE generation_id = ? AND state NOT IN ('billed', 'released')",
