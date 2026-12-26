@@ -605,7 +605,7 @@ class MigrationTest(ContextTestCase):
         self.assertEqual(len(reopened.list_pending_operations()), 1)
         reopened.close()
         raw = __import__("sqlite3").connect(self.db)
-        self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 21)
+        self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 22)
         raw.execute("PRAGMA user_version=99")
         raw.commit()
         raw.close()

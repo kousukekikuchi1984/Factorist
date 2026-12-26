@@ -201,3 +201,20 @@ exposure preservation after reopen.
   denial, is out of scope and forbidden by this contract.
 - D1-D7 remain unproved for live use. Final independent
   acceptance remains with Astra and the owner.
+
+## 8. MD02 persistence (implemented)
+
+Schema v22 adds the mediation ledger to the Factorist store:
+`mediation_generations` (one trial per approval/trial ref and one
+supervised attempt per admission, bound to product, principal, plan
+revision digest, policy digest, admission, reservation, allowance
+key/window, route digest, generation and expiry),
+`mediation_requests` (unique `(generation, request)` identity with
+monotonic `allocated_seq`, at most one `active` request per
+generation enforced by a partial unique index), and append-only
+`mediation_events` (per-generation monotonic `seq`, bounded reason
+codes, payload digests only — no prompts, responses, secrets or raw
+account identifiers; UPDATE/DELETE are trigger-rejected).
+Existing reservations/attempts remain authoritative; opening or
+registering writes no allowance debit. Dispatch is not enabled by
+MD02 (MD05 owns serialized delivery).
