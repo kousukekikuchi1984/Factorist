@@ -523,6 +523,250 @@
       ],
       "coverage": "proved_offline",
       "residual_limit": "Real Delegist client compatibility and external enforcement remain unverified; D1-D7 blocked for live use."
+    },
+    {
+      "id": "AST-MD-05",
+      "criterion": "Astra AST-MD-05: register/activate-without-start must not permit arrival/settlement or closure; durable start evidence required.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_ast_md05_register_only_cannot_activate_arrive_or_settle",
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_arrival_without_send_start_refused_and_preserved"
+      ],
+      "assertion_refs": [
+        "with self.assertRaises(AdmissionDenied) as ctx:",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"send_start_missing\")",
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic store only; proves no arrival/settlement/closure without durable send-start evidence. Real provider-side send/start proof remains unverified."
+    },
+    {
+      "id": "AST-MD-06",
+      "criterion": "Astra AST-MD-06: returned-without-arrival exposure cannot be cleared by label rewind/deactivate/reopen; durable unresolved reason blocks unsafe actions.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_ast_md06_deactivate_cannot_rewind_returned_unresolved",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_returned_to_registered_rewind_row_stays_blocked_after_reopens"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "\"unresolved_delivery\")",
+        "self.assertEqual(len(starts), 1, \"zero additional starts while blocked\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic store/reopen fixtures only; proves durable exposure derivation blocks rewind/restart. Real external delivery/observer behavior remains unverified."
+    },
+    {
+      "id": "MD08-AC1",
+      "criterion": "Reproduce both pre-fix sequences (register-activate-arrive-settle; start-return-deactivate-reopen-second-start) and record safe refusal after fix.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_ast_md05_register_only_cannot_activate_arrive_or_settle",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_ast_md06_deactivate_cannot_rewind_returned_unresolved"
+      ],
+      "assertion_refs": [
+        "with self.assertRaises(AdmissionDenied) as ctx:",
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "self.assertIsNone("
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Reproduced on current code as fixed refusals (pre-fix outcomes documented by issue/PR history), synthetic only; no live provider path."
+    },
+    {
+      "id": "MD08-AC2",
+      "criterion": "Explicit transition table at write boundary: bookkeeping cannot mint send permit, rewind delivery, or revive terminal work; only protected delivery path may authorize crossing.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_ast_md05_register_only_cannot_activate_arrive_or_settle",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_control_without_reset_retains_unresolved_delivery",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_terminal_states_cannot_be_revived_by_bookkeeping"
+      ],
+      "assertion_refs": [
+        "with self.assertRaises(AdmissionDenied) as ctx:",
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "self.assertEqual("
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Store write-boundary only on synthetic rows; does not prove external host cannot bypass host sender."
+    },
+    {
+      "id": "MD08-AC3",
+      "criterion": "Deterministic competing connections, command replay, stale generation and cross-principal cases: one in-flight request at most, no extra start/slot, no exposure loss, stable event order after two reopens.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_competing_connections_one_activation_and_replay",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_stale_generation_and_cross_principal_activation_refused",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_allocated_activation_and_recorded_noops"
+      ],
+      "assertion_refs": [
+        "self.assertFalse(any(t.is_alive() for t in threads))",
+        "self.assertEqual(len(oks), 1, outcomes)",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stale_generation\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "SQLite-thread contention on local store only; no distributed scheduler/provider concurrency evidence."
+    },
+    {
+      "id": "MD08-AC4",
+      "criterion": "Compatibility/migration: keep existing reservations, sequence high-water marks and immutable history; no fabricated historical authorization.",
+      "test_ids": [
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_control_without_reset_retains_unresolved_delivery",
+        "tests.test_product_mediation_md08.MediationTransitionTableTest.test_allocated_activation_and_recorded_noops"
+      ],
+      "assertion_refs": [
+        "self.assertFalse(noop[\"replayed\"])",
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "self.assertEqual("
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Compatibility proven for covered synthetic rows/commands only; real historical production-schema migration not exercised."
+    },
+    {
+      "id": "MD09-AC1",
+      "criterion": "Require authentic committed send-start for same generation/request/scoped attempt/slot before arrival; recheck prerequisite and matching arrival inside settlement transaction.",
+      "test_ids": [
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_arrival_without_send_start_refused_and_preserved",
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_foreign_send_start_does_not_authorize_other_request"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"send_start_missing\")",
+        "self.assertEqual(settled[\"billing_id\"], \"bill-md09-1\")",
+        "self.assertIsNotNone(self.store.get_mediation_arrival(\"gen-md03-1\", \"req-md05-1\"))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic durable-event checks only; no real provider dispatch proof or external send attestation."
+    },
+    {
+      "id": "MD09-AC2",
+      "criterion": "Isolated pre-fix-style inconsistent fixtures: missing/foreign/conflicting/out-of-order evidence after reopen; block unsafe closure or newly posted settlement; no inferred markers/retroactive edits.",
+      "test_ids": [
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_out_of_order_arrival_before_start_refused",
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_historical_billed_without_start_blocks_closure"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"send_start_missing\")",
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))",
+        "self.assertIsNone("
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Fixtures are synthetic/in-process; proves fail-closed handling of inconsistent rows, not real-world evidence ingestion."
+    },
+    {
+      "id": "MD09-AC3",
+      "criterion": "Exact durable refusal reasons/count/balance/settlement deltas; delayed confirmation/crash after confirmed arrival before return settles at most once under races/replays; never clear exposure or grant acceptance.",
+      "test_ids": [
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_delayed_confirmation_and_crash_after_arrival_settle_once",
+        "tests.test_product_mediation_md09.MediationSendStartEvidenceTest.test_competing_reconcile_settles_at_most_once"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(settled[\"billing_id\"], \"bill-md09-1\")",
+        "self.assertFalse(any(t.is_alive() for t in threads))",
+        "self.assertEqual(settlements, 1)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Local crash/reopen and thread races only; no distributed exactly-once transport or real billing source."
+    },
+    {
+      "id": "MD10-AC1",
+      "criterion": "Exposure derived from scoped durable start/return/verified arrival/valid release history; missing return after start stays unresolved_exposure; return without confirmation stays unresolved_delivery; mutable label alone never clears.",
+      "test_ids": [
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_forged_released_label_does_not_clear_exposure",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_billed_without_return_stays_unresolved_exposure"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "\"unresolved_exposure\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic durable rows only; proves reader/transition derivation, not real endpoint observation."
+    },
+    {
+      "id": "MD10-AC2",
+      "criterion": "Allocation/send-start/resume/release/closure check same durable rules; no clearing stop/slot recycle/reauthorization/erased exposure; rejected/replayed ops do not initiate sends.",
+      "test_ids": [
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_replayed_allocate_while_unresolved_starts_nothing",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_release_contradicted_by_send_start_refused",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_settled_rewind_cannot_reauthorize_send_or_allocation"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_delivery\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"contradictory_evidence\")",
+        "self.assertTrue(replay[\"replayed\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Store/service boundary only; external side effects outside the store are not proven absent beyond synthetic no-send assertions."
+    },
+    {
+      "id": "MD10-AC3",
+      "criterion": "Original reset sequence plus pre-fix returned-to-registered row, two fresh reopens, recovery scans, competing/idempotent replays; exact reasons/counts/sequences/balances/zero additional arrivals while blocked; positive delayed arrival resolves only matching delivery.",
+      "test_ids": [
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_returned_to_registered_rewind_row_stays_blocked_after_reopens",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_delayed_arrival_resolves_only_matching_delivery",
+        "tests.test_product_mediation_md10.MediationDurableExposureTest.test_legitimate_verified_release_still_resolves"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "self.assertEqual(len(starts), 1, \"zero additional starts while blocked\")",
+        "self.assertIsNone(self.store.mediation_unresolved_reason(\"gen-md03-1\"))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic reopen/recovery only; no real process crash or external sink."
+    },
+    {
+      "id": "MD11-AC1",
+      "criterion": "Trace/document which principal/component supplies/verifies/persists each fact; independent synthetic source of truth for arrivals/billing; missing/unavailable evidence fails closed; no caller-controlled trust switches.",
+      "test_ids": [
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_requester_alone_cannot_manufacture_arrival",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_billing_fact_without_provenance_refused"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"arrival_provenance_unverified\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_provenance_unverified\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic resolver facts only; real endpoint/billing authorities and live enforcement remain external-host dependent and unverified."
+    },
+    {
+      "id": "MD11-AC2",
+      "criterion": "Requester alone cannot manufacture delivery/settlement with arbitrary IDs/digests/timestamps/zero-cost/copied records; reject mismatched scope/route/request/generation/identity/timing/version; verify at point of use.",
+      "test_ids": [
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_copied_arrival_fact_for_other_request_refused",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_billing_fact_field_mismatch_refused",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_backdated_arrival_observed_at_refused",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_reconcile_reverifies_provenance_at_point_of_use"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"arrival_provenance_unverified\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_provenance_unverified\")",
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic provenance fixtures only; no real observer signatures or billing-source attestation."
+    },
+    {
+      "id": "MD11-AC3",
+      "criterion": "Delayed/duplicate evidence, conflicting IDs, correction chains, stale versions, unexpected charges, correction-vs-settlement races; immutable evidence/held exposure; positive path exactly one posting incl after reopen; no acceptance/allowance settlement/implicit authorization.",
+      "test_ids": [
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_positive_path_after_reopen_exactly_one_posting",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_correction_chain_and_settlement_race",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_reconcile_refuses_when_resolved_arrival_timing_conflicts"
+      ],
+      "assertion_refs": [
+        "self.assertFalse(settled[\"replayed\"])",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"correction_after_settlement\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic records/races only; no real payment rail or distributed settlement."
+    },
+    {
+      "id": "MD11-AC4",
+      "criterion": "Document what is enforced inside Factorist and what still depends on a future external host; all providers unavailable offline; no compatibility/live-enforcement claims.",
+      "test_ids": [
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_requester_alone_cannot_manufacture_arrival",
+        "tests.test_product_mediation_md11.MediationProvenanceTest.test_reconcile_reverifies_provenance_at_point_of_use"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"arrival_provenance_unverified\")",
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Documentation boundary supported by fail-closed synthetic tests only; external host enforcement remains unimplemented/unverified."
     }
   ]
 }

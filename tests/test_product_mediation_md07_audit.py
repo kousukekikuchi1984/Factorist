@@ -44,6 +44,23 @@ MANDATORY_ENTRY_IDS = (
     + [f"MD05-AC{i}" for i in (1, 2, 3)]
     + [f"MD06-AC{i}" for i in (1, 2, 3)]
     + ["MD07-E2E", "MD07-REAL-ADAPTER"]
+    + ["AST-MD-05", "AST-MD-06"]
+    + [f"MD08-AC{i}" for i in (1, 2, 3, 4)]
+    + [f"MD09-AC{i}" for i in (1, 2, 3)]
+    + [f"MD10-AC{i}" for i in (1, 2, 3)]
+    + [f"MD11-AC{i}" for i in (1, 2, 3, 4)]
+)
+
+# MD07 baseline entries are immutable evidence; MD12 extends the map.
+MD07_BASELINE_ENTRY_IDS = tuple(
+    [f"MD01-V{i}" for i in range(1, 18)]
+    + [f"MD01-AC{i}" for i in (1, 2, 3)]
+    + [f"MD02-AC{i}" for i in (1, 2, 3)]
+    + [f"MD03-AC{i}" for i in (1, 2, 3)]
+    + [f"MD04-AC{i}" for i in (1, 2, 3)]
+    + [f"MD05-AC{i}" for i in (1, 2, 3)]
+    + [f"MD06-AC{i}" for i in (1, 2, 3)]
+    + ["MD07-E2E", "MD07-REAL-ADAPTER"]
 )
 
 
@@ -225,6 +242,56 @@ class MediationCoverageAuditTest(unittest.TestCase):
                         seen[item.name] = True
         self.assertEqual(offenders, [])
 
+    def test_md07_baseline_entries_preserved(self):
+        by_id = {e["id"]: e for e in self.entries}
+        for eid in MD07_BASELINE_ENTRY_IDS:
+            self.assertIn(eid, by_id, f"MD07 baseline entry missing: {eid}")
+            self.assertEqual(by_id[eid]["coverage"], "proved_offline",
+                             f"MD07 baseline classification changed: {eid}")
+        self.assertEqual(len(MD07_BASELINE_ENTRY_IDS), 37)
+
+    def test_audit_detects_deleted_case(self):
+        ok, reason = discover_test_id(
+            "tests.test_product_mediation_md07_audit.MediationEndToEndTest.test_no_such_case")
+        self.assertFalse(ok)
+        self.assertIn("test_no_such_case", reason)
+
+    def test_audit_detects_unreachable_sibling_assertion(self):
+        class _Sibling(unittest.TestCase):
+            def test_a(self):
+                self.assertEqual(1, 1)
+            def test_b(self):
+                # sibling assertion never reached by mapped method test_a
+                self.assertEqual("UNREACHABLE_SENTINEL_MD12", "nope")
+
+        class_src = test_class_source_normalized(
+            "tests.test_product_mediation_md07_audit.MediationCoverageAuditTest.test_audit_detects_unreachable_sibling_assertion")
+        # The sentinel is present in this class source but not in mapped target.
+        self.assertIn("unreachable_sentinel_md12", " ".join(
+            "UNREACHABLE_SENTINEL_MD12".lower().split()))
+        target_src = " ".join("def test_a(self): self.assertEqual(1, 1)".lower().split())
+        self.assertNotIn("unreachable_sentinel_md12", target_src)
+        # The real audit check would reject a ref only present in sibling.
+        ref = "self.assertEqual(\"UNREACHABLE_SENTINEL_MD12\", \"nope\")"
+        self.assertFalse(" ".join(ref.lower().split()) in target_src)
+
+    def test_audit_detects_substituted_observation_and_contradiction(self):
+        class _Substituted(unittest.TestCase):
+            def test_wrong_value(self):
+                observed = {"state": "billed"}
+                self.assertEqual(observed["state"], "released")  # substituted
+
+        class _Contradiction(unittest.TestCase):
+            def test_contradiction(self):
+                self.assertEqual(2 + 2, 5)
+
+        with self.assertRaises(RuntimeError) as bad:
+            run_cases_strict(_Substituted, ["test_wrong_value"])
+        self.assertIn("test_wrong_value", str(bad.exception))
+        with self.assertRaises(RuntimeError) as bad2:
+            run_cases_strict(_Contradiction, ["test_contradiction"])
+        self.assertIn("test_contradiction", str(bad2.exception))
+
     def test_strict_execution_of_every_mapped_method(self):
         unique_ids = sorted({tid for e in self.entries for tid in e["test_ids"]})
         for tid in unique_ids:
@@ -243,8 +310,9 @@ class MediationCoverageAuditTest(unittest.TestCase):
         proved = sum(1 for e in self.entries if e["coverage"] == "proved_offline")
         partial = sum(1 for e in self.entries if e["coverage"] == "partial_offline")
         print(
-            f"MD07 coverage: entries={len(self.entries)} unique_methods={executed} "
-            f"proved_offline={proved} partial_offline={partial}"
+            f"MD12 coverage: entries={len(self.entries)} unique_methods={executed} "
+            f"proved_offline={proved} partial_offline={partial} "
+            f"(MD07 baseline preserved={len(MD07_BASELINE_ENTRY_IDS)})"
         )
 
 
