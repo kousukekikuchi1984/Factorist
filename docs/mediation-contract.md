@@ -292,3 +292,28 @@ never recycles its sequence. Settlement binds one effective
 billing fact to one arrival exactly once (`duplicate_settlement`
 held thereafter); mediation settlement settles no allowance
 reservation and grants no acceptance.
+
+## 13. MD08 bookkeeping transition table (implemented)
+
+`set_mediation_request_active` is ledger bookkeeping only and
+must never mint a send permit or rewind delivery state:
+
+| From \\ Op | activate=True | activate=False |
+|---|---|---|
+| `registered` | refused (`mediation_activation_requires_allocation`) | recorded no-op (command consumed) |
+| `allocated` | refused (`mediation_activation_not_authorized` — a slot is not permission to send; use `begin_mediation_send`) | recorded no-op, state unchanged |
+| `active` | recorded no-op | refused rewind (`mediation_rewind_refused`) |
+| `returned` / `arrived` / `ambiguous` | refused rewind | refused rewind |
+| `billed` / `released` | refused rewind (no revival) | refused rewind |
+
+Only `begin_mediation_send` authorizes a fresh crossing.
+Compatibility: the MD02 bookkeeping primitive can no longer
+create the `active` state at all (activation from `registered`
+refused for missing allocation; from `allocated` refused
+because a slot is not permission to send). Callers must use the
+protected delivery path (`begin_mediation_send`) to start.
+Recorded no-ops for already-active / not-yet-active requests
+keep MD02 command-consumption guarantees. No schema change;
+existing sequences and immutable history are preserved. MD09
+additionally requires durable send-start evidence at the
+arrival/settlement readers for historical rows.
