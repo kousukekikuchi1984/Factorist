@@ -274,3 +274,21 @@ stop-first yields zero arrivals; send-first permits only the
 already-started request to cross. `complete_mediation_send`
 records sender return (`active -> returned`) separately from any
 independent arrival; MD06 owns arrival/billing reconciliation.
+
+## 12. MD06 recovery and reconciliation (implemented)
+
+Schema v23 adds `mediation_arrivals` (independent endpoint records,
+unique per request), `mediation_billing_facts` (versioned,
+correctable before settlement, immutable history), and
+`mediation_settlements` (unique per request). Recovery is an
+explicit scan after reopen: in-flight sends become `arrived` (when
+an independent arrival exists) or `ambiguous`; exposure is derived
+from durable events, so a started-not-returned send blocks further
+allocation/send/resume even after its arrival is billed, and a
+returned-without-arrival request blocks as `unresolved_delivery`
+until a delayed independent crossing resolves it. Release requires
+an independently resolved no-start proof bound to the request and
+never recycles its sequence. Settlement binds one effective
+billing fact to one arrival exactly once (`duplicate_settlement`
+held thereafter); mediation settlement settles no allowance
+reservation and grants no acceptance.

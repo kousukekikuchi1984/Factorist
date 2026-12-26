@@ -409,3 +409,52 @@ class MediationService:
 
     def complete_send(self, actor, command_id, payload, now):
         return self.store.complete_mediation_send(actor, command_id, payload, now)
+
+    def release_request(self, actor, command_id, payload, now):
+        """Release only on an independently resolved no-start fact."""
+        frozen = self.freeze(payload)
+        body = frozen.payload
+        for field in ("generation_id", "request_id", "product_id", "proof_ref"):
+            if not (isinstance(body.get(field), str) and body[field].strip()):
+                raise InvalidPayload(f"{field} must be a non-empty string")
+        conn = self.store._conn
+        gen = conn.execute(
+            "SELECT * FROM mediation_generations WHERE generation_id = ?",
+            (body["generation_id"],),
+        ).fetchone()
+        if gen is None:
+            raise NotFound(f"mediation generation {body['generation_id']} not found")
+        admission = conn.execute(
+            "SELECT * FROM admissions WHERE admission_id = ?", (gen["admission_id"],),
+        ).fetchone()
+        if admission is None:
+            raise _deny("mediation_scope_mismatch", "generation admission missing")
+        resolved = resolve_fact(
+            kind="mediation_no_start",
+            scope={"product_id": body["product_id"], "plan_id": admission["plan_id"]},
+            reference={"source_id": body["proof_ref"]},
+            now=now,
+            resolver=self.resolver,
+        )
+        if resolved.get("status") != "resolved":
+            raise _deny("nonstart_unproven",
+                        f"no-start proof unresolved: {resolved.get('reason')}")
+        fields = resolved.get("fields") or {}
+        if (
+            fields.get("generation_id") != body["generation_id"]
+            or fields.get("request_id") != body["request_id"]
+            or fields.get("no_start") is not True
+        ):
+            raise _deny("nonstart_unproven", "no-start fact does not bind this request")
+        proof_digest = payload_digest(
+            {"generation_id": body["generation_id"], "request_id": body["request_id"],
+             "source_id": resolved.get("source_id"),
+             "source_content_digest": resolved.get("source_content_digest")}, 0)
+        return self.store.release_mediation_request(
+            actor, command_id,
+            {"generation_id": body["generation_id"],
+             "request_id": body["request_id"],
+             "product_id": body["product_id"],
+             "proof_digest": proof_digest},
+            now,
+        )
