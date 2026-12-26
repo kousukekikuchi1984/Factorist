@@ -3198,6 +3198,66 @@ class RequestStore:
             (generation_id, request_id)).fetchone()
         return dict(row) if row is not None else None
 
+    def close_mediation_generation(self, actor, command_id, payload, now):
+        """Close a generation only when every request is terminal (MD07)."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "product_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "product_id"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT state FROM mediation_generations WHERE generation_id = ?",
+                    (payload["generation_id"],)).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"],
+                        "state": row["state"] if row else None, "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            if gen["state"] != "open":
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "mediation generation is not open", reason="stale_generation"))
+            if self._mediation_unresolved_reason(conn, payload["generation_id"]) is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "unresolved mediation exposure blocks closure",
+                    reason=self._mediation_unresolved_reason(conn, payload["generation_id"])))
+            pending = conn.execute(
+                "SELECT COUNT(*) FROM mediation_requests"
+                " WHERE generation_id = ? AND state NOT IN ('billed', 'released')",
+                (payload["generation_id"],)).fetchone()[0]
+            if pending:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "generation has non-terminal requests", reason="generation_not_closable"))
+            conn.execute(
+                "UPDATE mediation_generations SET state = 'closed', updated_at = ?"
+                " WHERE generation_id = ?", (now_s, payload["generation_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], None, "generation_closed",
+                None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["generation_id"], seq))
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"], "state": "closed",
+                    "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
     def get_mediation_generation(self, generation_id):
         row = self._conn.execute(
             "SELECT * FROM mediation_generations WHERE generation_id = ?", (generation_id,),
