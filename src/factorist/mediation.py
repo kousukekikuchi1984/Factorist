@@ -366,6 +366,8 @@ class MediationService:
         ).fetchone()
         if admission is None:
             raise _deny("mediation_scope_mismatch", "generation admission missing")
+        if parse_time(now) >= parse_time(gen["expires_at"]):
+            raise _deny("expired", "mediation generation expired (exclusive)")
         route_digest = self._revalidate_route(body, admission, now)
         if route_digest != gen["route_digest"]:
             raise _deny("mismatched_route", "effective route changed since opening")

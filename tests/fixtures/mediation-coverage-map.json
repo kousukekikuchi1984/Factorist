@@ -1,0 +1,528 @@
+{
+  "schema_version": 1,
+  "description": "P12-MD07 evidence map: every MD01-MD06 acceptance item, original MD01 vector, and MD07 integration claim mapped to discoverable tests, reachable assertion refs, coverage and residual limits. Strict execution is enforced by tests/test_product_mediation_md07_audit.py.",
+  "entries": [
+    {
+      "id": "MD01-V1",
+      "criterion": "MD01 mediation oracle vector V1 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V2",
+      "criterion": "MD01 mediation oracle vector V2 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V3",
+      "criterion": "MD01 mediation oracle vector V3 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V4",
+      "criterion": "MD01 mediation oracle vector V4 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V5",
+      "criterion": "MD01 mediation oracle vector V5 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V6",
+      "criterion": "MD01 mediation oracle vector V6 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V7",
+      "criterion": "MD01 mediation oracle vector V7 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V8",
+      "criterion": "MD01 mediation oracle vector V8 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V9",
+      "criterion": "MD01 mediation oracle vector V9 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V10",
+      "criterion": "MD01 mediation oracle vector V10 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V11",
+      "criterion": "MD01 mediation oracle vector V11 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V12",
+      "criterion": "MD01 mediation oracle vector V12 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V13",
+      "criterion": "MD01 mediation oracle vector V13 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V14",
+      "criterion": "MD01 mediation oracle vector V14 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V15",
+      "criterion": "MD01 mediation oracle vector V15 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V16",
+      "criterion": "MD01 mediation oracle vector V16 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-V17",
+      "criterion": "MD01 mediation oracle vector V17 target counts states refusals checkpoints",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(actual[\"states\"], expected[\"states\"], vector[\"id\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target oracle model only; product persistence/implementation proof is in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-AC1",
+      "criterion": "open submit stop reconcile operations trusted inputs state transitions refusal reasons ownership one attempt one sender at most one in flight no reusable permit",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_contract_doc_covers_operations_and_count_distinctions",
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertIn(token, text)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Contract/oracle level; live client enforcement unverified (D1-D7 blocked)."
+    },
+    {
+      "id": "MD01-AC2",
+      "criterion": "distinguish submission durable slot send-start sink return independent arrival billing warning cap duplicate stop authority drift ambiguous crash counts balances",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(actual[\"counts\"], expected[\"counts\"], vector[\"id\"])",
+        "self.assertEqual(oracle.endpoint.count, expected[\"counts\"][\"arrived\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Target vectors; product behavior mapped in MD02-MD06 entries."
+    },
+    {
+      "id": "MD01-AC3",
+      "criterion": "deterministic harness independent fake endpoint synthetic clock adapter claimed success cannot manufacture arrival opaque denial observable",
+      "test_ids": [
+        "tests.test_product_mediation_md01.MediationFanoutProbeTest.test_probe_claimed_success_cannot_manufacture_arrival",
+        "tests.test_product_mediation_md01.MediationFanoutProbeTest.test_probe_opaque_route_denied_zero_invocations"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(fake.calls, 1)",
+        "self.assertEqual(outcome[\"state\"], \"held\", outcome)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic endpoint only; no live transport."
+    },
+    {
+      "id": "MD02-AC1",
+      "criterion": "bind one trial per approval one supervised attempt product principal revision policy admission reservation period route generation expiry reject cross-scope stale",
+      "test_ids": [
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_fresh_open_register_sequence_events_and_no_double_debit",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_cross_scope_stale_and_rollback_leave_no_rows"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(gen[\"reservation_id\"], reservation[\"reservation_id\"])",
+        "self.assertEqual(opened[\"state\"], \"open\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "approval_ref/trial_ref are bounded refs bound by uniqueness, not FK to an approval table."
+    },
+    {
+      "id": "MD02-AC2",
+      "criterion": "unique trial request identity allocated sequence at most one active monotonic counters append-only events digests bounded reason codes only no secrets",
+      "test_ids": [
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_fresh_open_register_sequence_events_and_no_double_debit",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_one_active_enforced_across_connections",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_events_append_only_triggers",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_noop_deactivate_consumes_command_id"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_trial_exists\")",
+        "self.assertEqual([e[\"event_kind\"] for e in events], [\"generation_opened\", \"request_registered\", \"request_registered\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Activate/deactivate shares register operation name (fail-closed primitive; MD05 serialization is separate)."
+    },
+    {
+      "id": "MD02-AC3",
+      "criterion": "fresh creation upgrade preceding schema repeat open rollback conflicting inserts two connections reopen stability no inferred approvals no reset no double debit",
+      "test_ids": [
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_upgrade_from_preceding_schema_v21_and_reopen_stability",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_conflicting_open_across_connections_exactly_one_wins",
+        "tests.test_product_mediation_md02.MediationLedgerTest.test_cross_principal_same_command_replays_own_row"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(after_bal, before_bal, \"upgrade must not double-debit or lose reservations\")",
+        "self.assertEqual(opened[\"state\"], \"open\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Upgrade adds empty ledger tables; historical mediation approvals are never inferred."
+    },
+    {
+      "id": "MD03-AC1",
+      "criterion": "revalidate owner decision scope version sender ownership generation reservation every window trusted time expire earlier approval 24 hours attempt completion reject missing exempt ambiguous stale",
+      "test_ids": [
+        "tests.test_product_mediation_md03.MediationOpenTest.test_positive_open_expires_at_approval_plus_24h",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_missing_owner_decision_denied",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_attempt_completed_denied",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_expiry_is_exclusive_at_approval_plus_24h",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_just_before_expiry_succeeds"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(result[\"state\"], \"open\")",
+        "self.assertEqual(gen[\"expires_at\"], \"2026-01-02T00:00:00.000000Z\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "approval_ref string itself is bounded-validated; owner decision proven via run grant existence/timing."
+    },
+    {
+      "id": "MD03-AC2",
+      "criterion": "independently bound destination exact model variant free-only account zero charge non-bypassable mediation reject trust flags overrides redirects batches retries fallback freeze payload only synthetic bindings succeed",
+      "test_ids": [
+        "tests.test_product_mediation_md03.MediationOpenTest.test_missing_binding_fact_denied_zero_invocations",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_mismatched_route_denied",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_unverified_exclusivity_and_charge_denied",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_paid_account_fact_denied",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_opaque_host_binding_denied_even_with_valid_fact",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_caller_trust_flag_rejected_at_freeze",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_changed_payload_after_freeze_does_not_change_open"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(self.fake.calls, 1, \"denied open must cause zero invocations beyond prelude\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Only synthetic_host authority succeeds; real provider route/account evidence unverified (D1-D7)."
+    },
+    {
+      "id": "MD03-AC3",
+      "criterion": "positive negative controls changed payload mismatched route unverified exclusivity denied opens zero invocations arrivals pinned DelegistAdapter opaque hold legacy preserved",
+      "test_ids": [
+        "tests.test_product_mediation_md03.MediationOpenTest.test_missing_binding_fact_denied_zero_invocations",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_changed_payload_after_freeze_does_not_change_open",
+        "tests.test_product_fanout_capability.FanoutCapabilityTest.test_opaque_denied_before_invocation"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(self.fake.calls, 1, \"denied open must cause zero invocations beyond prelude\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Zero-invocation asserted against prelude baseline in synthetic harness."
+    },
+    {
+      "id": "MD04-AC1",
+      "criterion": "one write transaction authorization generation stop policy outstanding exposure period balances idempotency allocation warning tighter bounds send-start separate no nested duplicate accounting",
+      "test_ids": [
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_allocate_100_warning_once_slot101_refused",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_allocation_is_separate_from_activation",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_stale_paused_and_narrower_window_refusals"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(warnings, [80])",
+        "self.assertEqual(len(warning_events), 1)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Authorization checked pre-transaction per store pattern; write tx revalidates generation/stop/policy/expiry/balances."
+    },
+    {
+      "id": "MD04-AC2",
+      "criterion": "warning slot 80 cap 100 one durable warning close admission allocating 100 preserve final eligibility never slot 101 reopen session rollover cannot refresh",
+      "test_ids": [
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_allocate_100_warning_once_slot101_refused",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_failure_before_commit_rolls_back_and_reopen_is_stable"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(result[\"slot\"], idx)",
+        "self.assertEqual(warnings, [80])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic reference policy (denominator/hard-limit) in tests."
+    },
+    {
+      "id": "MD04-AC3",
+      "criterion": "same ID digest status only conflicting reuse stopping trial two connections last slot stale authority narrower windows failure before after commit sequence reasons events exposure balances reopen",
+      "test_ids": [
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_allocate_replay_status_only_and_conflict_stops_trial",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_race_for_last_slot_two_connections",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_narrower_window_projection_refuses_second_slot",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_conflicting_reuse_cannot_stop_other_principal_generation",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_conflict_stop_serializes_with_concurrent_allocation",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_released_reservation_cannot_allocate",
+        "tests.test_product_mediation_md04.MediationAllocationTest.test_settled_reservation_cannot_allocate"
+      ],
+      "assertion_refs": [
+        "self.assertFalse(first[\"replayed\"])",
+        "self.assertTrue(replay[\"replayed\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Reservation state must remain outstanding at allocation."
+    },
+    {
+      "id": "MD05-AC1",
+      "criterion": "bind validated immutable request reserved slot generation recheck authority expiry stops route period slot before crossing persist send-start monotonic evidence atomically serialize stop no waiting external response transaction",
+      "test_ids": [
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_first_zero_arrivals",
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_send_first_only_started_request_crosses",
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_vs_begin_barrier_race_invariant"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stop_active\")",
+        "self.assertEqual(sink.count, 0)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Crossing-without-marker prevented contractually; MD06 arrival recording is the only arrival source."
+    },
+    {
+      "id": "MD05-AC2",
+      "criterion": "deterministic stop-first send-first barriers separate connections zero arrivals only started crosses reject expired stale duplicate bypass no automatic retry",
+      "test_ids": [
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_vs_begin_barrier_race_invariant",
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_expired_duplicate_and_bypass_refused"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(len(started), 1)",
+        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Service-level expiry denial may surface as missing_window_coverage in some boundary cases (still fail-closed); store gives expired."
+    },
+    {
+      "id": "MD05-AC3",
+      "criterion": "101 sequential submissions 100 independent arrivals one warning from 99 concurrent at most one more arrival positive control exact counts latches balances latch-only resume no launch no clearing independent stops",
+      "test_ids": [
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_101_sequential_100_arrivals_one_warning",
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_from_99_concurrent_begin_at_most_one_more_arrival",
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_resume_latch_only_distinct_stops_no_launch"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(sink.count, 100)",
+        "self.assertEqual(len(warnings), 1)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Arrivals counted at synthetic sink/endpoint only."
+    },
+    {
+      "id": "MD06-AC1",
+      "criterion": "interruptions before allocation after allocation before start after marker before arrival after arrival before response persistence after response before reconciliation reopen twice no additional send durable counts exposure balances reasons",
+      "test_ids": [
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_crash_after_marker_recovery_blocks_all_downstream",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_arrival_then_crash_without_return_reconciles_once",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_faults_at_boundaries_and_reopen_twice_single_posting"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(recovered[\"recovered\"], [\"req-md05-1\"])",
+        "self.assertEqual( self.store.get_mediation_request(\"gen-md03-1\", \"req-md05-1\")[\"state\"], \"ambiguous\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Fault-hook coverage at begin/arrival/reconcile boundaries; other paths atomic by transaction."
+    },
+    {
+      "id": "MD06-AC2",
+      "criterion": "independently verified non-start before release never recycle sequence preserve uncertain exposure stop new sends ambiguous missing contradictory clock owner ledger cost no automatic restart",
+      "test_ids": [
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_release_requires_verified_nonstart_and_never_recycles_seq",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_release_with_arrival_refused",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_return_without_arrival_unresolved_then_delayed_arrival_resolves",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_billing_unexpected_cost_and_future_fact_refused"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"nonstart_unproven\")",
+        "self.assertEqual(released[\"state\"], \"released\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Ambiguous started request resolves only via arrival or verified no-start proof; otherwise exposure persists."
+    },
+    {
+      "id": "MD06-AC3",
+      "criterion": "delayed duplicate stale corrected cross-attempt evidence effective version single posting no double release settled cannot grant acceptance restart authorize retain TB07 TB10 regressions",
+      "test_ids": [
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_billing_delayed_duplicate_wrong_and_corrected",
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_faults_at_boundaries_and_reopen_twice_single_posting"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(settled[\"billing_id\"], \"bill-2\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_missing\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Mediation settlement does not settle allowance reservation or grant acceptance (asserted unchanged)."
+    },
+    {
+      "id": "MD07-E2E",
+      "criterion": "entire implemented path protected opening allocation controlled delivery interruption reconciliation closure independent endpoint fresh readers negative controls false claims missing events substituted evidence",
+      "test_ids": [
+        "tests.test_product_mediation_md07_audit.MediationEndToEndTest.test_full_lifecycle_open_allocate_deliver_interrupt_reconcile_close",
+        "tests.test_product_mediation_md07_audit.MediationEndToEndTest.test_negative_controls_false_claim_missing_event_substituted_evidence"
+      ],
+      "assertion_refs": [
+        "self.assertEqual([e[\"seq\"] for e in events], list(range(1, len(events) + 1)))",
+        "self.assertEqual(events[-1][\"event_kind\"], \"generation_closed\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic endpoint/claims only; live client compatibility unverified."
+    },
+    {
+      "id": "MD07-REAL-ADAPTER",
+      "criterion": "pinned real adapter still cannot launch on controlled path opaque hold preserved",
+      "test_ids": [
+        "tests.test_product_fanout_capability.FanoutCapabilityTest.test_opaque_denied_before_invocation",
+        "tests.test_product_mediation_md03.MediationOpenTest.test_opaque_host_binding_denied_even_with_valid_fact"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(outcome[\"state\"], \"held\", outcome)",
+        "self.assertIn(\"fanout_unenforceable\", outcome[\"hold_reasons\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Real Delegist client compatibility and external enforcement remain unverified; D1-D7 blocked for live use."
+    }
+  ]
+}
