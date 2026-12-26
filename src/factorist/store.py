@@ -2404,34 +2404,41 @@ class RequestStore:
             raise
 
     def _mediation_unresolved_reason(self, conn, generation_id):
-        """Crash ambiguity outranks return-only delivery ambiguity.
+        """Derive unresolved exposure from durable events, not labels.
 
-        Exposure is derived from durable events: a send-start with no
-        sender return (and not released on verified non-start proof)
-        stays unresolved even after arrival/billing, because the
-        return itself was never recorded.
+        Exposure: a committed send-start with no sender return (and
+        no verified non-start release) — stays unresolved even when
+        the request was billed from a confirmed arrival. Delivery:
+        a sender return with no independent arrival row — stays
+        unresolved even if the mutable state label was rewound.
+        A historical ``ambiguous`` label is conservatively treated
+        as exposure. Crash ambiguity outranks delivery ambiguity.
         """
-        started_open = conn.execute(
-            "SELECT COUNT(*) FROM mediation_requests r"
-            " WHERE r.generation_id = ? AND r.state != 'released'"
-            " AND EXISTS (SELECT 1 FROM mediation_events e"
-            " WHERE e.generation_id = r.generation_id AND e.request_id = r.request_id"
-            " AND e.event_kind = 'send_started')"
-            " AND NOT EXISTS (SELECT 1 FROM mediation_events e2"
-            " WHERE e2.generation_id = r.generation_id AND e2.request_id = r.request_id"
-            " AND e2.event_kind = 'sender_returned')",
-            (generation_id,),
-        ).fetchone()[0]
-        if started_open:
-            return "unresolved_exposure"
         rows = conn.execute(
-            "SELECT r.state AS state, EXISTS (SELECT 1 FROM mediation_arrivals a"
+            "SELECT r.request_id AS request_id, r.state AS state,"
+            " EXISTS (SELECT 1 FROM mediation_events e"
+            " WHERE e.generation_id = r.generation_id AND e.request_id = r.request_id"
+            " AND e.event_kind = 'send_started') AS has_start,"
+            " EXISTS (SELECT 1 FROM mediation_events e2"
+            " WHERE e2.generation_id = r.generation_id AND e2.request_id = r.request_id"
+            " AND e2.event_kind = 'sender_returned') AS has_return,"
+            " EXISTS (SELECT 1 FROM mediation_arrivals a"
             " WHERE a.generation_id = r.generation_id AND a.request_id = r.request_id)"
-            " AS has_arrival FROM mediation_requests r WHERE r.generation_id = ?",
+            " AS has_arrival"
+            " FROM mediation_requests r WHERE r.generation_id = ?",
             (generation_id,),
         ).fetchall()
         for row in rows:
-            if row["state"] == "returned" and not row["has_arrival"]:
+            if row["state"] == "released":
+                continue
+            if row["has_start"] and not row["has_return"]:
+                return "unresolved_exposure"
+            if row["state"] == "ambiguous":
+                return "unresolved_exposure"
+        for row in rows:
+            if row["state"] == "released":
+                continue
+            if row["has_return"] and not row["has_arrival"]:
                 return "unresolved_delivery"
         return None
 
@@ -3161,6 +3168,13 @@ class RequestStore:
                 (payload["generation_id"], payload["request_id"])).fetchone() is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "arrival exists; non-start release impossible", reason="arrival_exists"))
+            if conn.execute(
+                "SELECT seq FROM mediation_events"
+                " WHERE generation_id = ? AND request_id = ? AND event_kind = 'send_started'",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "durable send-start contradicts verified non-start proof",
+                    reason="contradictory_evidence"))
             if req["state"] not in ("allocated", "active", "ambiguous", "arrived"):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "request cannot be released from current state",
