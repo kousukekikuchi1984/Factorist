@@ -238,3 +238,21 @@ earlier of approval + 24 hours (exclusive) and attempt completion.
 Real opaque adapters remain unavailable (`fanout_unenforceable`);
 denied opens write no generation and cause zero invocations.
 Serialized delivery remains MD05.
+
+## 10. MD04 atomic slot allocation (implemented)
+
+`allocate_mediation_request` commits, in one `BEGIN IMMEDIATE`
+transaction: idempotency check, generation/stop/expiry/policy
+revalidation, product-pause check, every reserved-window balance
+projection against the tighter cap (denominator/hard limit), the
+`registered -> allocated` transition, the `request_allocated`
+event, and exactly one durable `slot_warning_emitted` event when
+the warning slot (80 in the synthetic reference policy) is
+allocated. Allocation never activates a sender: the send-start
+marker remains separate (MD05). Identical command replay returns
+status only; conflicting command reuse durably stops the trial
+(`generation_stopped`, reason `conflicting_reuse`). Slot 100 can
+allocate; slot 101 is refused (`cap_exhausted` /
+`insufficient_capacity`) before any marker, and the durable
+allocated count cannot be refreshed by reopen, reconnect, or
+window rollover.
