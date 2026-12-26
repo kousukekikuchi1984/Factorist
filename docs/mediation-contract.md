@@ -256,3 +256,21 @@ allocate; slot 101 is refused (`cap_exhausted` /
 `insufficient_capacity`) before any marker, and the durable
 allocated count cannot be refreshed by reopen, reconnect, or
 window rollover.
+
+## 11. MD05 serialized delivery (implemented)
+
+`MediationService.begin_send` freezes the send payload, re-resolves
+the route fact and recomputes its digest (must equal the generation
+route digest from opening), rechecks applicable-window coverage at
+crossing time, then persists the send-start marker in one store
+write transaction that also revalidates generation state, distinct
+active stops, exclusive expiry, outstanding reservation, allocated
+state, and single-in-flight ownership (partial unique index).
+`raise_mediation_stop` / `resume_mediation_generation` record
+distinct stop reasons as append-only events; resume clears exactly
+one named reason, launches nothing, and never clears independent
+stops. Stop and send-start serialize on the SQLite write lock:
+stop-first yields zero arrivals; send-first permits only the
+already-started request to cross. `complete_mediation_send`
+records sender return (`active -> returned`) separately from any
+independent arrival; MD06 owns arrival/billing reconciliation.

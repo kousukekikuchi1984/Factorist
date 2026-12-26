@@ -296,3 +296,116 @@ class MediationService:
         binding.pop("_frozen_digest", None)
         binding.pop("_binding_source_id", None)
         return self.store.open_mediation_generation(actor, command_id, binding, now)
+
+    def _revalidate_route(self, payload, admission, now):
+        """Re-resolve the route fact and recompute its digest (MD05)."""
+        if not isinstance(self.host_binding, HostAdapterBinding) or \
+                self.host_binding.fanout_enforcement != "mediated":
+            raise _deny("fanout_unenforceable", "mediation requires mediated host binding")
+        resolved = resolve_fact(
+            kind="mediation_route_binding",
+            scope={"product_id": payload["product_id"], "plan_id": admission["plan_id"]},
+            reference={"source_id": payload["binding_ref"]},
+            now=now,
+            resolver=self.resolver,
+        )
+        if resolved.get("status") != "resolved":
+            raise _deny("route_binding_unresolved",
+                        f"route binding unresolved: {resolved.get('reason')}")
+        if resolved.get("source_authority") != SYNTHETIC_AUTHORITY:
+            raise _deny("fanout_unenforceable",
+                        "only synthetic host bindings may succeed on the offline mediation path")
+        fields = resolved.get("fields") or {}
+        if REQUIRED_BINDING_FIELDS - set(fields):
+            raise _deny("route_binding_unresolved", "binding fact missing fields")
+        binding = self.host_binding
+        expected = {
+            "destination_id": payload["destination_id"],
+            "destination_digest": payload["destination_digest"],
+            "model_id": payload["model_id"],
+            "model_variant": payload["model_variant"],
+            "account_ref": payload["account_ref"],
+            "launcher_agent": binding.launcher_agent,
+            "adapter_executable": binding.adapter_executable,
+            "adapter_version": binding.adapter_version,
+        }
+        mismatched = [k for k, v in expected.items() if fields.get(k) != v]
+        if mismatched:
+            raise _deny("mismatched_route", f"route binding mismatch on: {sorted(mismatched)}")
+        if fields.get("account_class") != "free_synthetic":
+            raise _deny("mismatched_route", "account is not a free synthetic account")
+        if fields.get("charge_amount") != 0:
+            raise _deny("charge_not_zero", "zero additional charge guarantee violated")
+        if fields.get("mediation_exclusive") is not True:
+            raise _deny("fanout_unenforceable", "mediation exclusivity not independently verified")
+        return payload_digest(expected, 0)
+
+    def begin_send(self, actor, command_id, payload, now):
+        """Revalidate route/windows, then persist the send-start marker.
+
+        The caller performs the sink crossing only after this returns;
+        no external response is awaited inside a database transaction
+        (the marker transaction commits before any crossing).
+        """
+        frozen = self.freeze(payload)
+        body = frozen.payload
+        for field in ("generation_id", "request_id", "product_id", "destination_id",
+                      "destination_digest", "model_id", "model_variant",
+                      "account_ref", "binding_ref"):
+            if not (isinstance(body.get(field), str) and body[field].strip()):
+                raise InvalidPayload(f"{field} must be a non-empty string")
+        conn = self.store._conn
+        gen = conn.execute(
+            "SELECT * FROM mediation_generations WHERE generation_id = ?",
+            (body["generation_id"],),
+        ).fetchone()
+        if gen is None:
+            raise NotFound(f"mediation generation {body['generation_id']} not found")
+        admission = conn.execute(
+            "SELECT * FROM admissions WHERE admission_id = ?", (gen["admission_id"],),
+        ).fetchone()
+        if admission is None:
+            raise _deny("mediation_scope_mismatch", "generation admission missing")
+        route_digest = self._revalidate_route(body, admission, now)
+        if route_digest != gen["route_digest"]:
+            raise _deny("mismatched_route", "effective route changed since opening")
+        # Window recheck at crossing time.
+        import json as _json
+
+        plan = conn.execute(
+            "SELECT * FROM plans WHERE plan_id = ?", (admission["plan_id"],),
+        ).fetchone()
+        reservation = conn.execute(
+            "SELECT * FROM allowance_reservations WHERE reservation_id = ?",
+            (gen["reservation_id"],),
+        ).fetchone()
+        if plan is None or reservation is None or not plan["allowance_policy_json"]:
+            raise _deny("missing_window_coverage", "plan/reservation window evidence missing")
+        normalized = normalize_allowance_policy(
+            _json.loads(plan["allowance_policy_json"]),
+            approved_budget_digest=plan["budget_digest"],
+            approved_currency="USD",
+        )
+        applicable_keys = {
+            w["key"] for w in applicable_windows(normalized, int(parse_time(now).timestamp()))
+        }
+        try:
+            entries = _json.loads(reservation["windows_json"] or "[]")
+        except ValueError:
+            entries = []
+        reserved_keys = {
+            e["key"] for e in entries if isinstance(e, dict) and isinstance(e.get("key"), str)
+        }
+        if not applicable_keys or not applicable_keys.issubset(reserved_keys):
+            raise _deny("missing_window_coverage",
+                        "applicable windows not covered at send time")
+        return self.store.begin_mediation_send(
+            actor, command_id,
+            {"generation_id": body["generation_id"],
+             "request_id": body["request_id"],
+             "product_id": body["product_id"]},
+            now,
+        )
+
+    def complete_send(self, actor, command_id, payload, now):
+        return self.store.complete_mediation_send(actor, command_id, payload, now)
