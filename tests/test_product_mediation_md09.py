@@ -173,7 +173,7 @@ class MediationSendStartEvidenceTest(MediationRecoveryTest):
         outcomes = []
 
         def worker(idx):
-            store = RequestStore(self.db)
+            store = RequestStore(self.db, evidence_resolver=self.evidence_resolver)
             try:
                 barrier.wait(timeout=10)
                 result = store.reconcile_mediation_request(

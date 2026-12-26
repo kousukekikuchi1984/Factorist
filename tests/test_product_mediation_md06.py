@@ -36,14 +36,42 @@ class MediationRecoveryTest(MediationDeliveryTest):
             {"generation_id": generation_id, "request_id": request_id,
              "product_id": "factorist"}, NOW)
 
-    def _arrive(self, rid, command_id, store=None):
+    def _preload_arrival_fact(self, rid, endpoint_digest=None):
+        loaded = getattr(self.evidence_resolver, "_md11_loaded", None)
+        if loaded is None:
+            loaded = set()
+            self.evidence_resolver._md11_loaded = loaded
+        key = (f"arrival-{rid}", endpoint_digest or _digest(f"endpoint-{rid}"))
+        if key in loaded:
+            return
+        loaded.add(key)
+        self.evidence_resolver.load({
+            "kind": "mediation_arrival",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {},
+            "source_authority": "synthetic_endpoint",
+            "source_id": f"arrival-{rid}",
+            "source_revision": "1",
+            "source_content_digest": _digest(f"arrival-{rid}"),
+            "row_locator": f"synthetic:arrival:{rid}",
+            "normalized_row_digest": _digest(f"arrival-norm-{rid}"),
+            "observed_at": NOW,
+            "fields": {"generation_id": "gen-md03-1", "request_id": rid,
+                       "endpoint_id": "endpoint-synthetic-1",
+                       "endpoint_digest": endpoint_digest or _digest(f"endpoint-{rid}")},
+        })
+
+    def _arrive(self, rid, command_id, store=None, preload=True):
+        if preload:
+            self._preload_arrival_fact(rid)
         return (store or self.store).record_mediation_arrival(
             self.actor("os:olga"), command_id,
             {"generation_id": "gen-md03-1", "request_id": rid,
              "product_id": "factorist", "endpoint_id": "endpoint-synthetic-1",
+             "arrival_ref": f"arrival-{rid}",
              "endpoint_digest": _digest(f"endpoint-{rid}")}, NOW)
 
-    def _fact(self, rid, billing_id, command_id, store=None, **overrides):
+    def _fact(self, rid, billing_id, command_id, store=None, preload=True, **overrides):
         payload = {
             "generation_id": "gen-md03-1", "request_id": rid,
             "product_id": "factorist", "billing_id": billing_id,
@@ -51,6 +79,23 @@ class MediationRecoveryTest(MediationDeliveryTest):
             "source_digest": _digest(f"billing-{billing_id}"),
         }
         payload.update(overrides)
+        if preload:
+            self.evidence_resolver.load({
+                "kind": "mediation_billing",
+                "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+                "subject": {},
+                "source_authority": "synthetic_billing",
+                "source_id": billing_id,
+                "source_revision": "1",
+                "source_content_digest": _digest(f"billing-src-{billing_id}"),
+                "row_locator": f"synthetic:billing:{billing_id}",
+                "normalized_row_digest": _digest(f"billing-norm-{billing_id}"),
+                "observed_at": NOW,
+                "fields": {"generation_id": payload["generation_id"],
+                           "request_id": rid, "amount": payload["amount"],
+                           "currency": payload["currency"],
+                           "source_digest": payload["source_digest"]},
+            })
         return (store or self.store).record_mediation_billing_fact(
             self.actor("os:olga"), command_id, payload, NOW)
 
@@ -62,7 +107,7 @@ class MediationRecoveryTest(MediationDeliveryTest):
 
     def _reopen(self):
         self.store.close()
-        reopened = RequestStore(self.db)
+        reopened = RequestStore(self.db, evidence_resolver=self.evidence_resolver)
         self.addCleanup(reopened.close)
         self.store = reopened
         self.service = MediationService(reopened, self.host_binding,

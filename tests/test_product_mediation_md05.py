@@ -27,6 +27,33 @@ from test_product_verification import NOW  # noqa: E402
 
 
 class MediationDeliveryTest(MediationOpenTest):
+    def _preload_arrival_fact(self, rid, endpoint_digest=None):
+        import hashlib as _hl
+
+        loaded = getattr(self.evidence_resolver, "_md11_loaded", None)
+        if loaded is None:
+            loaded = set()
+            self.evidence_resolver._md11_loaded = loaded
+        key = (f"arrival-{rid}", endpoint_digest or _hl.sha256(f"endpoint-{rid}".encode()).hexdigest())
+        if key in loaded:
+            return
+        loaded.add(key)
+        self.evidence_resolver.load({
+            "kind": "mediation_arrival",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {},
+            "source_authority": "synthetic_endpoint",
+            "source_id": f"arrival-{rid}",
+            "source_revision": "1",
+            "source_content_digest": _hl.sha256(f"arrival-{rid}".encode()).hexdigest(),
+            "row_locator": f"synthetic:arrival:{rid}",
+            "normalized_row_digest": _hl.sha256(f"arrival-norm-{rid}".encode()).hexdigest(),
+            "observed_at": NOW,
+            "fields": {"generation_id": "gen-md03-1", "request_id": rid,
+                       "endpoint_id": "endpoint-synthetic-1",
+                       "endpoint_digest": endpoint_digest or _hl.sha256(f"endpoint-{rid}".encode()).hexdigest()},
+        })
+
     def _open_gen(self):
         admitted, reservation = self._setup_admitted()
         self._load_fact()
@@ -179,10 +206,12 @@ class MediationDeliveryTest(MediationOpenTest):
             sink(rid)
             import hashlib as _hl
 
+            self._preload_arrival_fact(rid, endpoint_digest=_hl.sha256(rid.encode()).hexdigest())
             self.store.record_mediation_arrival(
                 self.actor("os:olga"), f"cmd-md05-arrive-{idx}",
                 {"generation_id": "gen-md03-1", "request_id": rid,
                  "product_id": "factorist", "endpoint_id": "endpoint-synthetic-1",
+                 "arrival_ref": f"arrival-{rid}",
                  "endpoint_digest": _hl.sha256(rid.encode()).hexdigest()}, NOW)
             done = self._complete(rid, f"cmd-md05-complete-{idx}")
             self.assertEqual(done["state"], "returned")

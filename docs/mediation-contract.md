@@ -345,3 +345,24 @@ all consult the same derivation; release additionally refuses
 when send-start evidence contradicts the non-start proof
 (`contradictory_evidence`). Delayed independent arrival resolves
 only the matching request's delivery uncertainty.
+
+## 16. MD11 provenance boundary (implemented)
+
+Provenance principals differ by fact: the **requester** (actor)
+undergoes authorization but cannot attest delivery; the
+**protected endpoint observer** (synthetic endpoint authority)
+supplies arrival facts; the **billing source** (synthetic billing
+authority) supplies billing facts; the store verifies and persists
+both. Arrival recording (schema v24 adds `arrival_ref`) and
+billing-fact recording resolve typed facts through the host
+evidence resolver at write time — scope, generation, request,
+endpoint/billing identity, digests, amount/currency, and timing
+must match exactly, authority must be the synthetic endpoint/
+billing source, and missing/unavailable evidence fails closed
+(`arrival_provenance_unverified` / `billing_provenance_unverified`).
+Settlement re-verifies both facts at point of use inside its
+transaction. Enforced inside Factorist: resolver-bound,
+field-exact verification and fail-closed refusal. Still dependent
+on a future external host: real endpoint observation, real billing
+source, and any live enforcement — all unavailable offline; no
+live compatibility or enforcement is claimed.
