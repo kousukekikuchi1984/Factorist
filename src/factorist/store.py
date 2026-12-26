@@ -2282,6 +2282,21 @@ class RequestStore:
             if req is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
                     "mediation request not found"))
+            if conn.execute(
+                "SELECT settlement_id FROM mediation_settlements"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request already settled; cannot reallocate",
+                    reason="already_settled"))
+            if req["state"] != "released" and conn.execute(
+                "SELECT seq FROM mediation_events"
+                " WHERE generation_id = ? AND request_id = ?"
+                " AND event_kind = 'nonstart_released'",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request already released on verified non-start proof",
+                    reason="already_released"))
             if req["state"] == "allocated":
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, DuplicateRequest(
                     "mediation request already allocated", reason="duplicate_allocation"))
@@ -2428,15 +2443,25 @@ class RequestStore:
             " FROM mediation_requests r WHERE r.generation_id = ?",
             (generation_id,),
         ).fetchall()
+        released_proven = {
+            r[0] for r in conn.execute(
+                "SELECT DISTINCT request_id FROM mediation_events"
+                " WHERE generation_id = ? AND event_kind = 'nonstart_released'",
+                (generation_id,),
+            ).fetchall()
+        }
         for row in rows:
-            if row["state"] == "released":
+            # A legitimate verified release (durable nonstart_released
+            # event) resolves exposure; a bare mutable 'released'
+            # label without that event never does.
+            if row["state"] == "released" and row["request_id"] in released_proven:
                 continue
             if row["has_start"] and not row["has_return"]:
                 return "unresolved_exposure"
             if row["state"] == "ambiguous":
                 return "unresolved_exposure"
         for row in rows:
-            if row["state"] == "released":
+            if row["state"] == "released" and row["request_id"] in released_proven:
                 continue
             if row["has_return"] and not row["has_arrival"]:
                 return "unresolved_delivery"
@@ -2721,6 +2746,21 @@ class RequestStore:
             if req is None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
                     "mediation request not found"))
+            if conn.execute(
+                "SELECT settlement_id FROM mediation_settlements"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request already settled; cannot send again",
+                    reason="already_settled"))
+            if conn.execute(
+                "SELECT seq FROM mediation_events"
+                " WHERE generation_id = ? AND request_id = ?"
+                " AND event_kind = 'nonstart_released'",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request already released on verified non-start proof",
+                    reason="already_released"))
             if req["state"] in ("active", "returned"):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "send permit already consumed", reason="permit_consumed"))
@@ -3170,10 +3210,11 @@ class RequestStore:
                     "arrival exists; non-start release impossible", reason="arrival_exists"))
             if conn.execute(
                 "SELECT seq FROM mediation_events"
-                " WHERE generation_id = ? AND request_id = ? AND event_kind = 'send_started'",
+                " WHERE generation_id = ? AND request_id = ?"
+                " AND event_kind IN ('send_started', 'sender_returned')",
                 (payload["generation_id"], payload["request_id"])).fetchone() is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
-                    "durable send-start contradicts verified non-start proof",
+                    "durable send evidence contradicts verified non-start proof",
                     reason="contradictory_evidence"))
             if req["state"] not in ("allocated", "active", "ambiguous", "arrived"):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(

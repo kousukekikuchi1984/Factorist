@@ -170,6 +170,85 @@ class MediationDurableExposureTest(MediationSendStartEvidenceTest):
                 {"generation_id": "gen-md03-1", "product_id": "factorist"}, NOW)
         self.assertEqual(ctx.exception.fields["reason"], "unresolved_delivery")
 
+    def test_forged_released_label_does_not_clear_exposure(self):
+        # Iceman R2 B1: bare 'released' label without durable
+        # nonstart_released event must not clear exposure.
+        admitted, reservation = self._open_gen()
+        self._register_alloc(1)
+        self._begin(admitted, reservation, "req-md05-1", "cmd-md10r-begin-1")
+        self.store._conn.execute(
+            "UPDATE mediation_requests SET state = 'released'"
+            " WHERE generation_id = 'gen-md03-1' AND request_id = 'req-md05-1'")
+        self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"),
+                         "unresolved_exposure")
+        self._register("gen-md03-1", "req-md10-next", "cmd-md10r-reg-next")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.allocate_mediation_request(
+                self.actor("os:olga"), "cmd-md10r-alloc-next",
+                {"generation_id": "gen-md03-1", "request_id": "req-md10-next",
+                 "product_id": "factorist"}, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "unresolved_exposure")
+
+    def test_legitimate_verified_release_still_resolves(self):
+        admitted, reservation = self._open_gen()
+        self._register_alloc(1)
+        self._load_no_start_fact("req-md05-1")
+        released = self.service.release_request(
+            self.actor("os:olga"), "cmd-md10r-release-ok",
+            {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+             "product_id": "factorist", "proof_ref": "nostart-req-md05-1"}, NOW)
+        self.assertEqual(released["state"], "released")
+        self.assertIsNone(self.store.mediation_unresolved_reason("gen-md03-1"))
+        nxt = self._register_alloc(2)
+        self.assertEqual(nxt["state"], "allocated")
+
+    def test_settled_rewind_cannot_reauthorize_send_or_allocation(self):
+        # Iceman R2 B2: billed row rewound to allocated/registered
+        # must not be re-sent or re-allocated.
+        admitted, reservation = self._open_gen()
+        self._register_alloc(1)
+        self._begin(admitted, reservation, "req-md05-1", "cmd-md10s-begin-1")
+        self._arrive("req-md05-1", "cmd-md10s-arrive-1")
+        self._complete("req-md05-1", "cmd-md10s-complete-1")
+        self._fact("req-md05-1", "bill-md10s", "cmd-md10s-fact-1")
+        self._reconcile("req-md05-1", "cmd-md10s-reconcile-1")
+        self.assertEqual(
+            self.store.get_mediation_request("gen-md03-1", "req-md05-1")["state"],
+            "billed")
+
+        self.store._conn.execute(
+            "UPDATE mediation_requests SET state = 'allocated'"
+            " WHERE generation_id = 'gen-md03-1' AND request_id = 'req-md05-1'")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._begin(admitted, reservation, "req-md05-1", "cmd-md10s-begin-2")
+        self.assertEqual(ctx.exception.fields["reason"], "already_settled")
+
+        self.store._conn.execute(
+            "UPDATE mediation_requests SET state = 'registered'"
+            " WHERE generation_id = 'gen-md03-1' AND request_id = 'req-md05-1'")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.store.allocate_mediation_request(
+                self.actor("os:olga"), "cmd-md10s-alloc-2",
+                {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                 "product_id": "factorist"}, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "already_settled")
+        starts = [e for e in self.store.list_mediation_events("gen-md03-1")
+                  if e["event_kind"] == "send_started"]
+        self.assertEqual(len(starts), 1, "zero extra starts after settled rewind")
+
+    def test_release_contradicted_by_return_evidence_refused(self):
+        admitted, reservation = self._open_gen()
+        self._register_alloc(1)
+        self._begin(admitted, reservation, "req-md05-1", "cmd-md10x-begin-1")
+        self._complete("req-md05-1", "cmd-md10x-complete-1")
+        self._load_no_start_fact("req-md05-1")
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self.service.release_request(
+                self.actor("os:olga"), "cmd-md10x-release",
+                {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                 "product_id": "factorist", "proof_ref": "nostart-req-md05-1"}, NOW)
+        self.assertEqual(ctx.exception.fields["reason"], "contradictory_evidence")
+
 
 if __name__ == "__main__":
     unittest.main()
