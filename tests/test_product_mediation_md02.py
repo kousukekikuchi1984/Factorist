@@ -273,7 +273,7 @@ class MediationLedgerTest(CapacityWindowsTest):
         self.addCleanup(reopened.close)
         self.store = reopened
         version = reopened._conn.execute("PRAGMA user_version").fetchone()[0]
-        self.assertEqual(version, 22)
+        self.assertEqual(version, 23)
         self.assertEqual(self.store.list_mediation_events("gen-md02-1"), [])
         after_bal = reopened.allowance_balances(KEY, reservation["window_key"])
         self.assertEqual(after_bal, before_bal, "upgrade must not double-debit or lose reservations")
@@ -281,7 +281,7 @@ class MediationLedgerTest(CapacityWindowsTest):
         reopened2 = RequestStore(self.db)
         self.addCleanup(reopened2.close)
         self.assertEqual(
-            reopened2._conn.execute("PRAGMA user_version").fetchone()[0], 22)
+            reopened2._conn.execute("PRAGMA user_version").fetchone()[0], 23)
         # Idempotent reopen + repeat open still works on the upgraded schema.
         opened = self._open(admitted, reservation, command_id="cmd-md02-open-after-upgrade")
         self.assertEqual(opened["state"], "open")

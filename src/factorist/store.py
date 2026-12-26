@@ -1013,6 +1013,63 @@ BEGIN SELECT RAISE(ABORT, 'mediation events are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS mediation_events_no_delete
 BEFORE DELETE ON mediation_events
 BEGIN SELECT RAISE(ABORT, 'mediation events are append-only'); END;
+CREATE TABLE IF NOT EXISTS mediation_arrivals (
+    arrival_id TEXT PRIMARY KEY,
+    generation_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    endpoint_id TEXT NOT NULL,
+    endpoint_digest TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (generation_id, request_id)
+);
+CREATE TRIGGER IF NOT EXISTS mediation_arrivals_no_update
+BEFORE UPDATE ON mediation_arrivals
+BEGIN SELECT RAISE(ABORT, 'mediation arrivals are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mediation_arrivals_no_delete
+BEFORE DELETE ON mediation_arrivals
+BEGIN SELECT RAISE(ABORT, 'mediation arrivals are immutable'); END;
+CREATE TABLE IF NOT EXISTS mediation_billing_facts (
+    billing_id TEXT PRIMARY KEY,
+    generation_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    source_digest TEXT NOT NULL,
+    corrects_billing_id TEXT,
+    version INTEGER NOT NULL DEFAULT 1,
+    effective INTEGER NOT NULL DEFAULT 1,
+    consumed INTEGER NOT NULL DEFAULT 0,
+    observed_at TEXT NOT NULL,
+    command_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS mediation_billing_no_delete
+BEFORE DELETE ON mediation_billing_facts
+BEGIN SELECT RAISE(ABORT, 'mediation billing facts are retained'); END;
+CREATE TABLE IF NOT EXISTS mediation_settlements (
+    settlement_id TEXT PRIMARY KEY,
+    generation_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    billing_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    command_id TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (generation_id, request_id)
+);
+CREATE TRIGGER IF NOT EXISTS mediation_settlements_no_update
+BEFORE UPDATE ON mediation_settlements
+BEGIN SELECT RAISE(ABORT, 'mediation settlements are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS mediation_settlements_no_delete
+BEFORE DELETE ON mediation_settlements
+BEGIN SELECT RAISE(ABORT, 'mediation settlements are immutable'); END;
 """
 
 PAYLOAD_FIELDS = {"request_id", "product_id", "title"}
@@ -1077,9 +1134,9 @@ class RequestStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA busy_timeout=5000")
         existing_version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if existing_version > 22:
+        if existing_version > 23:
             raise SchemaIncompatible(
-                f"store schema version {existing_version} is newer than supported version 22"
+                f"store schema version {existing_version} is newer than supported version 23"
             )
         self._init_schema()
         self._migrate_pending_operations()
@@ -1100,8 +1157,8 @@ class RequestStore:
         self._migrate_resolved_facts_columns()
         self._check_schema_columns()
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-        if version < 22:
-            self._conn.execute("PRAGMA user_version=22")
+        if version < 23:
+            self._conn.execute("PRAGMA user_version=23")
 
 
 
@@ -1656,6 +1713,21 @@ class RequestStore:
                 "event_kind", "reason_code", "payload_digest", "actor_id",
                 "grant_id", "command_id", "created_at",
             },
+            "mediation_arrivals": {
+                "arrival_id", "generation_id", "request_id", "endpoint_id",
+                "endpoint_digest", "observed_at", "command_id", "created_by",
+                "grant_id", "created_at",
+            },
+            "mediation_billing_facts": {
+                "billing_id", "generation_id", "request_id", "amount",
+                "currency", "source_digest", "corrects_billing_id", "version",
+                "effective", "consumed", "observed_at", "command_id",
+                "created_by", "grant_id", "created_at",
+            },
+            "mediation_settlements": {
+                "settlement_id", "generation_id", "request_id", "billing_id",
+                "amount", "command_id", "created_by", "grant_id", "created_at",
+            },
         }
         for table, columns in expected.items():
             actual = {
@@ -2149,6 +2221,10 @@ class RequestStore:
             if gen["state"] != "open" or parse_time(gen["expires_at"]) <= parse_time(now):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation generation is not open", reason="stale_generation"))
+            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            if unresolved is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "unresolved mediation exposure blocks allocation", reason=unresolved))
             paused = conn.execute(
                 "SELECT paused FROM pauses WHERE product_id = ?", (payload["product_id"],),
             ).fetchone()
@@ -2283,6 +2359,41 @@ class RequestStore:
             except Exception:
                 pass
             raise
+
+    def _mediation_unresolved_reason(self, conn, generation_id):
+        """Crash ambiguity outranks return-only delivery ambiguity.
+
+        Exposure is derived from durable events: a send-start with no
+        sender return (and not released on verified non-start proof)
+        stays unresolved even after arrival/billing, because the
+        return itself was never recorded.
+        """
+        started_open = conn.execute(
+            "SELECT COUNT(*) FROM mediation_requests r"
+            " WHERE r.generation_id = ? AND r.state != 'released'"
+            " AND EXISTS (SELECT 1 FROM mediation_events e"
+            " WHERE e.generation_id = r.generation_id AND e.request_id = r.request_id"
+            " AND e.event_kind = 'send_started')"
+            " AND NOT EXISTS (SELECT 1 FROM mediation_events e2"
+            " WHERE e2.generation_id = r.generation_id AND e2.request_id = r.request_id"
+            " AND e2.event_kind = 'sender_returned')",
+            (generation_id,),
+        ).fetchone()[0]
+        if started_open:
+            return "unresolved_exposure"
+        rows = conn.execute(
+            "SELECT r.state AS state, EXISTS (SELECT 1 FROM mediation_arrivals a"
+            " WHERE a.generation_id = r.generation_id AND a.request_id = r.request_id)"
+            " AS has_arrival FROM mediation_requests r WHERE r.generation_id = ?",
+            (generation_id,),
+        ).fetchall()
+        for row in rows:
+            if row["state"] == "returned" and not row["has_arrival"]:
+                return "unresolved_delivery"
+        return None
+
+    def mediation_unresolved_reason(self, generation_id):
+        return self._mediation_unresolved_reason(self._conn, generation_id)
 
     def _mediation_active_stops(self, conn, generation_id):
         """Distinct stop reasons raised and not yet cleared (from events)."""
@@ -2424,6 +2535,10 @@ class RequestStore:
             if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "resume scope does not match generation", reason="mediation_scope_mismatch"))
+            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            if unresolved is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "unresolved mediation exposure blocks resume", reason=unresolved))
             active_stops = self._mediation_active_stops(conn, payload["generation_id"])
             if payload["clears"] not in active_stops:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
@@ -2529,6 +2644,10 @@ class RequestStore:
             if req["state"] != "allocated":
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation request is not allocated", reason="not_allocated"))
+            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            if unresolved is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "unresolved mediation exposure blocks send", reason=unresolved))
             other_active = conn.execute(
                 "SELECT request_id FROM mediation_requests"
                 " WHERE generation_id = ? AND state = 'active' LIMIT 1",
@@ -2600,7 +2719,7 @@ class RequestStore:
             if req["created_by"] != actor.principal_id:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "complete scope does not match request", reason="mediation_scope_mismatch"))
-            if req["state"] != "active":
+            if req["state"] not in ("active", "arrived"):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation request is not in flight", reason="not_in_flight"))
             conn.execute(
@@ -2627,6 +2746,457 @@ class RequestStore:
             except Exception:
                 pass
             raise
+
+    def _mediation_gen_req(self, conn, generation_id):
+        return conn.execute(
+            "SELECT * FROM mediation_generations WHERE generation_id = ?",
+            (generation_id,),
+        ).fetchone()
+
+    def _mediation_scope_check(self, conn, actor, command_id, now, gen, payload):
+        if gen is None:
+            raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                "mediation generation not found"))
+        if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
+            raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                "mediation scope does not match generation", reason="mediation_scope_mismatch"))
+
+    def record_mediation_arrival(self, actor, command_id, payload, now):
+        """Record an independent endpoint arrival (only arrival source)."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id",
+                               "endpoint_id", "endpoint_digest", "observed_at"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id", "endpoint_id"):
+                self._mediation_require_str(payload, field)
+            self._mediation_validate_digest(payload.get("endpoint_digest"), "endpoint_digest")
+            observed_at = payload.get("observed_at", now_s)
+            parse_time(observed_at)
+            if parse_time(observed_at) > parse_time(now):
+                raise AdmissionDenied("arrival observed in the future", reason="stale_evidence")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT * FROM mediation_arrivals WHERE generation_id = ? AND request_id = ?",
+                    (payload["generation_id"], payload["request_id"])).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"],
+                        "request_id": payload["request_id"],
+                        "arrival_id": row["arrival_id"] if row else None,
+                        "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            req = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"]),
+            ).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            if req["state"] not in ("active", "arrived", "returned", "ambiguous"):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "arrival recorded before send-start", reason="not_started"))
+            existing = conn.execute(
+                "SELECT arrival_id FROM mediation_arrivals"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if existing is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "arrival already recorded for request", reason="duplicate_arrival"))
+            arrival_id = f"arr-{payload['generation_id']}-{payload['request_id']}"
+            conn.execute(
+                "INSERT INTO mediation_arrivals (arrival_id, generation_id, request_id,"
+                " endpoint_id, endpoint_digest, observed_at, command_id, created_by,"
+                " grant_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (arrival_id, payload["generation_id"], payload["request_id"],
+                 payload["endpoint_id"], payload["endpoint_digest"],
+                 format_time(observed_at), command_id, actor.principal_id,
+                 actor.grant_id, now_s))
+            if req["state"] in ("active", "ambiguous"):
+                conn.execute(
+                    "UPDATE mediation_requests SET state = 'arrived', updated_at = ?"
+                    " WHERE generation_id = ? AND request_id = ?",
+                    (now_s, payload["generation_id"], payload["request_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                "arrival_recorded", None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"], "arrival_id": arrival_id,
+                    "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def record_mediation_billing_fact(self, actor, command_id, payload, now):
+        """Record (or correct) an independent billing fact. Amount must be 0."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id", "billing_id",
+                               "amount", "currency", "source_digest", "observed_at",
+                               "corrects_billing_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id", "billing_id", "currency"):
+                self._mediation_require_str(payload, field)
+            self._mediation_validate_digest(payload.get("source_digest"), "source_digest")
+            amount = payload.get("amount")
+            if not isinstance(amount, int) or isinstance(amount, bool):
+                raise InvalidPayload("amount must be an integer")
+            if amount != 0:
+                raise AdmissionDenied("unexpected mediation charge", reason="unexpected_cost")
+            observed_at = payload.get("observed_at", now_s)
+            parse_time(observed_at)
+            if parse_time(observed_at) > parse_time(now):
+                raise AdmissionDenied("billing fact observed in the future", reason="stale_evidence")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"],
+                        "request_id": payload["request_id"],
+                        "billing_id": payload["billing_id"], "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            req = conn.execute(
+                "SELECT request_id FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            if conn.execute(
+                "SELECT billing_id FROM mediation_billing_facts WHERE billing_id = ?",
+                (payload["billing_id"],)).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "billing fact id already recorded", reason="duplicate_billing_fact"))
+            version = 1
+            corrects = payload.get("corrects_billing_id")
+            if corrects:
+                prior = conn.execute(
+                    "SELECT * FROM mediation_billing_facts WHERE billing_id = ?",
+                    (corrects,)).fetchone()
+                if prior is None or prior["generation_id"] != payload["generation_id"] \
+                        or prior["request_id"] != payload["request_id"]:
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "correction target does not match request", reason="mediation_scope_mismatch"))
+                if prior["consumed"]:
+                    raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                        "cannot correct a settled billing fact", reason="correction_after_settlement"))
+                version = int(prior["version"]) + 1
+                conn.execute(
+                    "UPDATE mediation_billing_facts SET effective = 0 WHERE billing_id = ?",
+                    (corrects,))
+            conn.execute(
+                "INSERT INTO mediation_billing_facts (billing_id, generation_id, request_id,"
+                " amount, currency, source_digest, corrects_billing_id, version, effective,"
+                " consumed, observed_at, command_id, created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, ?)",
+                (payload["billing_id"], payload["generation_id"], payload["request_id"],
+                 amount, payload["currency"], payload["source_digest"], corrects, version,
+                 format_time(observed_at), command_id, actor.principal_id,
+                 actor.grant_id, now_s))
+            kind = "billing_corrected" if corrects else "billing_fact_recorded"
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                kind, None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"],
+                    "billing_id": payload["billing_id"], "version": version,
+                    "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def reconcile_mediation_request(self, actor, command_id, payload, now):
+        """Settle one arrived request from its effective billing fact (once)."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT settlement_id, billing_id, amount FROM mediation_settlements"
+                    " WHERE generation_id = ? AND request_id = ?",
+                    (payload["generation_id"], payload["request_id"])).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"],
+                        "request_id": payload["request_id"],
+                        "settlement_id": row["settlement_id"] if row else None,
+                        "billing_id": row["billing_id"] if row else None,
+                        "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            req = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            existing = conn.execute(
+                "SELECT settlement_id FROM mediation_settlements"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if existing is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request already settled", reason="duplicate_settlement"))
+            arrival = conn.execute(
+                "SELECT arrival_id FROM mediation_arrivals"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if arrival is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "no independent arrival to settle", reason="billing_without_arrival"))
+            fact = conn.execute(
+                "SELECT * FROM mediation_billing_facts"
+                " WHERE generation_id = ? AND request_id = ? AND effective = 1"
+                " AND consumed = 0 ORDER BY version DESC LIMIT 1",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if fact is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "no effective billing fact for arrival", reason="billing_missing"))
+            settlement_id = f"settle-{payload['generation_id']}-{payload['request_id']}"
+            conn.execute(
+                "INSERT INTO mediation_settlements (settlement_id, generation_id, request_id,"
+                " billing_id, amount, command_id, created_by, grant_id, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (settlement_id, payload["generation_id"], payload["request_id"],
+                 fact["billing_id"], int(fact["amount"]), command_id,
+                 actor.principal_id, actor.grant_id, now_s))
+            conn.execute(
+                "UPDATE mediation_billing_facts SET consumed = 1 WHERE billing_id = ?",
+                (fact["billing_id"],))
+            conn.execute(
+                "UPDATE mediation_requests SET state = 'billed', updated_at = ?"
+                " WHERE generation_id = ? AND request_id = ?",
+                (now_s, payload["generation_id"], payload["request_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                "settlement_posted", None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"],
+                    "settlement_id": settlement_id, "billing_id": fact["billing_id"],
+                    "amount": int(fact["amount"]), "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def release_mediation_request(self, actor, command_id, payload, now):
+        """Release a request only on independently verified non-start proof."""
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "request_id", "product_id", "proof_digest"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "request_id", "product_id"):
+                self._mediation_require_str(payload, field)
+            self._mediation_validate_digest(payload.get("proof_digest"), "proof_digest")
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                row = conn.execute(
+                    "SELECT state FROM mediation_requests"
+                    " WHERE generation_id = ? AND request_id = ?",
+                    (payload["generation_id"], payload["request_id"])).fetchone()
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"],
+                        "request_id": payload["request_id"],
+                        "state": row["state"] if row else None, "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            req = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone()
+            if req is None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, NotFound(
+                    "mediation request not found"))
+            if conn.execute(
+                "SELECT arrival_id FROM mediation_arrivals"
+                " WHERE generation_id = ? AND request_id = ?",
+                (payload["generation_id"], payload["request_id"])).fetchone() is not None:
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "arrival exists; non-start release impossible", reason="arrival_exists"))
+            if req["state"] not in ("allocated", "active", "ambiguous", "arrived"):
+                raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
+                    "request cannot be released from current state",
+                    reason="mediation_scope_mismatch"))
+            conn.execute(
+                "UPDATE mediation_requests SET state = 'released', updated_at = ?"
+                " WHERE generation_id = ? AND request_id = ?",
+                (now_s, payload["generation_id"], payload["request_id"]))
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], payload["request_id"],
+                "nonstart_released", "verified_no_start", digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["request_id"], seq))
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "request_id": payload["request_id"], "state": "released",
+                    "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def recover_mediation_generation(self, actor, command_id, payload, now):
+        """Recovery scan after reopen: active sends become arrived/ambiguous.
+
+        Never sends, retries, or clears stops. Idempotent: a second
+        scan finds nothing new. Returns recovered request ids.
+        """
+        digest, now_s = self._mediation_tx_begin_common(
+            actor, command_id, payload, now, "register_mediation_request")
+        try:
+            if set(payload) - {"generation_id", "product_id"}:
+                raise InvalidPayload("unknown payload fields")
+            for field in ("generation_id", "product_id"):
+                self._mediation_require_str(payload, field)
+        except StoreError as exc:
+            audit_id = command_id if isinstance(command_id, str) and command_id else "<invalid>"
+            raise self._deny(actor, audit_id, now, exc) from exc
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if self._mediation_replay_check(conn, actor, command_id, digest, now) is not None:
+                conn.execute("COMMIT")
+                return {"generation_id": payload["generation_id"], "recovered": [],
+                        "replayed": True}
+            gen = self._mediation_gen_req(conn, payload["generation_id"])
+            self._mediation_scope_check(conn, actor, command_id, now, gen, payload)
+            recovered = []
+            actives = conn.execute(
+                "SELECT * FROM mediation_requests"
+                " WHERE generation_id = ? AND state IN ('active', 'arrived')"
+                " ORDER BY allocated_seq",
+                (payload["generation_id"],)).fetchall()
+            for req in actives:
+                has_arrival = conn.execute(
+                    "SELECT 1 FROM mediation_arrivals"
+                    " WHERE generation_id = ? AND request_id = ?",
+                    (payload["generation_id"], req["request_id"])).fetchone() is not None
+                new_state = "arrived" if has_arrival else "ambiguous"
+                conn.execute(
+                    "UPDATE mediation_requests SET state = ?, updated_at = ?"
+                    " WHERE generation_id = ? AND request_id = ?",
+                    (new_state, now_s, payload["generation_id"], req["request_id"]))
+                self._mediation_append_event(
+                    conn, payload["generation_id"], req["request_id"],
+                    "exposure_preserved", "ambiguous_delivery",
+                    payload_digest({"generation_id": payload["generation_id"],
+                                    "request_id": req["request_id"],
+                                    "state": new_state}, 0),
+                    actor, command_id, now_s)
+                recovered.append(req["request_id"])
+            seq = self._mediation_append_event(
+                conn, payload["generation_id"], None,
+                "recovery_scanned", None, digest, actor, command_id, now_s)
+            conn.execute(
+                "INSERT INTO idempotencies (principal_id, command_id, payload_digest,"
+                " request_id, outcome_version, outcome_sequence) VALUES (?, ?, ?, ?, 1, ?)",
+                (actor.principal_id, command_id, digest, payload["generation_id"], seq))
+            self._fault_hook("before_commit")
+            conn.execute("COMMIT")
+            return {"generation_id": payload["generation_id"],
+                    "recovered": recovered, "replayed": False}
+        except StoreError:
+            raise
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
+    def get_mediation_arrival(self, generation_id, request_id):
+        row = self._conn.execute(
+            "SELECT * FROM mediation_arrivals"
+            " WHERE generation_id = ? AND request_id = ?",
+            (generation_id, request_id)).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_mediation_billing_facts(self, generation_id, request_id=None):
+        if request_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM mediation_billing_facts WHERE generation_id = ?"
+                " ORDER BY created_at, billing_id", (generation_id,)).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM mediation_billing_facts"
+                " WHERE generation_id = ? AND request_id = ? ORDER BY version",
+                (generation_id, request_id)).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_mediation_settlement(self, generation_id, request_id):
+        row = self._conn.execute(
+            "SELECT * FROM mediation_settlements"
+            " WHERE generation_id = ? AND request_id = ?",
+            (generation_id, request_id)).fetchone()
+        return dict(row) if row is not None else None
 
     def get_mediation_generation(self, generation_id):
         row = self._conn.execute(

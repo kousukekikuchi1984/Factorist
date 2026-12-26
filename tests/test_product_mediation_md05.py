@@ -177,6 +177,13 @@ class MediationDeliveryTest(MediationOpenTest):
             began = self._begin(admitted, reservation, rid, f"cmd-md05-begin-{idx}")
             self.assertEqual(began["state"], "active")
             sink(rid)
+            import hashlib as _hl
+
+            self.store.record_mediation_arrival(
+                self.actor("os:olga"), f"cmd-md05-arrive-{idx}",
+                {"generation_id": "gen-md03-1", "request_id": rid,
+                 "product_id": "factorist", "endpoint_id": "endpoint-synthetic-1",
+                 "endpoint_digest": _hl.sha256(rid.encode()).hexdigest()}, NOW)
             done = self._complete(rid, f"cmd-md05-complete-{idx}")
             self.assertEqual(done["state"], "returned")
         self.assertEqual(sink.count, 100)
