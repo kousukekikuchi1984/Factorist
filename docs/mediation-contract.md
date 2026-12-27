@@ -366,3 +366,25 @@ field-exact verification and fail-closed refusal. Still dependent
 on a future external host: real endpoint observation, real billing
 source, and any live enforcement — all unavailable offline; no
 live compatibility or enforcement is claimed.
+
+## 17. MD13 consistent arrival-evidence rule (implemented)
+
+Delivery uncertainty (`unresolved_delivery`) resolves only on
+verified arrival evidence, using the same scoped rules at every
+consumer (allocation, send-start, resume, release, recovery,
+settlement, closure): a matching committed `send_started` event, a
+correctly ordered `arrival_recorded` event, and independently
+verified provenance re-checked at the point of use (the stored
+`arrival_ref` resolves to a synthetic-endpoint fact matching
+generation, request, endpoint identity/digest and stored timing).
+An arrival row alone — including historical row-only fixtures with
+no event or no verified reference — never resolves uncertainty and
+is retained for diagnosis. Missing, stale, conflicting,
+unavailable, foreign or out-of-order evidence keeps
+`unresolved_delivery` and blocks progress; no proof is invented,
+edited or backfilled. A confirmed arrival without a sender return
+keeps crash exposure (`unresolved_exposure`); a verified delayed
+arrival resolves only the matching request; a verified non-start
+release still resolves its request. Compatibility: historical
+rows keep their stored form; stores whose resolver cannot verify
+an arrival fail closed until matching evidence is available.
