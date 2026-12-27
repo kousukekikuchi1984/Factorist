@@ -161,6 +161,53 @@ class MediationArrivalEvidenceConsistencyTest(MediationSendStartEvidenceTest):
         self.assertEqual(self.store.mediation_active_stops("gen-md03-1"),
                          ["product_pause"])
 
+    def test_future_observed_arrival_evidence_keeps_unresolved(self):
+        # Iceman R1 blocker: resolver cutoff must apply at consumers --
+        # a matching fact observed after command now is stale evidence.
+        import hashlib as _hl
+
+        def _d(label):
+            return _hl.sha256(label.encode()).hexdigest()
+
+        admitted, reservation = self._started_returned_first()
+        future = "2099-01-01T00:00:00Z"
+        conn = self.store._conn
+        conn.execute(
+            "INSERT INTO mediation_arrivals (arrival_id, generation_id, request_id,"
+            " endpoint_id, endpoint_digest, observed_at, arrival_ref, command_id,"
+            " created_by, grant_id, created_at)"
+            " VALUES ('arr-future-md13', 'gen-md03-1', 'req-md05-1',"
+            " 'endpoint-synthetic-1', ?, '2099-01-01T00:00:00.000000Z',"
+            " 'arrival-future-md13', 'cmd-historical', 'olga', 'grant-olga', ?)",
+            (_d("endpoint-req-md05-1"), NOW))
+        seq = conn.execute(
+            "SELECT COALESCE(MAX(seq),0)+1 FROM mediation_events"
+            " WHERE generation_id='gen-md03-1'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO mediation_events (generation_id, request_id, seq, event_kind,"
+            " reason_code, payload_digest, actor_id, grant_id, command_id, created_at)"
+            " VALUES ('gen-md03-1','req-md05-1',?,'arrival_recorded',NULL,'hist',"
+            "'olga','grant-olga','cmd-md13-hist-future',?)", (seq, NOW))
+        conn.commit()
+        self.evidence_resolver.load({
+            "kind": "mediation_arrival",
+            "scope": {"product_id": "factorist", "plan_id": self.plan_id},
+            "subject": {}, "source_authority": "synthetic_endpoint",
+            "source_id": "arrival-future-md13", "source_revision": "1",
+            "source_content_digest": _d("arrival-future-md13"),
+            "row_locator": "synthetic:arrival:future-md13",
+            "normalized_row_digest": _d("arrival-future-md13-norm"),
+            "observed_at": future,
+            "fields": {"generation_id": "gen-md03-1", "request_id": "req-md05-1",
+                       "endpoint_id": "endpoint-synthetic-1",
+                       "endpoint_digest": _d("endpoint-req-md05-1")},
+        })
+        # Consumer (begin) applies the cutoff: still blocked.
+        with self.assertRaises(AdmissionDenied) as ctx:
+            self._begin(admitted, reservation, "req-md05-2", "cmd-md13-begin-2")
+        self.assertEqual(ctx.exception.fields["reason"], "unresolved_delivery")
+        self.assertEqual(self._starts_count(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
