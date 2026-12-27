@@ -430,11 +430,11 @@
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_expired_duplicate_and_bypass_refused"
       ],
       "assertion_refs": [
-        "self.assertEqual(len(started), 1)",
-        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])"
+        "self.assertEqual(len(stops), 1)",
+        "self.assertFalse(any(t.is_alive() for t in threads))"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Service-level expiry denial may surface as missing_window_coverage in some boundary cases (still fail-closed); store gives expired."
+      "residual_limit": "Barrier-race invariant asserted in both branches; the started-crosses-before-stop assertion is conditional on the race outcome and therefore not a cited ref (MD14 per-method traced validation). Synthetic store only; no real concurrent host evidence."
     },
     {
       "id": "MD05-AC3",

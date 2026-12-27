@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import importlib
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -319,6 +320,143 @@ def test_class_source_normalized(test_id: str) -> str:
     normalized = _normalize_ws(source)
     _CLASS_SOURCE_CACHE[key] = normalized
     return normalized
+
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+
+
+def run_case_strict_traced(cls, method_name: str):
+    """Run one method strictly while tracing executed test-file lines.
+
+    Returns the set of executed ``(absolute_file, lineno)`` pairs for
+    files under tests/ (the test method, helpers it reaches, and
+    inherited methods, across threads started during the run).
+    Raises RuntimeError with the same strict problems as
+    ``run_case_strict`` on any failure/skip/xfail/zero-run.
+    """
+    import linecache  # noqa: F401  (warms linecache for executed text)
+    import os
+    import threading
+
+    executed: set[tuple[str, int]] = set()
+
+    def _local(frame, event, arg):
+        if event == "line":
+            executed.add((os.path.realpath(frame.f_code.co_filename),
+                          frame.f_lineno))
+        return _local
+
+    def _global(frame, event, arg):
+        try:
+            fn = os.path.realpath(frame.f_code.co_filename)
+        except Exception:
+            return None
+        if fn.startswith(_TESTS_DIR):
+            return _local
+        return None
+
+    case = cls(method_name)
+    suite = unittest.TestSuite([case])
+    result = unittest.TestResult()
+    previous = sys.gettrace()
+    sys.settrace(_global)
+    threading.settrace(_global)
+    try:
+        suite.run(result)
+    finally:
+        sys.settrace(previous)
+        threading.settrace(None)
+
+    problems = []
+    if result.testsRun != 1:
+        problems.append(f"testsRun={result.testsRun} (expected 1)")
+    for label, items in [
+        ("failures", result.failures),
+        ("errors", result.errors),
+        ("skipped", result.skipped),
+        ("expectedFailures", result.expectedFailures),
+        ("unexpectedSuccesses", result.unexpectedSuccesses),
+    ]:
+        if items:
+            problems.append(f"{label}={len(items)}: {[str(t) for t, _ in items]}")
+    if problems or not result.wasSuccessful():
+        raise RuntimeError(
+            f"strict traced run failed for {cls.__name__}.{method_name}: "
+            f"{problems or 'not successful'}"
+        )
+    return executed
+
+
+def executed_lines_normalized_texts(executed) -> list[str]:
+    """Per-file whitespace-normalized text built from executed lines only.
+
+    Lines of a multi-line statement are consecutive in the source and
+    all executed together, so a cited assertion ref matches only when
+    every physical line of the statement executed under this method.
+    """
+    import linecache
+    import os
+
+    by_file: dict[str, list[int]] = {}
+    for filename, lineno in executed:
+        by_file.setdefault(filename, []).append(lineno)
+    texts = []
+    for filename in sorted(by_file):
+        parts = []
+        for lineno in sorted(set(by_file[filename])):
+            parts.append(linecache.getline(filename, lineno))
+        texts.append(_normalize_ws(" ".join(parts)))
+        _ = os  # keep linters quiet about the local import pattern
+    return texts
+
+
+def traced_test_id_texts(test_id: str) -> list[str]:
+    """Strictly execute one mapped test ID under tracing; return texts."""
+    cls, method_name = resolve_test_class(test_id)
+    if cls is None:
+        raise RuntimeError(f"test id not discoverable for tracing: {test_id}")
+    executed = run_case_strict_traced(cls, method_name)
+    return executed_lines_normalized_texts(executed)
+
+
+def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
+    """Bind each cited assertion ref to a mapped method's execution.
+
+    A ref is valid only if at least one of the entry's mapped test
+    IDs executed every physical line of the ref during its own
+    strictly-traced run (helpers and inherited methods included,
+    since their lines executed under that method count). A class
+    hit, a sibling method's line, or a non-executed branch fails.
+    Returns attributable problem strings (empty means valid).
+    """
+    problems = []
+    for entry in entries:
+        texts: list[str] = []
+        for tid in entry["test_ids"]:
+            if tid not in texts_by_test_id:
+                problems.append(
+                    f"{entry['id']}: mapped test id has no traced execution: {tid}")
+            else:
+                texts.extend(texts_by_test_id[tid])
+        for ref in entry["assertion_refs"]:
+            normalized = _normalize_ws(ref)
+            if not any(normalized in text for text in texts):
+                problems.append(
+                    f"{entry['id']}: assertion ref not executed by any mapped "
+                    f"method {entry['test_ids']}: {ref[:100]}")
+    return problems
+
+
+def validate_mandatory_entries(entries, mandatory_ids) -> list[str]:
+    """Reject removed/duplicate mandatory coverage entries."""
+    problems = []
+    ids = [e["id"] for e in entries]
+    if len(ids) != len(set(ids)):
+        problems.append("duplicate coverage entry ids")
+    for mandatory in mandatory_ids:
+        if mandatory not in ids:
+            problems.append(f"mandatory coverage entry missing: {mandatory}")
+    return problems
 
 
 TB15_EVIDENCE_FIELDS = {
