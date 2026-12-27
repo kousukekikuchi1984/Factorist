@@ -1030,6 +1030,199 @@
       ],
       "coverage": "proved_offline",
       "residual_limit": "Report publication is documentation evidence (docs/mediation-audit.md); executable evidence is the traced audit run on final head."
+    },
+    {
+      "id": "AST-MD-09",
+      "criterion": "Structural-only or empty assertion references fail closed with entry+method attribution; clean AST-MD-05 entry passes the same validator.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])",
+        "self.assertTrue(any(\"no observation-bearing\" in pr for pr in problems), problems)",
+        "self.assertTrue(any(\"assertion_refs is empty\" in pr for pr in problems_empty), problems_empty)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Validator binds executed text; semantic relevance remains map-authoring responsibility."
+    },
+    {
+      "id": "AST-MD-10",
+      "criterion": "Both legal stop/send orderings forced deterministically pass clean audit validation; stop-first and begin-first observations cited directly.",
+      "test_ids": [
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(outcomes[\"begin\"], \"stop_active\")",
+        "self.assertEqual(sink.count, 1)",
+        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Threaded forced orderings on synthetic stores; free-running race outcome remains schedule-dependent by design (unconditional ref cited)."
+    },
+    {
+      "id": "MD16-AC1",
+      "criterion": "Structural-only mutation reproduced pre-fix and rejected post-fix through the clean-map validation path with AST-MD-05 attribution; empty lists rejected.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])",
+        "self.assertTrue(any(\"no observation-bearing\" in pr for pr in problems), problems)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "In-memory entry mutations through production validator functions."
+    },
+    {
+      "id": "MD16-AC2",
+      "criterion": "Every mapped method executes a complete cited observation; structural context supplements only; mixed entries rejected naming the missing method.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_removing_one_ordering_observation_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(\"no observation-bearing\" in pr for pr in problems), problems)",
+        "self.assertTrue(any(stop_tid in pr for pr in problems), problems)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Per-method binding is structural (some cited observation per method), not semantic uniqueness per ordering."
+    },
+    {
+      "id": "MD16-AC3",
+      "criterion": "Positive controls preserved: clean subset passes, reached helpers and specific refusal reasons still accepted; strict/generic/mandatory/sibling checks intact.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Clean-map pass evidenced by full audit run on final head."
+    },
+    {
+      "id": "MD16-AC4",
+      "criterion": "Before/after documented; MD05 scheduling failure kept separate as MD17-owned; no race mapping changes in MD16.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Documentation evidence in PR body and docs/mediation-audit.md."
+    },
+    {
+      "id": "MD17-AC1",
+      "criterion": "Each legal ordering forced after explicit synchronization on separate connections with real store ops and synthetic sink; no sleeps/retries/fabricated outcomes.",
+      "test_ids": [
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(outcomes[\"begin\"], \"stop_active\")",
+        "self.assertEqual(sink.count, 1)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Synthetic threaded stores only."
+    },
+    {
+      "id": "MD17-AC2",
+      "criterion": "Stop-first: stop_active, zero starts/crossings. Begin-first: one start before stop, one crossing, later attempts denied. Worker errors asserted empty; threads joined.",
+      "test_ids": [
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(started, [])",
+        "self.assertEqual(sink.count, 0)",
+        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])",
+        "self.assertEqual(sink.count, 1)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Free-running race invariant preserved unchanged in MD05."
+    },
+    {
+      "id": "MD17-AC3",
+      "criterion": "MD05-AC1/AC2 cite deterministic per-ordering observations plus unconditional race observation; expiry/duplicate/bypass preserved; remapping explained in residuals.",
+      "test_ids": [
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(len(stops), 1)",
+        "self.assertEqual(started, [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Race branch-specific assertions remain conditional; unconditional refs carry schedule independence."
+    },
+    {
+      "id": "MD17-AC4",
+      "criterion": "Clean validator passes under both forced schedules; missing ordering observation fails per-method binding; validator not relaxed.",
+      "test_ids": [
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_removing_one_ordering_observation_rejected",
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_corrupt_copies_matrix_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(stop_tid in pr for pr in problems), problems)",
+        "self.assertTrue(any(\"MD09-AC1\" in pr for pr in problems_mand), problems_mand)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Diagnostic forced-schedule results recorded in MD17 PR history."
+    },
+    {
+      "id": "MD18-AC1",
+      "criterion": "AST-MD-05..10 replayed from repository tests with before/expected/observed/positive-control records in audit report.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_ast_md09_structural_only_and_empty_rejected_replay",
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_corrupt_copies_matrix_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])",
+        "self.assertTrue(any(\"no observation-bearing\" in pr for pr in problems), problems)",
+        "self.assertEqual(validate_assertion_refs([reached], texts), [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "AST-MD-05..08 replays remain in MD15 mapped methods; this entry adds AST-MD-09/10 replay evidence."
+    },
+    {
+      "id": "MD18-AC2",
+      "criterion": "Corrupt copies (mandatory/method/sibling/branch/generic/truncated/wrong-value/structural/empty/mixed/ordering) fail for intended attributed reasons through the real validator.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_corrupt_copies_matrix_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(\"MD09-AC1\" in pr for pr in problems_mand), problems_mand)",
+        "self.assertEqual(validate_assertion_refs([reached], texts), [])",
+        "self.assertTrue(any(token in pr for pr in problems), (token, problems))"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Subset traces reused within the matrix method; full clean-map pass is the audit strict test."
+    },
+    {
+      "id": "MD18-AC3",
+      "criterion": "All 67 MD15-baseline identities accounted for; MD16-18 evidence reported separately; unique vs inherited counts distinguished; totals from traced run, not forced.",
+      "test_ids": [
+        "tests.test_product_mediation_md18.MediationReassessment18Test.test_corrupt_copies_matrix_rejected",
+        "tests.test_product_mediation_md15.MediationReassessmentTest.test_ast_md08_corrupt_map_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(\"MD09-AC1\" in pr for pr in problems_mand), problems_mand)",
+        "self.assertEqual(validate_assertion_refs([entry], texts), [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Changed mappings (MD05-AC1/AC2 in MD17) itemized in audit report reconciliation."
+    },
+    {
+      "id": "MD18-AC4",
+      "criterion": "Audit report refreshed with commands, outcomes, reconciliation and limits; stale labels corrected; MD13/MD15 lifecycle and boundary regressions rerun green.",
+      "test_ids": [
+        "tests.test_product_mediation_md15.MediationReassessmentTest.test_full_lifecycle_fresh_reader_two_reopens"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(settled1[\"billing_id\"], \"bill-md15-1\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Report publication is documentation evidence; executable evidence is traced audit run on final head."
     }
   ]
 }

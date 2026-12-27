@@ -13,7 +13,6 @@ Synthetic only.
 
 from __future__ import annotations
 
-import copy
 import sys
 import threading
 import unittest

@@ -55,6 +55,10 @@ MANDATORY_ENTRY_IDS = (
     + [f"MD13-AC{i}" for i in (1, 2, 3, 4)]
     + [f"MD14-AC{i}" for i in (1, 2, 3, 4)]
     + [f"MD15-AC{i}" for i in (1, 2, 3, 4)]
+    + ["AST-MD-09", "AST-MD-10"]
+    + [f"MD16-AC{i}" for i in (1, 2, 3, 4)]
+    + [f"MD17-AC{i}" for i in (1, 2, 3, 4)]
+    + [f"MD18-AC{i}" for i in (1, 2, 3, 4)]
 )
 
 # MD07 baseline entries are immutable evidence; MD12 extends the map.
@@ -422,7 +426,7 @@ class MediationCoverageAuditTest(unittest.TestCase):
         proved = sum(1 for e in self.entries if e["coverage"] == "proved_offline")
         partial = sum(1 for e in self.entries if e["coverage"] == "partial_offline")
         print(
-            f"MD14 coverage: entries={len(self.entries)} "
+            f"MD18 coverage: entries={len(self.entries)} "
             f"unique_methods={len(self.unique_ids)} "
             f"mapped_class_discovered_incl_inherited={discovered_incl_inherited} "
             f"proved_offline={proved} partial_offline={partial} "

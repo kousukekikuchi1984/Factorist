@@ -1,8 +1,9 @@
 # P12 mediation audit — MD15 reassessment (offline, NO-GO for live)
 
 This report reassesses the MD07 evidence map after MD08–MD11
-(#212–#215) and AST-MD-05 through AST-MD-08 after MD13–MD15
-(#232–#234). It is an **offline/synthetic** evidence audit only.
+(#212–#215), AST-MD-05 through AST-MD-08 after MD13–MD15
+(#232–#234), and AST-MD-05 through AST-MD-10 after MD16–MD18
+(#238–#240). It is an **offline/synthetic** evidence audit only.
 No live trial was run. #39 remains OPEN / BLOCKED / NO-GO.
 D1–D7 remain unproved for live use. Nothing here authorizes a
 live trial, a real client/provider call, or a trial-candidate
@@ -86,6 +87,41 @@ AST-MD-08, MD13-AC1..AC4, MD14-AC1..AC4, MD15-AC1..AC4.
   the final head. No product defect outside audit scope was
   found; no blocker is waived.
 
+## MD16–MD18 reassessment (AST-MD-05..AST-MD-10)
+
+Fourteen mandatory entries were added (AST-MD-09, AST-MD-10,
+MD16-AC1..AC4, MD17-AC1..AC4, MD18-AC1..AC4), bringing the map
+to 81 entries. Against the MD15 baseline fixture
+(`0992731...`, 67 entries): no entry was removed; the only
+changed baseline entries are MD05-AC1/MD05-AC2 (MD17 test-id,
+ref and residual updates for deterministic ordering evidence —
+identities and classifications unchanged); all other baseline
+entry contents are unchanged. MD16 changed no fixture entries
+(validator + regression only).
+
+- AST-MD-09 / MD16: structural-only and empty assertion
+  references fail closed with entry+method attribution; mixed
+  entries naming a method that reaches no observation are
+  rejected. Clean evidence passes the same validator.
+- AST-MD-10 / MD17: stop-first and begin-first orderings are
+  forced deterministically (threading.Event synchronization,
+  separate store connections, synthetic sink, worker errors
+  recorded). Stop-first: `stop_active`, zero starts, zero
+  crossings. Begin-first: one start before stop, one crossing,
+  later attempts denied. MD05-AC1/AC2 cite both orderings plus
+  an unconditional race observation, so clean validation is
+  schedule-independent. The free-running race test is preserved.
+- AST-MD-05..08 / MD15 replays remain mapped and green
+  (bookkeeping without start, rewound labels, row-only
+  historical arrivals incl. provenance loss/future cutoff,
+  unreachable-sibling substitution), now also covered by the
+  MD18 corrupt-copy matrix: missing mandatory entry, missing
+  method, unreachable sibling/branch, generic prefix,
+  truncated ref, wrong observation, structural-only, empty,
+  mixed-method and missing-ordering-observation copies each
+  fail for their intended attributed reason; the reached-helper
+  positive control passes.
+
 ## Coverage map totals
 
 Source of truth: `tests/fixtures/mediation-coverage-map.json`,
@@ -100,12 +136,12 @@ helpers and inherited methods count only when actually reached
 by that method; class-source hits and sibling-method lines do
 not count.
 
-- Entries: 67 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
-  14 MD13–MD15/Astra entries)
+- Entries: 81 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
+  14 MD13–MD15/Astra entries + 14 MD16–MD18/Astra entries)
 - Unique mapped test methods strictly executed: reported by the
-  audit test (`MD14 coverage: ...`) on each run, separately from
+  audit test (`MD18 coverage: ...`) on each run, separately from
   inherited reruns discovered across the mapped classes.
-- Coverage: 67 `proved_offline`, 0 `partial_offline` entries —
+- Coverage: 81 `proved_offline`, 0 `partial_offline` entries —
   every entry's residual limit names what remains outside offline
   proof. `proved_offline` means the cited assertions executed
   under their mapped methods and passed on synthetic evidence;
@@ -159,7 +195,7 @@ provider evidence was produced in this series.
 
 ```sh
 python3 -B -m unittest tests.test_product_mediation_md07_audit
-python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11 tests.test_product_mediation_md13 tests.test_product_mediation_md15
+python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11 tests.test_product_mediation_md13 tests.test_product_mediation_md15 tests.test_product_mediation_md17 tests.test_product_mediation_md18
 python3 -B -m unittest discover -s tests
 ./scripts/check.sh
 git diff --check
