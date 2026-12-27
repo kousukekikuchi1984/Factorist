@@ -45,27 +45,43 @@ Source of truth: `tests/fixtures/mediation-coverage-map.json`,
 audited by `tests/test_product_mediation_md07_audit.py`
 (mandatory entry set pinned in the test, independent of the
 editable fixture; every mapped method discovered and strictly
-executed once; skips/expected-failures/zero-runs/missing or
-shadowed methods fail the audit).
+executed once under per-method tracing (MD14); skips/
+expected-failures/zero-runs/missing or shadowed methods fail the
+audit). Each cited assertion ref must execute (every physical
+line) under at least one of its entry's own mapped methods —
+helpers and inherited methods count only when actually reached
+by that method; class-source hits and sibling-method lines do
+not count.
 
 - Entries: 53 (37 MD07 baseline + 16 MD08–MD11/Astra entries)
 - Unique mapped test methods strictly executed: reported by the
-  audit test (`MD12 coverage: ...`) on each run.
+  audit test (`MD14 coverage: ...`) on each run, separately from
+  inherited reruns discovered across the mapped classes.
 - Coverage: 53 `proved_offline`, 0 `partial_offline` entries —
   every entry's residual limit names what remains outside offline
-  proof. `proved_offline` means the cited reachable assertions
-  executed and passed on synthetic evidence; it is never live
-  proof.
+  proof. `proved_offline` means the cited assertions executed
+  under their mapped methods and passed on synthetic evidence;
+  it is never live proof. (Ref corrections under traced
+  validation: MD05-AC2's barrier-race refs were replaced with
+  unconditionally executed assertions — the originals sit in a
+  race-outcome branch; split multi-line refs in
+  AST-MD-06/MD08/MD09/MD10 entries were joined into complete
+  statements; and one genuinely executed observation assertion
+  per weakly bound mapped method was added so every mapped
+  method binds an expected observation. Entry identities and
+  classifications are unchanged.)
 
 ## Detection demonstrations (AC3)
 
 The audit test demonstrates detection of: a deleted case
-(`discover_test_id` rejects a missing method), an unreachable
-sibling assertion (assertion ref present only in a sibling is not
-in the mapped method source), a substituted observation (strict
-execution fails), and a contradictory result (strict execution
-fails). These are executable negative controls in
-`MediationCoverageAuditTest`.
+(discovery plus traced-validation rejection), a removed
+mandatory entry, an unreachable sibling assertion (the exact
+AST-MD-05 substitution through the real traced validator), an
+unreachable branch inside an otherwise-exercised helper (with a
+reached-helper positive control), a substituted observation
+(strict traced execution fails), and a contradictory result
+(strict traced execution fails). These are executable negative
+controls in `MediationCoverageAuditTest`.
 
 ## Real-adapter status
 

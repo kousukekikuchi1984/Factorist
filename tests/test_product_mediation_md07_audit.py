@@ -27,8 +27,10 @@ from factorist.store import AdmissionDenied, RequestStore  # noqa: E402
 from tb_audit import (  # noqa: E402
     discover_test_id,
     resolve_test_class,
-    run_cases_strict,
-    test_class_source_normalized,
+    run_case_strict_traced,
+    traced_test_id_texts,
+    validate_assertion_refs,
+    validate_mandatory_entries,
 )
 from test_product_mediation_md06 import MediationRecoveryTest  # noqa: E402
 from test_product_verification import NOW  # noqa: E402
@@ -186,38 +188,51 @@ class MediationEndToEndTest(MediationRecoveryTest):
             "allocated")
 
 
+class _HelperReachabilityCase(unittest.TestCase):
+    """MD14 detection fixture: helper assertion reached, branch one not."""
+
+    def _helper(self):
+        self.assertEqual(1, 1)
+        if False:  # pragma: no cover - intentionally unreachable
+            self.assertEqual("MD14_UNTAKEN_SENTINEL", "x")
+
+    def test_reaches_helper(self):
+        self._helper()
+        self.assertTrue(True)
+
+
 class MediationCoverageAuditTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.data = json.loads(COVERAGE_MAP.read_text(encoding="utf-8"))
         cls.entries = cls.data["entries"]
+        cls.unique_ids = sorted({tid for e in cls.entries for tid in e["test_ids"]})
+        # Per-method traced strict execution (MD14): each mapped method
+        # runs once under tracing; executed-line texts are cached for
+        # assertion-ref validation and corruption detection demos.
+        cls.texts_by_test_id = {}
+        for tid in cls.unique_ids:
+            cls.texts_by_test_id[tid] = traced_test_id_texts(tid)
 
     def test_mandatory_entries_present_unique_and_complete(self):
-        ids = [e["id"] for e in self.entries]
-        self.assertEqual(len(ids), len(set(ids)), "duplicate coverage entry ids")
-        for mandatory in MANDATORY_ENTRY_IDS:
-            self.assertIn(mandatory, ids, f"mandatory coverage entry missing: {mandatory}")
+        problems = validate_mandatory_entries(self.entries, MANDATORY_ENTRY_IDS)
+        self.assertEqual(problems, [])
         for entry in self.entries:
             self.assertTrue(entry["test_ids"], entry["id"])
             self.assertTrue(entry["assertion_refs"], entry["id"])
             self.assertIn(entry["coverage"], ("proved_offline", "partial_offline"), entry["id"])
             self.assertTrue(entry["residual_limit"].strip(), entry["id"])
 
-    def test_mapped_methods_discoverable_and_assertions_reachable_in_source(self):
+    def test_mapped_methods_discoverable_and_assertions_executed_by_mapped_method(self):
         for entry in self.entries:
             for tid in entry["test_ids"]:
                 ok, reason = discover_test_id(tid)
                 self.assertTrue(ok, f"{entry['id']}: {tid}: {reason}")
-            # At least one cited assertion ref must occur in the source
-            # of one mapped test class (reachable-assertion evidence).
-            class_sources = [
-                test_class_source_normalized(tid) for tid in entry["test_ids"]
-            ]
-            for ref in entry["assertion_refs"]:
-                self.assertTrue(
-                    any(" ".join(ref.split()) in src for src in class_sources),
-                    f"{entry['id']}: assertion ref not in mapped class source: {ref[:80]}",
-                )
+        # MD14: every cited ref must have executed (all physical lines)
+        # under at least one of the entry's own mapped methods during
+        # its traced run -- class hits and sibling lines do not count.
+        problems = validate_assertion_refs(self.entries, self.texts_by_test_id)
+        self.assertEqual(problems, [], "\n".join(problems))
 
     def test_no_shadowed_methods_in_mapped_files(self):
         offenders = []
@@ -251,29 +266,54 @@ class MediationCoverageAuditTest(unittest.TestCase):
         self.assertEqual(len(MD07_BASELINE_ENTRY_IDS), 37)
 
     def test_audit_detects_deleted_case(self):
-        ok, reason = discover_test_id(
-            "tests.test_product_mediation_md07_audit.MediationEndToEndTest.test_no_such_case")
+        bogus = ("tests.test_product_mediation_md07_audit."
+                 "MediationEndToEndTest.test_no_such_case")
+        ok, reason = discover_test_id(bogus)
         self.assertFalse(ok)
         self.assertIn("test_no_such_case", reason)
+        entry = {"id": "SYNTH-DELETED", "test_ids": [bogus],
+                 "assertion_refs": ["self.assertTrue(True)"]}
+        problems = validate_assertion_refs([entry], self.texts_by_test_id)
+        self.assertTrue(any(bogus in pr for pr in problems), problems)
+
+    def test_audit_detects_removed_mandatory_entry(self):
+        import copy
+
+        corrupt = [e for e in copy.deepcopy(self.entries) if e["id"] != "MD09-AC1"]
+        problems = validate_mandatory_entries(corrupt, MANDATORY_ENTRY_IDS)
+        self.assertTrue(any("MD09-AC1" in pr for pr in problems), problems)
 
     def test_audit_detects_unreachable_sibling_assertion(self):
-        class _Sibling(unittest.TestCase):
-            def test_a(self):
-                self.assertEqual(1, 1)
-            def test_b(self):
-                # sibling assertion never reached by mapped method test_a
-                self.assertEqual("UNREACHABLE_SENTINEL_MD12", "nope")
+        import copy
 
-        class_src = test_class_source_normalized(
-            "tests.test_product_mediation_md07_audit.MediationCoverageAuditTest.test_audit_detects_unreachable_sibling_assertion")
-        # The sentinel is present in this class source but not in mapped target.
-        self.assertIn("unreachable_sentinel_md12", " ".join(
-            "UNREACHABLE_SENTINEL_MD12".lower().split()))
-        target_src = " ".join("def test_a(self): self.assertEqual(1, 1)".lower().split())
-        self.assertNotIn("unreachable_sentinel_md12", target_src)
-        # The real audit check would reject a ref only present in sibling.
-        ref = "self.assertEqual(\"UNREACHABLE_SENTINEL_MD12\", \"nope\")"
-        self.assertFalse(" ".join(ref.lower().split()) in target_src)
+        # Exact AST-MD-05 substitution from the MD14 repro: the ref is a
+        # real assertion, but belongs to a sibling method outside the
+        # entry's mapped pair; per-method traced validation rejects it.
+        corrupt = copy.deepcopy(self.entries)
+        for entry in corrupt:
+            if entry["id"] == "AST-MD-05":
+                entry["assertion_refs"] = ['self.assertFalse(noop["replayed"])']
+        problems = validate_assertion_refs(corrupt, self.texts_by_test_id)
+        self.assertTrue(
+            any(pr.startswith("AST-MD-05:") and "noop" in pr for pr in problems),
+            problems)
+        # Clean map (same traces) still passes.
+        self.assertEqual(
+            validate_assertion_refs(self.entries, self.texts_by_test_id), [])
+
+        # Reached-helper positive control + unreachable-branch rejection
+        # through the same traced validator on a synthetic case.
+        synthetic_tid = ("tests.test_product_mediation_md07_audit."
+                         "_HelperReachabilityCase.test_reaches_helper")
+        texts = dict(self.texts_by_test_id)
+        texts[synthetic_tid] = traced_test_id_texts(synthetic_tid)
+        reached = {"id": "SYNTH-REACHED", "test_ids": [synthetic_tid],
+                   "assertion_refs": ["self.assertEqual(1, 1)"]}
+        self.assertEqual(validate_assertion_refs([reached], texts), [])
+        unreached = {"id": "SYNTH-UNREACHED", "test_ids": [synthetic_tid],
+                     "assertion_refs": ['self.assertEqual("MD14_UNTAKEN_SENTINEL", "x")']}
+        problems2 = validate_assertion_refs([unreached], texts)
+        self.assertTrue(any("MD14_UNTAKEN_SENTINEL" in pr for pr in problems2), problems2)
 
     def test_audit_detects_substituted_observation_and_contradiction(self):
         class _Substituted(unittest.TestCase):
@@ -286,31 +326,62 @@ class MediationCoverageAuditTest(unittest.TestCase):
                 self.assertEqual(2 + 2, 5)
 
         with self.assertRaises(RuntimeError) as bad:
-            run_cases_strict(_Substituted, ["test_wrong_value"])
+            run_case_strict_traced(_Substituted, "test_wrong_value")
         self.assertIn("test_wrong_value", str(bad.exception))
         with self.assertRaises(RuntimeError) as bad2:
-            run_cases_strict(_Contradiction, ["test_contradiction"])
+            run_case_strict_traced(_Contradiction, "test_contradiction")
         self.assertIn("test_contradiction", str(bad2.exception))
 
+    def test_audit_detects_generic_prefix_ref(self):
+        import copy
+
+        # Iceman R1: truncated/generic refs that drop the expected
+        # observation must be rejected even though the prefix text
+        # executed under a mapped method.
+        corrupt = copy.deepcopy(self.entries)
+        for entry in corrupt:
+            if entry["id"] == "AST-MD-05":
+                entry["assertion_refs"] = [
+                    'self.assertEqual(ctx.exception.fields["reason"],',
+                    "self.assertEqual(",
+                    "assertEqual",
+                ]
+        problems = validate_assertion_refs(corrupt, self.texts_by_test_id)
+        self.assertTrue(
+            sum(1 for pr in problems
+                if pr.startswith("AST-MD-05:") and "incomplete or generic" in pr) >= 3,
+            problems)
+
     def test_strict_execution_of_every_mapped_method(self):
-        unique_ids = sorted({tid for e in self.entries for tid in e["test_ids"]})
-        for tid in unique_ids:
+        for tid in self.unique_ids:
             self.assertNotIn("MediationCoverageAuditTest", tid,
                              "audit must not recursively execute itself")
-        by_class = {}
-        for tid in unique_ids:
-            cls, method_name = resolve_test_class(tid)
+        # Traced setUpClass runs already strict-executed each unique
+        # mapped method exactly once (failures/skips/xfail/zero-runs
+        # raise there); unique count is reported separately from
+        # inherited reruns discovered by the module loader.
+        self.assertEqual(len(self.texts_by_test_id), len(self.unique_ids))
+        from collections import Counter
+
+        class_counts = Counter()
+        for tid in self.unique_ids:
+            cls, _name = resolve_test_class(tid)
             self.assertIsNotNone(cls, tid)
-            by_class.setdefault(cls, []).append(method_name)
-        executed = 0
-        for cls in sorted(by_class, key=lambda c: c.__name__):
-            result = run_cases_strict(cls, sorted(by_class[cls]))
-            executed += result.testsRun
-        self.assertEqual(executed, len(unique_ids))
+            class_counts[cls.__name__] += 1
+        loader = unittest.TestLoader()
+        discovered_incl_inherited = 0
+        seen_classes = {}
+        for tid in self.unique_ids:
+            cls, _name = resolve_test_class(tid)
+            seen_classes[cls.__name__] = cls
+        for cls in seen_classes.values():
+            discovered_incl_inherited += len(loader.getTestCaseNames(cls))
         proved = sum(1 for e in self.entries if e["coverage"] == "proved_offline")
         partial = sum(1 for e in self.entries if e["coverage"] == "partial_offline")
         print(
-            f"MD12 coverage: entries={len(self.entries)} unique_methods={executed} "
+            f"MD14 coverage: entries={len(self.entries)} "
+            f"unique_methods={len(self.unique_ids)} "
+            f"mapped_class_discovered_incl_inherited={discovered_incl_inherited} "
             f"proved_offline={proved} partial_offline={partial} "
             f"(MD07 baseline preserved={len(MD07_BASELINE_ENTRY_IDS)})"
         )

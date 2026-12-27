@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import importlib
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -319,6 +320,232 @@ def test_class_source_normalized(test_id: str) -> str:
     normalized = _normalize_ws(source)
     _CLASS_SOURCE_CACHE[key] = normalized
     return normalized
+
+
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+
+
+def run_case_strict_traced(cls, method_name: str):
+    """Run one method strictly while tracing executed test-file lines.
+
+    Returns the set of executed ``(absolute_file, lineno)`` pairs for
+    files under tests/ (the test method, helpers it reaches, and
+    inherited methods, across threads started during the run).
+    Raises RuntimeError with the same strict problems as
+    ``run_case_strict`` on any failure/skip/xfail/zero-run.
+    """
+    import linecache  # noqa: F401  (warms linecache for executed text)
+    import os
+    import threading
+
+    executed: set[tuple[str, int]] = set()
+
+    def _local(frame, event, arg):
+        if event == "line":
+            executed.add((os.path.realpath(frame.f_code.co_filename),
+                          frame.f_lineno))
+        return _local
+
+    def _global(frame, event, arg):
+        try:
+            fn = os.path.realpath(frame.f_code.co_filename)
+        except Exception:
+            return None
+        if fn.startswith(_TESTS_DIR):
+            return _local
+        return None
+
+    case = cls(method_name)
+    suite = unittest.TestSuite([case])
+    result = unittest.TestResult()
+    previous = sys.gettrace()
+    sys.settrace(_global)
+    threading.settrace(_global)
+    try:
+        suite.run(result)
+    finally:
+        sys.settrace(previous)
+        threading.settrace(None)
+
+    problems = []
+    if result.testsRun != 1:
+        problems.append(f"testsRun={result.testsRun} (expected 1)")
+    for label, items in [
+        ("failures", result.failures),
+        ("errors", result.errors),
+        ("skipped", result.skipped),
+        ("expectedFailures", result.expectedFailures),
+        ("unexpectedSuccesses", result.unexpectedSuccesses),
+    ]:
+        if items:
+            problems.append(f"{label}={len(items)}: {[str(t) for t, _ in items]}")
+    if problems or not result.wasSuccessful():
+        raise RuntimeError(
+            f"strict traced run failed for {cls.__name__}.{method_name}: "
+            f"{problems or 'not successful'}"
+        )
+    return executed
+
+
+def executed_lines_normalized_texts(executed) -> list[str]:
+    """Per-file whitespace-normalized text built from executed lines only.
+
+    A cited ref matches only against source lines that actually
+    executed under the traced method (including helpers reached by
+    it); unexecuted lines never contribute text.
+    """
+    import linecache
+
+    by_file: dict[str, list[int]] = {}
+    for filename, lineno in executed:
+        by_file.setdefault(filename, []).append(lineno)
+    texts = []
+    for filename in sorted(by_file):
+        parts = []
+        for lineno in sorted(set(by_file[filename])):
+            parts.append(linecache.getline(filename, lineno))
+        texts.append(_normalize_ws(" ".join(parts)))
+    return texts
+
+
+_TWO_ARG_ASSERTS = {
+    "assertEqual", "assertNotEqual", "assertIs", "assertIsNot",
+    "assertIn", "assertNotIn", "assertLess", "assertLessEqual",
+    "assertGreater", "assertGreaterEqual", "assertAlmostEqual",
+    "assertNotAlmostEqual", "assertRegex", "assertNotRegex",
+    "assertCountEqual", "assertDictEqual", "assertListEqual",
+    "assertSetEqual", "assertTupleEqual", "assertMultiLineEqual",
+}
+
+
+def _assertion_ref_kind(ref) -> str | None:
+    """Classify a cited ref: 'observation', 'structural', or None.
+
+    None means the ref is not a syntactically complete, specific
+    assertion (generic/truncated prefixes such as
+    ``self.assertEqual(`` or a split multi-line fragment are
+    rejected). 'observation' refs are complete assert* calls
+    carrying an expected value; 'structural' refs are
+    ``with assertRaises(...)`` context managers.
+    """
+    normalized = _normalize_ws(ref)
+    if not normalized:
+        return None
+    try:
+        if normalized.startswith("with "):
+            tree = ast.parse(normalized + " pass")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.With):
+                    for item in node.items:
+                        ctx = item.context_expr
+                        if (isinstance(ctx, ast.Call)
+                                and isinstance(ctx.func, ast.Attribute)
+                                and ctx.func.attr.startswith("assert")):
+                            return "structural"
+            return None
+        tree = ast.parse(normalized)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr.startswith("assert")):
+            if node.func.attr in _TWO_ARG_ASSERTS and len(node.args) < 2:
+                return None
+            if node.func.attr not in _TWO_ARG_ASSERTS and len(node.args) < 1:
+                return None
+            return "observation"
+    if any(isinstance(n, ast.Assert) for n in ast.walk(tree)):
+        return "observation"
+    return None
+
+
+def traced_test_id_texts(test_id: str) -> list[str]:
+    """Strictly execute one mapped test ID under tracing; return texts."""
+    cls, method_name = resolve_test_class(test_id)
+    if cls is None:
+        raise RuntimeError(f"test id not discoverable for tracing: {test_id}")
+    executed = run_case_strict_traced(cls, method_name)
+    return executed_lines_normalized_texts(executed)
+
+
+def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
+    """Bind each cited assertion ref to a mapped method's execution.
+
+    A ref is valid only if at least one of the entry's mapped test
+    IDs executed every physical line of the ref during its own
+    strictly-traced run (helpers and inherited methods included,
+    since their lines executed under that method count). A class
+    hit, a sibling method's line, or a non-executed branch fails.
+    Returns attributable problem strings (empty means valid).
+    """
+    def _match_norm(text: str) -> str:
+        # Canonicalize spacing around punctuation so a ref written
+        # without a space after "(" matches executed text joined
+        # across physical lines (and vice versa).
+        text = _normalize_ws(text)
+        text = re.sub(r"\(\s+", "(", text)
+        text = re.sub(r"\s+\)", ")", text)
+        text = re.sub(r"\s+,", ",", text)
+        text = re.sub(r"\[\s+", "[", text)
+        text = re.sub(r"\s+\]", "]", text)
+        return text
+
+    canon_cache: dict[str, list[str]] = {}
+
+    def _canon_texts(tid: str) -> list[str]:
+        if tid not in canon_cache:
+            canon_cache[tid] = [_match_norm(t) for t in texts_by_test_id.get(tid, [])]
+        return canon_cache[tid]
+
+    problems = []
+    for entry in entries:
+        kinds = {}
+        for ref in entry["assertion_refs"]:
+            kinds[ref] = _assertion_ref_kind(ref)
+            if kinds[ref] is None:
+                problems.append(
+                    f"{entry['id']}: assertion ref is incomplete or generic "
+                    f"(not a complete specific assertion): {ref[:100]}")
+        observation_refs = [r for r, k in kinds.items() if k == "observation"]
+        all_texts: list[str] = []
+        for tid in entry["test_ids"]:
+            if tid not in texts_by_test_id:
+                problems.append(
+                    f"{entry['id']}: mapped test id has no traced execution: {tid}")
+                continue
+            texts = _canon_texts(tid)
+            all_texts.extend(texts)
+            # Per-method binding: every mapped method must execute at
+            # least one observation-bearing cited assertion; a method
+            # evidenced only by a structural (assertRaises) ref does
+            # not bind the claim's expected observation.
+            if observation_refs and not any(
+                    _match_norm(r) in text
+                    for r in observation_refs for text in texts):
+                problems.append(
+                    f"{entry['id']}: mapped method executes no "
+                    f"observation-bearing cited assertion: {tid}")
+        for ref in entry["assertion_refs"]:
+            if kinds[ref] is None:
+                continue
+            normalized = _match_norm(ref)
+            if not any(normalized in text for text in all_texts):
+                problems.append(
+                    f"{entry['id']}: assertion ref not executed by any mapped "
+                    f"method {entry['test_ids']}: {ref[:100]}")
+    return problems
+
+
+def validate_mandatory_entries(entries, mandatory_ids) -> list[str]:
+    """Reject removed/duplicate mandatory coverage entries."""
+    problems = []
+    ids = [e["id"] for e in entries]
+    if len(ids) != len(set(ids)):
+        problems.append("duplicate coverage entry ids")
+    for mandatory in mandatory_ids:
+        if mandatory not in ids:
+            problems.append(f"mandatory coverage entry missing: {mandatory}")
+    return problems
 
 
 TB15_EVIDENCE_FIELDS = {

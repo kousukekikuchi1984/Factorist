@@ -231,7 +231,8 @@
         "tests.test_product_mediation_md01.MediationOracleVectorTest.test_vectors_match_target_contract"
       ],
       "assertion_refs": [
-        "self.assertIn(token, text)"
+        "self.assertIn(token, text)",
+        "self.assertGreaterEqual(len(data[\"vectors\"]), 8)"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Contract/oracle level; live client enforcement unverified (D1-D7 blocked)."
@@ -288,7 +289,10 @@
       ],
       "assertion_refs": [
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_trial_exists\")",
-        "self.assertEqual([e[\"event_kind\"] for e in events], [\"generation_opened\", \"request_registered\", \"request_registered\"])"
+        "self.assertEqual([e[\"event_kind\"] for e in events], [\"generation_opened\", \"request_registered\", \"request_registered\"])",
+        "self.assertEqual([r[\"request_id\"] for r in active], [\"req-md02-2\"])",
+        "self.assertEqual(len(events), 1)",
+        "self.assertEqual(noop[\"state\"], \"registered\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Activate/deactivate shares register operation name (fail-closed primitive; MD05 serialization is separate)."
@@ -303,7 +307,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(after_bal, before_bal, \"upgrade must not double-debit or lose reservations\")",
-        "self.assertEqual(opened[\"state\"], \"open\")"
+        "self.assertEqual(opened[\"state\"], \"open\")",
+        "self.assertEqual(olga_open[\"generation_id\"], \"gen-md02-1\")",
+        "self.assertEqual(denied[0][1], \"mediation_trial_exists\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Upgrade adds empty ledger tables; historical mediation approvals are never inferred."
@@ -320,7 +326,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(result[\"state\"], \"open\")",
-        "self.assertEqual(gen[\"expires_at\"], \"2026-01-02T00:00:00.000000Z\")"
+        "self.assertEqual(gen[\"expires_at\"], \"2026-01-02T00:00:00.000000Z\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"missing_owner_decision\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stale_generation\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "approval_ref string itself is bounded-validated; owner decision proven via run grant existence/timing."
@@ -339,7 +347,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(self.fake.calls, 1, \"denied open must cause zero invocations beyond prelude\")",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"fanout_unenforceable\")",
+        "self.assertEqual(gen[\"route_digest\"], expected_route)"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Only synthetic_host authority succeeds; real provider route/account evidence unverified (D1-D7)."
@@ -354,7 +364,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(self.fake.calls, 1, \"denied open must cause zero invocations beyond prelude\")",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")",
+        "self.assertEqual(gen[\"route_digest\"], expected_route)",
+        "self.assertEqual(outcome[\"launches\"], 0)"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Zero-invocation asserted against prelude baseline in synthetic harness."
@@ -369,7 +381,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(warnings, [80])",
-        "self.assertEqual(len(warning_events), 1)"
+        "self.assertEqual(len(warning_events), 1)",
+        "self.assertEqual(allocated[\"state\"], \"allocated\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stale_generation\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Authorization checked pre-transaction per store pattern; write tx revalidates generation/stop/policy/expiry/balances."
@@ -383,7 +397,8 @@
       ],
       "assertion_refs": [
         "self.assertEqual(result[\"slot\"], idx)",
-        "self.assertEqual(warnings, [80])"
+        "self.assertEqual(warnings, [80])",
+        "self.assertEqual(len(self.store.list_mediation_events(\"gen-md02-1\")), events_before)"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic reference policy (denominator/hard-limit) in tests."
@@ -402,7 +417,12 @@
       ],
       "assertion_refs": [
         "self.assertFalse(first[\"replayed\"])",
-        "self.assertTrue(replay[\"replayed\"])"
+        "self.assertTrue(replay[\"replayed\"])",
+        "self.assertEqual(len(denied), 1, outcomes)",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"insufficient_capacity\")",
+        "self.assertEqual(opened[\"state\"], \"open\")",
+        "self.assertEqual(self.store.get_mediation_generation(\"gen-md02-1\")[\"state\"], \"stopped\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"reservation_not_outstanding\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Reservation state must remain outstanding at allocation."
@@ -430,11 +450,12 @@
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_expired_duplicate_and_bypass_refused"
       ],
       "assertion_refs": [
-        "self.assertEqual(len(started), 1)",
-        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])"
+        "self.assertEqual(len(stops), 1)",
+        "self.assertFalse(any(t.is_alive() for t in threads))",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"expired\")"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Service-level expiry denial may surface as missing_window_coverage in some boundary cases (still fail-closed); store gives expired."
+      "residual_limit": "Barrier-race invariant asserted in both branches; the started-crosses-before-stop assertion is conditional on the race outcome and therefore not a cited ref (MD14 per-method traced validation). Synthetic store only; no real concurrent host evidence."
     },
     {
       "id": "MD05-AC3",
@@ -446,7 +467,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(sink.count, 100)",
-        "self.assertEqual(len(warnings), 1)"
+        "self.assertEqual(len(warnings), 1)",
+        "self.assertEqual(len(oks), 1, outcomes)",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stop_active\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Arrivals counted at synthetic sink/endpoint only."
@@ -461,7 +484,8 @@
       ],
       "assertion_refs": [
         "self.assertEqual(recovered[\"recovered\"], [\"req-md05-1\"])",
-        "self.assertEqual( self.store.get_mediation_request(\"gen-md03-1\", \"req-md05-1\")[\"state\"], \"ambiguous\")"
+        "self.assertEqual( self.store.get_mediation_request(\"gen-md03-1\", \"req-md05-1\")[\"state\"], \"ambiguous\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Fault-hook coverage at begin/arrival/reconcile boundaries; other paths atomic by transaction."
@@ -477,7 +501,10 @@
       ],
       "assertion_refs": [
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"nonstart_unproven\")",
-        "self.assertEqual(released[\"state\"], \"released\")"
+        "self.assertEqual(released[\"state\"], \"released\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"arrival_exists\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_delivery\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unexpected_cost\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Ambiguous started request resolves only via arrival or verified no-start proof; otherwise exposure persists."
@@ -491,7 +518,8 @@
       ],
       "assertion_refs": [
         "self.assertEqual(settled[\"billing_id\"], \"bill-2\")",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_missing\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_missing\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Mediation settlement does not settle allowance reservation or grant acceptance (asserted unchanged)."
@@ -505,7 +533,8 @@
       ],
       "assertion_refs": [
         "self.assertEqual([e[\"seq\"] for e in events], list(range(1, len(events) + 1)))",
-        "self.assertEqual(events[-1][\"event_kind\"], \"generation_closed\")"
+        "self.assertEqual(events[-1][\"event_kind\"], \"generation_closed\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"route_binding_unresolved\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic endpoint/claims only; live client compatibility unverified."
@@ -519,7 +548,9 @@
       ],
       "assertion_refs": [
         "self.assertEqual(outcome[\"state\"], \"held\", outcome)",
-        "self.assertIn(\"fanout_unenforceable\", outcome[\"hold_reasons\"])"
+        "self.assertIn(\"fanout_unenforceable\", outcome[\"hold_reasons\"])",
+        "self.assertEqual(outcome[\"launches\"], 0)",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"fanout_unenforceable\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Real Delegist client compatibility and external enforcement remain unverified; D1-D7 blocked for live use."
@@ -534,7 +565,8 @@
       "assertion_refs": [
         "with self.assertRaises(AdmissionDenied) as ctx:",
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"send_start_missing\")",
-        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))"
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_activation_requires_allocation\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic store only; proves no arrival/settlement/closure without durable send-start evidence. Real provider-side send/start proof remains unverified."
@@ -547,9 +579,9 @@
         "tests.test_product_mediation_md10.MediationDurableExposureTest.test_returned_to_registered_rewind_row_stays_blocked_after_reopens"
       ],
       "assertion_refs": [
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
-        "\"unresolved_delivery\")",
-        "self.assertEqual(len(starts), 1, \"zero additional starts while blocked\")"
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_delivery\")",
+        "self.assertEqual(len(starts), 1, \"zero additional starts while blocked\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_rewind_refused\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic store/reopen fixtures only; proves durable exposure derivation blocks rewind/restart. Real external delivery/observer behavior remains unverified."
@@ -563,8 +595,10 @@
       ],
       "assertion_refs": [
         "with self.assertRaises(AdmissionDenied) as ctx:",
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
-        "self.assertIsNone("
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_delivery\")",
+        "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md08\"))",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_activation_requires_allocation\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_rewind_refused\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Reproduced on current code as fixed refusals (pre-fix outcomes documented by issue/PR history), synthetic only; no live provider path."
@@ -579,8 +613,10 @@
       ],
       "assertion_refs": [
         "with self.assertRaises(AdmissionDenied) as ctx:",
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
-        "self.assertEqual("
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_delivery\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_rewind_refused\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_activation_requires_allocation\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_delivery\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Store write-boundary only on synthetic rows; does not prove external host cannot bypass host sender."
@@ -596,7 +632,8 @@
       "assertion_refs": [
         "self.assertFalse(any(t.is_alive() for t in threads))",
         "self.assertEqual(len(oks), 1, outcomes)",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stale_generation\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"stale_generation\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_rewind_refused\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "SQLite-thread contention on local store only; no distributed scheduler/provider concurrency evidence."
@@ -610,8 +647,10 @@
       ],
       "assertion_refs": [
         "self.assertFalse(noop[\"replayed\"])",
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
-        "self.assertEqual("
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_delivery\")",
+        "self.assertEqual(noop[\"state\"], \"allocated\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_delivery\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"mediation_rewind_refused\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Compatibility proven for covered synthetic rows/commands only; real historical production-schema migration not exercised."
@@ -641,7 +680,7 @@
       "assertion_refs": [
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"send_start_missing\")",
         "self.assertIsNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))",
-        "self.assertIsNone("
+        "self.assertIsNotNone(self.store.get_mediation_settlement(\"gen-md03-1\", \"req-md05-1\"))"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Fixtures are synthetic/in-process; proves fail-closed handling of inconsistent rows, not real-world evidence ingestion."
@@ -669,8 +708,8 @@
         "tests.test_product_mediation_md10.MediationDurableExposureTest.test_billed_without_return_stays_unresolved_exposure"
       ],
       "assertion_refs": [
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
-        "\"unresolved_exposure\")"
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_exposure\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_exposure\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic durable rows only; proves reader/transition derivation, not real endpoint observation."
@@ -686,7 +725,8 @@
       "assertion_refs": [
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"unresolved_delivery\")",
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"contradictory_evidence\")",
-        "self.assertTrue(replay[\"replayed\"])"
+        "self.assertTrue(replay[\"replayed\"])",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"already_settled\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Store/service boundary only; external side effects outside the store are not proven absent beyond synthetic no-send assertions."
@@ -700,7 +740,7 @@
         "tests.test_product_mediation_md10.MediationDurableExposureTest.test_legitimate_verified_release_still_resolves"
       ],
       "assertion_refs": [
-        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"),",
+        "self.assertEqual(self.store.mediation_unresolved_reason(\"gen-md03-1\"), \"unresolved_delivery\")",
         "self.assertEqual(len(starts), 1, \"zero additional starts while blocked\")",
         "self.assertIsNone(self.store.mediation_unresolved_reason(\"gen-md03-1\"))"
       ],
@@ -749,7 +789,8 @@
       "assertion_refs": [
         "self.assertFalse(settled[\"replayed\"])",
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"correction_after_settlement\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"correction_after_settlement\")",
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"arrival_provenance_unverified\")"
       ],
       "coverage": "proved_offline",
       "residual_limit": "Synthetic records/races only; no real payment rail or distributed settlement."
