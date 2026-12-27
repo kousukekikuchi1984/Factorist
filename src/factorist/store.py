@@ -2280,7 +2280,8 @@ class RequestStore:
             if gen["state"] != "open" or parse_time(gen["expires_at"]) <= parse_time(now):
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation generation is not open", reason="stale_generation"))
-            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            unresolved = self._mediation_unresolved_reason(
+                conn, payload["generation_id"], now=now)
             if unresolved is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "unresolved mediation exposure blocks allocation", reason=unresolved))
@@ -2434,7 +2435,7 @@ class RequestStore:
                 pass
             raise
 
-    def _mediation_unresolved_reason(self, conn, generation_id):
+    def _mediation_unresolved_reason(self, conn, generation_id, now=None):
         """Derive unresolved exposure from durable events, not labels.
 
         Exposure: a committed send-start with no sender return (and
@@ -2444,6 +2445,10 @@ class RequestStore:
         unresolved even if the mutable state label was rewound.
         A historical ``ambiguous`` label is conservatively treated
         as exposure. Crash ambiguity outranks delivery ambiguity.
+
+        Authorization consumers pass the command ``now`` so the
+        resolver cutoff applies (future-observed evidence is stale);
+        the pure reader (``now=None``) applies no cutoff.
         """
         rows = conn.execute(
             "SELECT r.request_id AS request_id, r.state AS state,"
@@ -2479,9 +2484,99 @@ class RequestStore:
         for row in rows:
             if row["state"] == "released" and row["request_id"] in released_proven:
                 continue
-            if row["has_return"] and not row["has_arrival"]:
+            # MD13 (AST-MD-07): delivery uncertainty resolves only on
+            # verified arrival evidence (committed start, ordered
+            # arrival_recorded event, point-of-use provenance) --
+            # never on an arrival row alone.
+            if row["has_return"] and not self._mediation_arrival_evidence_ok(
+                    conn, generation_id, row["request_id"], now=now):
                 return "unresolved_delivery"
         return None
+
+    def _mediation_arrival_provenance_ok(self, conn, generation_id, request_id, now=None):
+        """Boolean point-of-use provenance check for an arrival row.
+
+        Non-raising counterpart of the MD11 record/reconcile checks:
+        the row's ``arrival_ref`` must resolve to a synthetic-endpoint
+        fact matching generation/request/endpoint/digest and the
+        stored ``observed_at``. Missing, unresolved, mismatched or
+        unavailable evidence is False (fail closed).
+        """
+        try:
+            from .evidence_resolver import resolve_fact as _resolve_fact
+
+            arrival_row = conn.execute(
+                "SELECT * FROM mediation_arrivals"
+                " WHERE generation_id = ? AND request_id = ?",
+                (generation_id, request_id)).fetchone()
+            if arrival_row is None or "arrival_ref" not in arrival_row.keys():
+                return False
+            if not arrival_row["arrival_ref"]:
+                return False
+            gen = conn.execute(
+                "SELECT * FROM mediation_generations WHERE generation_id = ?",
+                (generation_id,),
+            ).fetchone()
+            if gen is None:
+                return False
+            admission = conn.execute(
+                "SELECT plan_id FROM admissions WHERE admission_id = ?",
+                (gen["admission_id"],),
+            ).fetchone()
+            if admission is None:
+                return False
+            resolved = _resolve_fact(
+                kind="mediation_arrival",
+                scope={"product_id": gen["product_id"],
+                       "plan_id": admission["plan_id"]},
+                reference={"source_id": arrival_row["arrival_ref"]},
+                now=now,
+                resolver=self._evidence_resolver,
+            )
+            if resolved.get("status") != "resolved":
+                return False
+            if resolved.get("source_authority") != "synthetic_endpoint":
+                return False
+            fields = resolved.get("fields") or {}
+            expected = {
+                "generation_id": generation_id,
+                "request_id": request_id,
+                "endpoint_id": arrival_row["endpoint_id"],
+                "endpoint_digest": arrival_row["endpoint_digest"],
+            }
+            if any(fields.get(k) != v for k, v in expected.items()):
+                return False
+            return format_time(resolved.get("observed_at")) == \
+                format_time(arrival_row["observed_at"])
+        except Exception:
+            return False
+
+    def _mediation_arrival_evidence_ok(self, conn, generation_id, request_id, now=None):
+        """Shared arrival-validity rule for exposure resolution (MD13).
+
+        Requires the matching committed start, a correctly ordered
+        ``arrival_recorded`` event, and independently verified
+        provenance at the point of use. Row-only, out-of-order,
+        foreign, stale or unverifiable arrivals never resolve.
+        """
+        start = conn.execute(
+            "SELECT seq FROM mediation_events"
+            " WHERE generation_id = ? AND request_id = ? AND event_kind = 'send_started'"
+            " ORDER BY seq LIMIT 1",
+            (generation_id, request_id),
+        ).fetchone()
+        if start is None:
+            return False
+        arr_ev = conn.execute(
+            "SELECT seq FROM mediation_events"
+            " WHERE generation_id = ? AND request_id = ?"
+            " AND event_kind = 'arrival_recorded' ORDER BY seq LIMIT 1",
+            (generation_id, request_id),
+        ).fetchone()
+        if arr_ev is None or arr_ev["seq"] < start["seq"]:
+            return False
+        return self._mediation_arrival_provenance_ok(
+            conn, generation_id, request_id, now=now)
 
     def _mediation_send_start_ok(self, conn, generation_id, request_id):
         """Authentic committed send-start evidence for (generation, request).
@@ -2492,6 +2587,8 @@ class RequestStore:
         When an arrival row exists, its ``arrival_recorded`` event
         must also exist and follow the start in sequence (historical
         row-only or out-of-order arrivals are refused, preserved).
+        Provenance itself is re-verified separately at record and
+        settlement point of use (MD11).
         """
         start = conn.execute(
             "SELECT seq FROM mediation_events"
@@ -2711,7 +2808,8 @@ class RequestStore:
             if gen["product_id"] != payload["product_id"] or gen["principal_id"] != actor.principal_id:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "resume scope does not match generation", reason="mediation_scope_mismatch"))
-            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            unresolved = self._mediation_unresolved_reason(
+                conn, payload["generation_id"], now=now)
             if unresolved is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "unresolved mediation exposure blocks resume", reason=unresolved))
@@ -2835,7 +2933,8 @@ class RequestStore:
             if req["state"] != "allocated":
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation request is not allocated", reason="not_allocated"))
-            unresolved = self._mediation_unresolved_reason(conn, payload["generation_id"])
+            unresolved = self._mediation_unresolved_reason(
+                conn, payload["generation_id"], now=now)
             if unresolved is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "unresolved mediation exposure blocks send", reason=unresolved))
@@ -3484,10 +3583,12 @@ class RequestStore:
             if gen["state"] != "open":
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "mediation generation is not open", reason="stale_generation"))
-            if self._mediation_unresolved_reason(conn, payload["generation_id"]) is not None:
+            if self._mediation_unresolved_reason(
+                    conn, payload["generation_id"], now=now) is not None:
                 raise self._mediation_deny_in_tx(conn, actor, command_id, now, AdmissionDenied(
                     "unresolved mediation exposure blocks closure",
-                    reason=self._mediation_unresolved_reason(conn, payload["generation_id"])))
+                    reason=self._mediation_unresolved_reason(
+                        conn, payload["generation_id"], now=now)))
             for req_row in conn.execute(
                 "SELECT request_id FROM mediation_requests"
                 " WHERE generation_id = ? AND state IN ('billed', 'arrived')",
