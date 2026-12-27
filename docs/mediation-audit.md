@@ -61,10 +61,15 @@ not count.
   every entry's residual limit names what remains outside offline
   proof. `proved_offline` means the cited assertions executed
   under their mapped methods and passed on synthetic evidence;
-  it is never live proof. (MD05-AC2: its barrier-race refs were
-  replaced with unconditionally executed assertions after traced
-  validation showed the originals sit in a race-outcome branch;
-  see the entry's residual limit.)
+  it is never live proof. (Ref corrections under traced
+  validation: MD05-AC2's barrier-race refs were replaced with
+  unconditionally executed assertions — the originals sit in a
+  race-outcome branch; split multi-line refs in
+  AST-MD-06/MD08/MD09/MD10 entries were joined into complete
+  statements; and one genuinely executed observation assertion
+  per weakly bound mapped method was added so every mapped
+  method binds an expected observation. Entry identities and
+  classifications are unchanged.)
 
 ## Detection demonstrations (AC3)
 

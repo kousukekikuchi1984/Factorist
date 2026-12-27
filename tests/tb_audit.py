@@ -390,12 +390,11 @@ def run_case_strict_traced(cls, method_name: str):
 def executed_lines_normalized_texts(executed) -> list[str]:
     """Per-file whitespace-normalized text built from executed lines only.
 
-    Lines of a multi-line statement are consecutive in the source and
-    all executed together, so a cited assertion ref matches only when
-    every physical line of the statement executed under this method.
+    A cited ref matches only against source lines that actually
+    executed under the traced method (including helpers reached by
+    it); unexecuted lines never contribute text.
     """
     import linecache
-    import os
 
     by_file: dict[str, list[int]] = {}
     for filename, lineno in executed:
@@ -406,8 +405,58 @@ def executed_lines_normalized_texts(executed) -> list[str]:
         for lineno in sorted(set(by_file[filename])):
             parts.append(linecache.getline(filename, lineno))
         texts.append(_normalize_ws(" ".join(parts)))
-        _ = os  # keep linters quiet about the local import pattern
     return texts
+
+
+_TWO_ARG_ASSERTS = {
+    "assertEqual", "assertNotEqual", "assertIs", "assertIsNot",
+    "assertIn", "assertNotIn", "assertLess", "assertLessEqual",
+    "assertGreater", "assertGreaterEqual", "assertAlmostEqual",
+    "assertNotAlmostEqual", "assertRegex", "assertNotRegex",
+    "assertCountEqual", "assertDictEqual", "assertListEqual",
+    "assertSetEqual", "assertTupleEqual", "assertMultiLineEqual",
+}
+
+
+def _assertion_ref_kind(ref) -> str | None:
+    """Classify a cited ref: 'observation', 'structural', or None.
+
+    None means the ref is not a syntactically complete, specific
+    assertion (generic/truncated prefixes such as
+    ``self.assertEqual(`` or a split multi-line fragment are
+    rejected). 'observation' refs are complete assert* calls
+    carrying an expected value; 'structural' refs are
+    ``with assertRaises(...)`` context managers.
+    """
+    normalized = _normalize_ws(ref)
+    if not normalized:
+        return None
+    try:
+        if normalized.startswith("with "):
+            tree = ast.parse(normalized + " pass")
+            for node in ast.walk(tree):
+                if isinstance(node, ast.With):
+                    for item in node.items:
+                        ctx = item.context_expr
+                        if (isinstance(ctx, ast.Call)
+                                and isinstance(ctx.func, ast.Attribute)
+                                and ctx.func.attr.startswith("assert")):
+                            return "structural"
+            return None
+        tree = ast.parse(normalized)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr.startswith("assert")):
+            if node.func.attr in _TWO_ARG_ASSERTS and len(node.args) < 2:
+                return None
+            if node.func.attr not in _TWO_ARG_ASSERTS and len(node.args) < 1:
+                return None
+            return "observation"
+    if any(isinstance(n, ast.Assert) for n in ast.walk(tree)):
+        return "observation"
+    return None
 
 
 def traced_test_id_texts(test_id: str) -> list[str]:
@@ -429,18 +478,58 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
     hit, a sibling method's line, or a non-executed branch fails.
     Returns attributable problem strings (empty means valid).
     """
+    def _match_norm(text: str) -> str:
+        # Canonicalize spacing around punctuation so a ref written
+        # without a space after "(" matches executed text joined
+        # across physical lines (and vice versa).
+        text = _normalize_ws(text)
+        text = re.sub(r"\(\s+", "(", text)
+        text = re.sub(r"\s+\)", ")", text)
+        text = re.sub(r"\s+,", ",", text)
+        text = re.sub(r"\[\s+", "[", text)
+        text = re.sub(r"\s+\]", "]", text)
+        return text
+
+    canon_cache: dict[str, list[str]] = {}
+
+    def _canon_texts(tid: str) -> list[str]:
+        if tid not in canon_cache:
+            canon_cache[tid] = [_match_norm(t) for t in texts_by_test_id.get(tid, [])]
+        return canon_cache[tid]
+
     problems = []
     for entry in entries:
-        texts: list[str] = []
+        kinds = {}
+        for ref in entry["assertion_refs"]:
+            kinds[ref] = _assertion_ref_kind(ref)
+            if kinds[ref] is None:
+                problems.append(
+                    f"{entry['id']}: assertion ref is incomplete or generic "
+                    f"(not a complete specific assertion): {ref[:100]}")
+        observation_refs = [r for r, k in kinds.items() if k == "observation"]
+        all_texts: list[str] = []
         for tid in entry["test_ids"]:
             if tid not in texts_by_test_id:
                 problems.append(
                     f"{entry['id']}: mapped test id has no traced execution: {tid}")
-            else:
-                texts.extend(texts_by_test_id[tid])
+                continue
+            texts = _canon_texts(tid)
+            all_texts.extend(texts)
+            # Per-method binding: every mapped method must execute at
+            # least one observation-bearing cited assertion; a method
+            # evidenced only by a structural (assertRaises) ref does
+            # not bind the claim's expected observation.
+            if observation_refs and not any(
+                    _match_norm(r) in text
+                    for r in observation_refs for text in texts):
+                problems.append(
+                    f"{entry['id']}: mapped method executes no "
+                    f"observation-bearing cited assertion: {tid}")
         for ref in entry["assertion_refs"]:
-            normalized = _normalize_ws(ref)
-            if not any(normalized in text for text in texts):
+            if kinds[ref] is None:
+                continue
+            normalized = _match_norm(ref)
+            if not any(normalized in text for text in all_texts):
                 problems.append(
                     f"{entry['id']}: assertion ref not executed by any mapped "
                     f"method {entry['test_ids']}: {ref[:100]}")

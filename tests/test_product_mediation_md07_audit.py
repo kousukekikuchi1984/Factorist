@@ -332,6 +332,26 @@ class MediationCoverageAuditTest(unittest.TestCase):
             run_case_strict_traced(_Contradiction, "test_contradiction")
         self.assertIn("test_contradiction", str(bad2.exception))
 
+    def test_audit_detects_generic_prefix_ref(self):
+        import copy
+
+        # Iceman R1: truncated/generic refs that drop the expected
+        # observation must be rejected even though the prefix text
+        # executed under a mapped method.
+        corrupt = copy.deepcopy(self.entries)
+        for entry in corrupt:
+            if entry["id"] == "AST-MD-05":
+                entry["assertion_refs"] = [
+                    'self.assertEqual(ctx.exception.fields["reason"],',
+                    "self.assertEqual(",
+                    "assertEqual",
+                ]
+        problems = validate_assertion_refs(corrupt, self.texts_by_test_id)
+        self.assertTrue(
+            sum(1 for pr in problems
+                if pr.startswith("AST-MD-05:") and "incomplete or generic" in pr) >= 3,
+            problems)
+
     def test_strict_execution_of_every_mapped_method(self):
         for tid in self.unique_ids:
             self.assertNotIn("MediationCoverageAuditTest", tid,
