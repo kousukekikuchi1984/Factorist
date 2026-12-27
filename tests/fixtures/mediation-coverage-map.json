@@ -441,10 +441,11 @@
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"stop_active\")",
         "self.assertEqual(sink.count, 0)",
         "self.assertEqual(sink.count, 1)",
-        "self.assertEqual(len(stops), 1)"
+        "self.assertEqual(len(stops), 1)",
+        "self.assertEqual(self.store.get_mediation_request(\"gen-md03-1\", \"req-md05-1\")[\"state\"], \"allocated\")"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Crossing-without-marker prevented contractually; MD06 arrival recording is the only arrival source. MD17: both orderings forced deterministically (threading.Event + separate connections); free-running race method additionally cites unconditional len(stops)==1 so traced validation is schedule-independent. Synthetic store/sink only."
+      "residual_limit": "Crossing-without-marker prevented contractually; MD06 arrival recording is the only arrival source. MD17: both orderings forced deterministically (threading.Event + separate connections); free-running race method additionally cites unconditional len(stops)==1 so traced validation is schedule-independent. Synthetic store/sink only. MD19: pinned mandatory observations enforced for this entry (see tb_audit.MANDATORY_OBSERVATIONS)."
     },
     {
       "id": "MD05-AC2",
@@ -524,15 +525,18 @@
       "criterion": "delayed duplicate stale corrected cross-attempt evidence effective version single posting no double release settled cannot grant acceptance restart authorize retain TB07 TB10 regressions",
       "test_ids": [
         "tests.test_product_mediation_md06.MediationRecoveryTest.test_billing_delayed_duplicate_wrong_and_corrected",
-        "tests.test_product_mediation_md06.MediationRecoveryTest.test_faults_at_boundaries_and_reopen_twice_single_posting"
+        "tests.test_product_mediation_md06.MediationRecoveryTest.test_faults_at_boundaries_and_reopen_twice_single_posting",
+        "tests.test_product_mediation_md15.MediationReassessmentTest.test_full_lifecycle_fresh_reader_two_reopens"
       ],
       "assertion_refs": [
         "self.assertEqual(settled[\"billing_id\"], \"bill-2\")",
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"billing_missing\")",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"duplicate_settlement\")",
+        "self.assertEqual(settled1[\"billing_id\"], \"bill-md15-1\")",
+        "self.assertEqual(reader._conn.execute(\"SELECT COUNT(*) FROM mediation_settlements\").fetchone()[0], 2)"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Mediation settlement does not settle allowance reservation or grant acceptance (asserted unchanged)."
+      "residual_limit": "Mediation settlement does not settle allowance reservation or grant acceptance (asserted unchanged). MD19: pinned mandatory observations enforced for this entry (see tb_audit.MANDATORY_OBSERVATIONS). MD19: MD15 lifecycle method co-mapped for pinned single-settlement observations (settled billing id, duplicate denial, settlement count)."
     },
     {
       "id": "MD07-E2E",
@@ -1055,10 +1059,11 @@
       "assertion_refs": [
         "self.assertEqual(outcomes[\"begin\"], \"stop_active\")",
         "self.assertEqual(sink.count, 1)",
-        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])"
+        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])",
+        "self.assertEqual(sink.count, 0)"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Threaded forced orderings on synthetic stores; free-running race outcome remains schedule-dependent by design (unconditional ref cited)."
+      "residual_limit": "Threaded forced orderings on synthetic stores; free-running race outcome remains schedule-dependent by design (unconditional ref cited). MD19: pinned mandatory observations enforced for this entry (see tb_audit.MANDATORY_OBSERVATIONS)."
     },
     {
       "id": "MD16-AC1",

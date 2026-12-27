@@ -340,6 +340,43 @@ class MediationCoverageAuditTest(unittest.TestCase):
             run_case_strict_traced(_Contradiction, "test_contradiction")
         self.assertIn("test_contradiction", str(bad2.exception))
 
+    def test_audit_detects_duplicate_and_missing_mandatory_observations(self):
+        import copy
+
+        # AST-MD-11: duplicate test ID within one entry rejected,
+        # attributed to entry + duplicated ID (before set conversion).
+        base_entry = next(e for e in self.entries if e["id"] == "MD05-AC1")
+        dup = copy.deepcopy(base_entry)
+        dup["test_ids"] = dup["test_ids"] + [dup["test_ids"][0]]
+        problems = validate_assertion_refs([dup], self.texts_by_test_id)
+        self.assertTrue(any(
+            pr.startswith("MD05-AC1:") and "duplicate mapped test id" in pr
+            and dup["test_ids"][0] in pr for pr in problems), problems)
+
+        # AST-MD-12: removing one pinned observation (begin-first
+        # crossing) fails mandatory binding naming entry + method,
+        # even though other cited refs still execute.
+        missing_obs = copy.deepcopy(base_entry)
+        missing_obs["assertion_refs"] = [
+            r for r in missing_obs["assertion_refs"]
+            if r != "self.assertEqual(sink.count, 1)"]
+        problems2 = validate_assertion_refs([missing_obs], self.texts_by_test_id)
+        self.assertTrue(any(
+            pr.startswith("MD05-AC1:") and "sink.count, 1" in pr
+            and "test_begin_first_forced_ordering_evidence" in pr
+            for pr in problems2), problems2)
+
+        # Thread-completion-only substitution for AST-MD-10 fails:
+        # termination alone does not bind any mandatory observation.
+        thread_only = next(e for e in self.entries if e["id"] == "AST-MD-10")
+        thread_only = copy.deepcopy(thread_only)
+        thread_only["assertion_refs"] = [
+            "self.assertFalse(any(t.is_alive() for t in threads))"]
+        problems3 = validate_assertion_refs([thread_only], self.texts_by_test_id)
+        self.assertTrue(any(
+            pr.startswith("AST-MD-10:") and "mandatory observation" in pr
+            for pr in problems3), problems3)
+
     def test_audit_detects_structural_only_and_empty_refs(self):
         import copy
 
