@@ -433,29 +433,39 @@
       "test_ids": [
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_first_zero_arrivals",
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_send_first_only_started_request_crosses",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence",
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_vs_begin_barrier_race_invariant"
       ],
       "assertion_refs": [
         "self.assertEqual(ctx.exception.fields[\"reason\"], \"stop_active\")",
-        "self.assertEqual(sink.count, 0)"
+        "self.assertEqual(sink.count, 0)",
+        "self.assertEqual(sink.count, 1)",
+        "self.assertEqual(len(stops), 1)"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Crossing-without-marker prevented contractually; MD06 arrival recording is the only arrival source."
+      "residual_limit": "Crossing-without-marker prevented contractually; MD06 arrival recording is the only arrival source. MD17: both orderings forced deterministically (threading.Event + separate connections); free-running race method additionally cites unconditional len(stops)==1 so traced validation is schedule-independent. Synthetic store/sink only."
     },
     {
       "id": "MD05-AC2",
       "criterion": "deterministic stop-first send-first barriers separate connections zero arrivals only started crosses reject expired stale duplicate bypass no automatic retry",
       "test_ids": [
         "tests.test_product_mediation_md05.MediationDeliveryTest.test_stop_vs_begin_barrier_race_invariant",
-        "tests.test_product_mediation_md05.MediationDeliveryTest.test_expired_duplicate_and_bypass_refused"
+        "tests.test_product_mediation_md05.MediationDeliveryTest.test_expired_duplicate_and_bypass_refused",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_stop_first_forced_ordering_evidence",
+        "tests.test_product_mediation_md17.MediationDeterministicOrderingTest.test_begin_first_forced_ordering_evidence"
       ],
       "assertion_refs": [
         "self.assertEqual(len(stops), 1)",
         "self.assertFalse(any(t.is_alive() for t in threads))",
-        "self.assertEqual(ctx.exception.fields[\"reason\"], \"expired\")"
+        "self.assertEqual(ctx.exception.fields[\"reason\"], \"expired\")",
+        "self.assertEqual(started, [])",
+        "self.assertEqual(len(started), 1)",
+        "self.assertLess(started[0][\"seq\"], stops[0][\"seq\"])",
+        "self.assertEqual(sink.count, 1)"
       ],
       "coverage": "proved_offline",
-      "residual_limit": "Barrier-race invariant asserted in both branches; the started-crosses-before-stop assertion is conditional on the race outcome and therefore not a cited ref (MD14 per-method traced validation). Synthetic store only; no real concurrent host evidence."
+      "residual_limit": "Barrier-race invariant asserted in both branches; the started-crosses-before-stop assertion is conditional on the race outcome and therefore not a cited ref (MD14 per-method traced validation). Synthetic store only; no real concurrent host evidence. MD17: deterministic stop-first (started==[], sink 0) and begin-first (one start before stop, sink 1, later attempts denied) evidence supplements the free-running invariant; expiry/stale/duplicate/bypass checks unchanged."
     },
     {
       "id": "MD05-AC3",
