@@ -1,7 +1,8 @@
-# P12 mediation audit — MD12 re-audit (offline, NO-GO for live)
+# P12 mediation audit — MD15 reassessment (offline, NO-GO for live)
 
 This report reassesses the MD07 evidence map after MD08–MD11
-(#212–#215). It is an **offline/synthetic** evidence audit only.
+(#212–#215) and AST-MD-05 through AST-MD-08 after MD13–MD15
+(#232–#234). It is an **offline/synthetic** evidence audit only.
 No live trial was run. #39 remains OPEN / BLOCKED / NO-GO.
 D1–D7 remain unproved for live use. Nothing here authorizes a
 live trial, a real client/provider call, or a trial-candidate
@@ -39,6 +40,43 @@ residual limit.
   (synthetic endpoint/billing resolver facts, exact scope/fields/
   timing). Missing/mismatched/unavailable provenance fails closed.
 
+## MD13–MD15 reassessment (AST-MD-05..AST-MD-08)
+
+Fourteen mandatory entries were added without changing any of
+the 53 MD12 entry identities or classifications: AST-MD-07,
+AST-MD-08, MD13-AC1..AC4, MD14-AC1..AC4, MD15-AC1..AC4.
+
+- AST-MD-07 / MD13: delivery uncertainty resolves only on
+  verified arrival evidence (committed start, ordered
+  `arrival_recorded` event, point-of-use provenance incl.
+  resolver cutoff). Row-only/stale/conflicting/unavailable
+  historical arrivals keep `unresolved_delivery` and block
+  allocation/begin/resume/recovery/closure with no new starts;
+  valid delayed arrival and verified non-start release positive
+  controls retained; confirmed arrival without return keeps
+  `unresolved_exposure`.
+- AST-MD-08 / MD14: assertion refs are validated against traced
+  execution of each entry's own mapped methods (complete
+  specific assertions only; per-method observation binding).
+  The exact AST-MD-05 sibling substitution, generic-prefix
+  truncations, removed mandatory entries, deleted cases,
+  unreachable helper branches, substituted observations and
+  contradictory results are rejected through the same validator;
+  the clean map passes. Ref corrections made under traced
+  validation are traced in fixture residual limits.
+- MD15: fresh synthetic replays of AST-MD-05 (bookkeeping
+  without start), AST-MD-06 (rewound return-only delivery),
+  AST-MD-07 (row-only historical arrival) and AST-MD-08
+  (corrupt-map rejection), plus a fresh-reader lifecycle across
+  two reopens (stop/start, delayed evidence, correction, single
+  settlement, verified release, closure) and slot-cap (101st
+  allocation refused, warning at 80) / expiry refusals — each
+  with exact counts, balances and denial reasons. Historical
+  vulnerable-baseline outcomes are recorded in the MD13/MD14
+  PR histories; current evidence is the traced audit run on
+  the final head. No product defect outside audit scope was
+  found; no blocker is waived.
+
 ## Coverage map totals
 
 Source of truth: `tests/fixtures/mediation-coverage-map.json`,
@@ -53,11 +91,12 @@ helpers and inherited methods count only when actually reached
 by that method; class-source hits and sibling-method lines do
 not count.
 
-- Entries: 53 (37 MD07 baseline + 16 MD08–MD11/Astra entries)
+- Entries: 67 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
+  14 MD13–MD15/Astra entries)
 - Unique mapped test methods strictly executed: reported by the
   audit test (`MD14 coverage: ...`) on each run, separately from
   inherited reruns discovered across the mapped classes.
-- Coverage: 53 `proved_offline`, 0 `partial_offline` entries —
+- Coverage: 67 `proved_offline`, 0 `partial_offline` entries —
   every entry's residual limit names what remains outside offline
   proof. `proved_offline` means the cited assertions executed
   under their mapped methods and passed on synthetic evidence;
@@ -109,7 +148,7 @@ provider evidence was produced in this series.
 
 ```sh
 python3 -B -m unittest tests.test_product_mediation_md07_audit
-python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11
+python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11 tests.test_product_mediation_md13 tests.test_product_mediation_md15
 python3 -B -m unittest discover -s tests
 ./scripts/check.sh
 git diff --check

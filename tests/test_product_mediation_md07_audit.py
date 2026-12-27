@@ -51,6 +51,10 @@ MANDATORY_ENTRY_IDS = (
     + [f"MD09-AC{i}" for i in (1, 2, 3)]
     + [f"MD10-AC{i}" for i in (1, 2, 3)]
     + [f"MD11-AC{i}" for i in (1, 2, 3, 4)]
+    + ["AST-MD-07", "AST-MD-08"]
+    + [f"MD13-AC{i}" for i in (1, 2, 3, 4)]
+    + [f"MD14-AC{i}" for i in (1, 2, 3, 4)]
+    + [f"MD15-AC{i}" for i in (1, 2, 3, 4)]
 )
 
 # MD07 baseline entries are immutable evidence; MD12 extends the map.
