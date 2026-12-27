@@ -86,9 +86,8 @@ class MediationReassessmentTest(MediationArrivalEvidenceConsistencyTest):
             self._begin(admitted, reservation, "req-md05-2", "cmd-md15-begin-2")
         self.assertEqual(ctx.exception.fields["reason"], "unresolved_delivery")
         # Positive control (verified delayed arrival resolves) is
-        # replayed in test_ast_md07_row_only_arrival_replay's sibling
-        # MD13 delayed-arrival method mapped for AST-MD-06; here the
-        # rewound label alone must never clear the block.
+        # the MD13 delayed-arrival method, mapped under MD13-AC4;
+        # here the rewound label alone must never clear the block.
 
     def test_ast_md07_row_only_arrival_replay(self):
         admitted, reservation = self._started_returned_first()
