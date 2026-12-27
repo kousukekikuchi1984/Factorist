@@ -468,6 +468,77 @@ def traced_test_id_texts(test_id: str) -> list[str]:
     return executed_lines_normalized_texts(executed)
 
 
+def _canonical_ref_text(text: str) -> str:
+    """Canonicalize spacing around punctuation for ref matching."""
+    text = _normalize_ws(text)
+    text = re.sub(r"\(\s+", "(", text)
+    text = re.sub(r"\s+\)", ")", text)
+    text = re.sub(r"\s+,", ",", text)
+    text = re.sub(r"\[\s+", "[", text)
+    text = re.sub(r"\s+\]", "]", text)
+    return text
+
+
+# Independently authored mandatory observations (MD19, AST-MD-11/12).
+# Each tuple: (coverage entry, responsible mapped test id, required
+# assertion ref). The validator requires the entry to cite the ref
+# AND the designated method's traced execution to contain it.
+# Expectations are derived from the mediation contract and the
+# original acceptance criteria, never generated from the candidate
+# coverage map. Bounded scope: the critical outcomes listed here;
+# this is not a general semantic inference framework.
+MD05 = "tests.test_product_mediation_md05.MediationDeliveryTest."
+MD10_CLS = "tests.test_product_mediation_md10.MediationDurableExposureTest."
+MD13_CLS = "tests.test_product_mediation_md13.MediationArrivalEvidenceConsistencyTest."
+MD15_CLS = "tests.test_product_mediation_md15.MediationReassessmentTest."
+MD17_CLS = "tests.test_product_mediation_md17.MediationDeterministicOrderingTest."
+_CTX = 'self.assertEqual(ctx.exception.fields["reason"], '
+MANDATORY_OBSERVATIONS = (
+    # Stop-first ordering (MD05-AC1/AC2, AST-MD-10).
+    ("MD05-AC1", MD05 + "test_stop_first_zero_arrivals", _CTX + '"stop_active")'),
+    ("MD05-AC1", MD17_CLS + "test_stop_first_forced_ordering_evidence",
+     "self.assertEqual(sink.count, 0)"),
+    ("MD05-AC1", MD17_CLS + "test_stop_first_forced_ordering_evidence",
+     'self.assertEqual(self.store.get_mediation_request("gen-md03-1", "req-md05-1")["state"], "allocated")'),
+    ("MD05-AC2", MD17_CLS + "test_stop_first_forced_ordering_evidence",
+     "self.assertEqual(started, [])"),
+    # Begin-first ordering (MD05-AC1/AC2, AST-MD-10).
+    ("MD05-AC2", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     "self.assertEqual(len(started), 1)"),
+    ("MD05-AC2", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     'self.assertLess(started[0]["seq"], stops[0]["seq"])'),
+    ("MD05-AC1", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     "self.assertEqual(sink.count, 1)"),
+    ("MD05-AC1", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     _CTX + '"stop_active")'),
+    ("AST-MD-10", MD17_CLS + "test_stop_first_forced_ordering_evidence",
+     'self.assertEqual(outcomes["begin"], "stop_active")'),
+    ("AST-MD-10", MD17_CLS + "test_stop_first_forced_ordering_evidence",
+     "self.assertEqual(sink.count, 0)"),
+    ("AST-MD-10", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     "self.assertEqual(sink.count, 1)"),
+    ("AST-MD-10", MD17_CLS + "test_begin_first_forced_ordering_evidence",
+     'self.assertLess(started[0]["seq"], stops[0]["seq"])'),
+    # Exposure preservation (AST-MD-06).
+    ("AST-MD-06", MD10_CLS + "test_returned_to_registered_rewind_row_stays_blocked_after_reopens",
+     'self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"), "unresolved_delivery")'),
+    ("AST-MD-06", MD10_CLS + "test_returned_to_registered_rewind_row_stays_blocked_after_reopens",
+     'self.assertEqual(len(starts), 1, "zero additional starts while blocked")'),
+    # Invalid arrival evidence (AST-MD-07).
+    ("AST-MD-07", MD13_CLS + "test_row_only_historical_arrival_keeps_delivery_unresolved",
+     'self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"), "unresolved_delivery")'),
+    ("AST-MD-07", MD13_CLS + "test_future_observed_arrival_evidence_keeps_unresolved",
+     _CTX + '"unresolved_delivery")'),
+    # Single settlement (MD06-AC3 via MD15 lifecycle evidence).
+    ("MD06-AC3", MD15_CLS + "test_full_lifecycle_fresh_reader_two_reopens",
+     'self.assertEqual(settled1["billing_id"], "bill-md15-1")'),
+    ("MD06-AC3", MD15_CLS + "test_full_lifecycle_fresh_reader_two_reopens",
+     _CTX + '"duplicate_settlement")'),
+    ("MD06-AC3", MD15_CLS + "test_full_lifecycle_fresh_reader_two_reopens",
+     'self.assertEqual(reader._conn.execute("SELECT COUNT(*) FROM mediation_settlements").fetchone()[0], 2)'),
+)
+
+
 def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
     """Bind each cited assertion ref to a mapped method's execution.
 
@@ -499,6 +570,15 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
 
     problems = []
     for entry in entries:
+        # AST-MD-11: duplicate test IDs within one entry are rejected
+        # before any set conversion can mask them. Reuse across
+        # different entries remains legitimate.
+        seen_tids = set()
+        for tid in entry["test_ids"]:
+            if tid in seen_tids:
+                problems.append(
+                    f"{entry['id']}: duplicate mapped test id within entry: {tid}")
+            seen_tids.add(tid)
         if not entry["assertion_refs"]:
             problems.append(
                 f"{entry['id']}: assertion_refs is empty "
@@ -542,6 +622,35 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
                 problems.append(
                     f"{entry['id']}: assertion ref not executed by any mapped "
                     f"method {entry['test_ids']}: {ref[:100]}")
+    # AST-MD-12: pinned mandatory observations must be both cited by
+    # their entry and executed by their designated method.
+    by_id = {}
+    for entry in entries:
+        by_id.setdefault(entry["id"], entry)
+    for entry_id, tid, ref in MANDATORY_OBSERVATIONS:
+        entry = by_id.get(entry_id)
+        if entry is None:
+            # Subset validations (single-entry replays) skip
+            # requirements for entries they do not carry; whole-map
+            # mandatory-entry presence is enforced separately by
+            # validate_mandatory_entries.
+            continue
+        if _canonical_ref_text(ref) not in {
+                _canonical_ref_text(r) for r in entry["assertion_refs"]}:
+            problems.append(
+                f"{entry_id}: mandatory observation not cited: {ref[:100]} "
+                f"(required executed by {tid})")
+            continue
+        if tid not in texts_by_test_id:
+            problems.append(
+                f"{entry_id}: mandatory observation method has no traced "
+                f"execution: {tid}")
+            continue
+        if not any(_canonical_ref_text(ref) in _canonical_ref_text(t)
+                   for t in texts_by_test_id[tid]):
+            problems.append(
+                f"{entry_id}: mandatory observation not executed by "
+                f"designated method {tid}: {ref[:100]}")
     return problems
 
 

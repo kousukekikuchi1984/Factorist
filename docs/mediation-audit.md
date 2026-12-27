@@ -61,7 +61,13 @@ AST-MD-08, MD13-AC1..AC4, MD14-AC1..AC4, MD15-AC1..AC4.
   mapped method must execute one; structural `assertRaises`
   context alone, empty reference lists, and mixed entries where
   a method reaches only structural context are rejected with
-  entry+method attribution. (The separate MD05-AC1 scheduling
+  entry+method attribution. MD19 additionally rejects duplicate
+  test IDs within a single entry (cross-entry reuse remains
+  valid) and enforces independently pinned mandatory
+  observations (`tb_audit.MANDATORY_OBSERVATIONS`): critical
+  stop-first/begin-first, exposure, invalid-arrival and
+  single-settlement observations must be both cited by their
+  entry and executed by their designated method. (The separate MD05-AC1 scheduling
   determinism defect, AST-MD-10, is handled in MD17 by forced
   stop-first/begin-first threaded evidence plus an unconditional
   race-method observation in MD05-AC1/AC2 mappings.)
