@@ -61,7 +61,9 @@ AST-MD-08, MD13-AC1..AC4, MD14-AC1..AC4, MD15-AC1..AC4.
   context alone, empty reference lists, and mixed entries where
   a method reaches only structural context are rejected with
   entry+method attribution. (The separate MD05-AC1 scheduling
-  determinism defect, AST-MD-10, is handled in MD17.)
+  determinism defect, AST-MD-10, is handled in MD17 by forced
+  stop-first/begin-first threaded evidence plus an unconditional
+  race-method observation in MD05-AC1/AC2 mappings.)
 - AST-MD-08 / MD14: assertion refs are validated against traced
   execution of each entry's own mapped methods (complete
   specific assertions only; per-method observation binding).
