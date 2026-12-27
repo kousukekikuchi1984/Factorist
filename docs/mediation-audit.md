@@ -55,6 +55,13 @@ AST-MD-08, MD13-AC1..AC4, MD14-AC1..AC4, MD15-AC1..AC4.
   valid delayed arrival and verified non-start release positive
   controls retained; confirmed arrival without return keeps
   `unresolved_exposure`.
+- Entry evidence completeness (MD16): an entry must cite at
+  least one complete observation-bearing assertion, and every
+  mapped method must execute one; structural `assertRaises`
+  context alone, empty reference lists, and mixed entries where
+  a method reaches only structural context are rejected with
+  entry+method attribution. (The separate MD05-AC1 scheduling
+  determinism defect, AST-MD-10, is handled in MD17.)
 - AST-MD-08 / MD14: assertion refs are validated against traced
   execution of each entry's own mapped methods (complete
   specific assertions only; per-method observation binding).
@@ -115,7 +122,9 @@ not count.
 The audit test demonstrates detection of: a deleted case
 (discovery plus traced-validation rejection), a removed
 mandatory entry, an unreachable sibling assertion (the exact
-AST-MD-05 substitution through the real traced validator), an
+AST-MD-05 substitution through the real traced validator),
+structural-only or empty assertion references and mixed entries
+where a mapped method reaches no observation (MD16), an
 unreachable branch inside an otherwise-exercised helper (with a
 reached-helper positive control), a substituted observation
 (strict traced execution fails), and a contradictory result

@@ -336,6 +336,45 @@ class MediationCoverageAuditTest(unittest.TestCase):
             run_case_strict_traced(_Contradiction, "test_contradiction")
         self.assertIn("test_contradiction", str(bad2.exception))
 
+    def test_audit_detects_structural_only_and_empty_refs(self):
+        import copy
+
+        # AST-MD-09: structural-only refs (assertRaises context with
+        # no observation) must fail closed, attributed to the entry
+        # and each mapped method; empty refs likewise.
+        base_entry = next(e for e in self.entries if e["id"] == "AST-MD-05")
+        structural = copy.deepcopy(base_entry)
+        structural["assertion_refs"] = [
+            "with self.assertRaises(AdmissionDenied) as ctx:"]
+        problems = validate_assertion_refs([structural], self.texts_by_test_id)
+        self.assertTrue(any(
+            pr.startswith("AST-MD-05:") and "no observation-bearing" in pr
+            for pr in problems), problems)
+        for tid in base_entry["test_ids"]:
+            self.assertTrue(any(tid in pr for pr in problems), problems)
+
+        empty = copy.deepcopy(base_entry)
+        empty["assertion_refs"] = []
+        problems_empty = validate_assertion_refs([empty], self.texts_by_test_id)
+        self.assertTrue(any(
+            pr.startswith("AST-MD-05:") and "empty" in pr
+            for pr in problems_empty), problems_empty)
+
+        # Mixed entry: only one mapped method reaches the sole cited
+        # observation; the other (structural-only for this ref) is
+        # identified by test id.
+        mixed = copy.deepcopy(base_entry)
+        mixed["assertion_refs"] = [
+            'self.assertEqual(ctx.exception.fields["reason"], "send_start_missing")']
+        problems_mixed = validate_assertion_refs([mixed], self.texts_by_test_id)
+        self.assertTrue(any(
+            "test_ast_md05_register_only_cannot_activate_arrive_or_settle" in pr
+            for pr in problems_mixed), problems_mixed)
+        self.assertFalse(any(
+            "test_arrival_without_send_start_refused_and_preserved" in pr
+            and "executes no observation" in pr
+            for pr in problems_mixed), problems_mixed)
+
     def test_audit_detects_generic_prefix_ref(self):
         import copy
 
