@@ -128,6 +128,29 @@ entry contents are unchanged. MD16 changed no fixture entries
   fail for their intended attributed reason; the reached-helper
   positive control passes.
 
+## MD20 final bounded reassessment (AST-MD-05..AST-MD-12)
+
+Six mandatory entries were added (AST-MD-11, AST-MD-12,
+MD20-AC1..AC4), bringing the map to 87 entries. Against the
+MD18 baseline fixture (`e541210...`, 81 entries): no entry was
+removed; changed baseline entries are MD05-AC1, MD05-AC2 and
+AST-MD-10 (MD17 deterministic-evidence remapping) plus
+MD06-AC3 (MD19 co-mapped lifecycle method and settlement
+refs) — identities and classifications unchanged.
+
+- AST-MD-11 / MD19: duplicate test IDs within one entry are
+  rejected before deduplication, attributed to entry+ID.
+- AST-MD-12 / MD19: pinned mandatory observations (19) must be
+  cited and executed by their designated methods; removing
+  begin-first crossing/order evidence, reducing MD05-AC2 to
+  historical refs, or substituting thread-completion-only
+  evidence for AST-MD-10 all fail for attributed reasons.
+- AST-MD-05..10 replays remain green (MD13/MD14/MD15/MD17
+  mapped evidence), and the MD20 corrupt-copy matrix replays
+  the four Astra mutations by meaning through the real
+  validator plus one-at-a-time removal of every pinned
+  mandatory observation.
+
 ## Coverage map totals
 
 Source of truth: `tests/fixtures/mediation-coverage-map.json`,
@@ -142,12 +165,13 @@ helpers and inherited methods count only when actually reached
 by that method; class-source hits and sibling-method lines do
 not count.
 
-- Entries: 81 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
-  14 MD13–MD15/Astra entries + 14 MD16–MD18/Astra entries)
+- Entries: 87 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
+  14 MD13–MD15/Astra entries + 14 MD16–MD18/Astra entries +
+  6 MD20/Astra entries)
 - Unique mapped test methods strictly executed: reported by the
-  audit test (`MD18 coverage: ...`) on each run, separately from
+  audit test (`MD18 coverage: ...` reported by the audit test) on each run, separately from
   inherited reruns discovered across the mapped classes.
-- Coverage: 81 `proved_offline`, 0 `partial_offline` entries —
+- Coverage: 87 `proved_offline`, 0 `partial_offline` entries —
   every entry's residual limit names what remains outside offline
   proof. `proved_offline` means the cited assertions executed
   under their mapped methods and passed on synthetic evidence;
@@ -201,7 +225,7 @@ provider evidence was produced in this series.
 
 ```sh
 python3 -B -m unittest tests.test_product_mediation_md07_audit
-python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11 tests.test_product_mediation_md13 tests.test_product_mediation_md15 tests.test_product_mediation_md17 tests.test_product_mediation_md18
+python3 -B -m unittest tests.test_product_mediation_md08 tests.test_product_mediation_md09 tests.test_product_mediation_md10 tests.test_product_mediation_md11 tests.test_product_mediation_md13 tests.test_product_mediation_md15 tests.test_product_mediation_md17 tests.test_product_mediation_md18 tests.test_product_mediation_md20
 python3 -B -m unittest discover -s tests
 ./scripts/check.sh
 git diff --check

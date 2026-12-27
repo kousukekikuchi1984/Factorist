@@ -1228,6 +1228,85 @@
       ],
       "coverage": "proved_offline",
       "residual_limit": "Report publication is documentation evidence; executable evidence is traced audit run on final head."
+    },
+    {
+      "id": "AST-MD-11",
+      "criterion": "Duplicate test ID within one coverage entry is rejected before set conversion, attributed to entry+ID; cross-entry reuse remains valid.",
+      "test_ids": [
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_ast_md11_duplicate_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(pr.startswith(\"MD05-AC1:\") and \"duplicate mapped test id\" in pr for pr in problems), problems)",
+        "self.assertEqual(validate_assertion_refs([ac1], _texts_for(ac1[\"test_ids\"])), [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Exact-string duplicate detection; whitespace/case variants fail closed as untraced (MD19 review note)."
+    },
+    {
+      "id": "AST-MD-12",
+      "criterion": "Missing mandatory observations are rejected: begin-first refs removed (AC1/AC2 by meaning), AC2 historical reduction, and AST-MD-10 thread-completion-only substitution all fail attributed mandatory problems.",
+      "test_ids": [
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_ast_md12_mutations_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(\"MD05-AC1:\" in pr and \"mandatory observation\" in pr for pr in problems), problems)",
+        "self.assertTrue(any(\"MD05-AC2:\" in pr and \"mandatory observation\" in pr for pr in problems), problems)",
+        "self.assertTrue(any(pr.startswith(\"AST-MD-10:\") and \"mandatory observation\" in pr for pr in problems), problems)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Mutations recreated by meaning, not array indices, through the production validator."
+    },
+    {
+      "id": "MD20-AC1",
+      "criterion": "AST-MD-05..12 replayed from repository tests with positive controls (MD15 AST-05..08, MD17 AST-10 orderings, MD18 AST-09/matrix, MD19 duplicate/mandatory, MD20 replays).",
+      "test_ids": [
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_ast_md11_duplicate_rejected_replay",
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_ast_md12_mutations_rejected_replay"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(pr.startswith(\"MD05-AC1:\") and \"duplicate mapped test id\" in pr for pr in problems), problems)",
+        "self.assertTrue(any(\"MD05-AC1:\" in pr and \"mandatory observation\" in pr for pr in problems), problems)"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Historical vulnerable-baseline records in prior PRs/audit report; current evidence is final-head traced run."
+    },
+    {
+      "id": "MD20-AC2",
+      "criterion": "Real audit path: clean map passes both schedules; four Astra mutations recreated by meaning fail for intended entry/method/observation reasons; strict handling and non-recursion preserved.",
+      "test_ids": [
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_ast_md12_mutations_rejected_replay",
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_every_mandatory_observation_removal_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertTrue(any(\"MD05-AC1:\" in pr and \"mandatory observation\" in pr for pr in problems), problems)",
+        "self.assertEqual(failures, [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Subset traces reused within replay methods; full clean-map pass is the audit strict test."
+    },
+    {
+      "id": "MD20-AC3",
+      "criterion": "Reconciliation vs MD18 baseline e541210 (81 entries): all IDs accounted, changed mappings itemized, AST-MD-11/12 + MD19/MD20 evidence separate, unique vs inherited distinguished, totals from traced run.",
+      "test_ids": [
+        "tests.test_product_mediation_md20.MediationFinalReassessmentTest.test_every_mandatory_observation_removal_rejected"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(failures, [])"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Counts reported by audit run on final head; live/D1-D7 scope unverified."
+    },
+    {
+      "id": "MD20-AC4",
+      "criterion": "Audit report refreshed with commands, clean/corrupt results, AST-05..12 outcomes, reconciliation and limits; lifecycle/boundary regressions rerun green.",
+      "test_ids": [
+        "tests.test_product_mediation_md15.MediationReassessmentTest.test_full_lifecycle_fresh_reader_two_reopens"
+      ],
+      "assertion_refs": [
+        "self.assertEqual(settled1[\"billing_id\"], \"bill-md15-1\")"
+      ],
+      "coverage": "proved_offline",
+      "residual_limit": "Report publication is documentation evidence; executable evidence is traced audit run."
     }
   ]
 }
