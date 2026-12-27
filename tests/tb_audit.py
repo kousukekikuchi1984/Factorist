@@ -499,6 +499,10 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
 
     problems = []
     for entry in entries:
+        if not entry["assertion_refs"]:
+            problems.append(
+                f"{entry['id']}: assertion_refs is empty "
+                f"(no executed observation cited)")
         kinds = {}
         for ref in entry["assertion_refs"]:
             kinds[ref] = _assertion_ref_kind(ref)
@@ -507,6 +511,12 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
                     f"{entry['id']}: assertion ref is incomplete or generic "
                     f"(not a complete specific assertion): {ref[:100]}")
         observation_refs = [r for r, k in kinds.items() if k == "observation"]
+        if entry["assertion_refs"] and not observation_refs:
+            # AST-MD-09: structural-only (or all-incomplete) evidence
+            # binds no expected observation and must fail closed.
+            problems.append(
+                f"{entry['id']}: no observation-bearing cited assertion "
+                f"(structural-only evidence does not bind an observation)")
         all_texts: list[str] = []
         for tid in entry["test_ids"]:
             if tid not in texts_by_test_id:
@@ -519,9 +529,8 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
             # least one observation-bearing cited assertion; a method
             # evidenced only by a structural (assertRaises) ref does
             # not bind the claim's expected observation.
-            if observation_refs and not any(
-                    _match_norm(r) in text
-                    for r in observation_refs for text in texts):
+            if not any(_match_norm(r) in text
+                       for r in observation_refs for text in texts):
                 problems.append(
                     f"{entry['id']}: mapped method executes no "
                     f"observation-bearing cited assertion: {tid}")
