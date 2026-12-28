@@ -1,7 +1,68 @@
 # Readiness assessment for the limited live trial — NO-GO
 
 **Decision: NO-GO.** Live evaluation under issue #39 is
-**not authorized** and must not start. This assessment consolidates the
+**not authorized** and must not start.
+
+## LR01 offline baseline
+
+Reviewed 2026-12-28.
+
+Astra cleared the offline reassessment of #216 at MD21 for the
+[LR plan](p12-live-readiness.md). The operator must still treat all seven
+live controls and all ten trial gates as blocked. The inventory records
+what the repository proves. It makes no claim about the contents of any
+private record. Keep personal decisions and evidence outside Git.
+
+| Evidence scope | Revision or source | What it establishes |
+| --- | --- | --- |
+| Managing Factorist revision reviewed for LR01 | `3fd0a84fba1a7435ccdf2dbbb33e3b391825de89` (MD21) | [Main CI 52201607155](https://github.com/kousukekikuchi1984/Factorist/actions/runs/52201607155) passed 17/17 for this revision only. No trial candidate was selected. |
+| Disposable target proposed in the [trial scenario](product/trial.md) | `57adbdc6992ee321625d9e90100f99367bf7f61c` | Only `scripts/validate_manifest.py` would be in scope. No attempt is authorized. |
+| Components | [Candidate manifest](../workspace/manifest.json) and [compatibility registry](../workspace/compatibility.json) | The three full pins below still match the registry baseline at MD21. Historical probe run 49232274632 covers its listed probes only. No pin was promoted. |
+
+### Live controls
+
+Each row uses the MD21 managing revision above. The [RM13 matrix](p12-rm13-coverage-matrix.md)
+and [evidence rules](evidence-rules.md) describe the earlier controls.
+The [mediation audit](mediation-audit.md) tracks the later offline checks.
+A role identifies who must supply proof, without naming a holder.
+
+| Control | Live status | Offline observation at MD21 | Responsible role | Missing route-specific proof |
+| --- | --- | --- | --- | --- |
+| D1 | BLOCKED | An approved route binds the account. Missing authority denies admission. | Trial owner and billing owner | Approved account, policy and budget binding for each role |
+| D2 | BLOCKED | Resource and binding checks reject selector, provider, account and model mismatches. | Operator | Exact enforceable destination, selector, model and variant on the intended client |
+| D3 | BLOCKED | Discovery must agree with the catalog adapter and profile. | Operator | Pinned client build and observed discovery for the approved revision |
+| D4 | BLOCKED | Missing or substituted identity prevents acceptance. Opaque routes are held before launch. | Independent trial reviewer | Independent observation of effective provider, account, model and variant, with exclusive mediation |
+| D5 | BLOCKED | Seven attempt records reconcile offline. Separate request evidence binds start, arrival and one settlement. | Billing owner | Independent launch, arrival and usage records, attributable billing timing and positive proof of zero additional charge |
+| D6 | BLOCKED | Dispatch checks a finite age bound using a fresh trusted reading. | Operator | Accepted clock source and maximum age for the actual environment |
+| D7 | BLOCKED | Dispatch rejects stale or unavailable capacity. | Operator | Authorized availability source, current capacity and validity interval |
+
+### Ten live gates
+
+The [runbook checklist](limited-trial-runbook.md#pre-trial-gate-go--no-go)
+defines the gates. All references in this table refer to the MD21 snapshot.
+An unchecked gate blocks the trial. A completed [private decision record](trial-decision-record.md)
+also requires separate live authorization.
+
+| Gate | Decision | Status | Evidence at MD21 | Responsible role | Missing proof |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Ownership | **NO-GO** | Blank role template | Trial owner | Named holders, authority, term, expiry and reachable approver |
+| 2 | Budget | **NO-GO** | LR design limits additional spend to zero and caps requests | Billing owner | Approved account allowance, enforceable cap, warning and overage stop |
+| 3 | Destination and data | **NO-GO** | Separate reasoning and coding roles in the plan | Data owner | Approved route, region, endpoint, exclusions and data classes for each role |
+| 4 | Enforcement | **NO-GO** | Synthetic checks D1–D7 above | Trial owner and billing owner | Effective model and account enforcement on every used route, with unusable routes excluded |
+| 5 | Credentials | **NO-GO** | Grant revocation simulated only | Credential custodian | Authorized short-lived scope, custody, expiry and confirmed revocation procedure |
+| 6 | Retention | **NO-GO** | Template and evidence rules | Data owner | Approved retention periods, storage references outside Git and deletion responsibility |
+| 7 | Stop and reconciliation | **NO-GO** | Stop order, exposure and settlement tested offline | Operator and trial owner | Recorded briefing, cadence, escalation and reconciliation agreement |
+| 8 | Revision and CI | **NO-GO** (partial evidence) | MD21 push CI and matching component pins above | Trial owner | Signed revision set, matching compatibility evidence and fresh CI on those exact proposed commits |
+| 9 | Operator rehearsal | **NO-GO** | Automated recovery and synthetic lifecycle tests | Designated operator | Personal shutdown and recovery rehearsal with recorded outcomes |
+| 10 | Risk | **NO-GO** | Runbook lists open questions | Trial owner | Explicit acceptance of residual risk or recorded scope reduction |
+
+## Historical P12-A–E assessment (baseline of 2026-12-15)
+
+The following assessment records the P12-D baseline. Its implementation,
+owner and CI statements describe that checkpoint. Use the LR01 tables above
+for the current inventory.
+
+This assessment consolidates the
 offline preparation steps P12-A (#51), P12-B (#52), P12-C (#53),
 and P12-D (#54) into the ten pre-trial gates of the
 [runbook](limited-trial-runbook.md). Completing the preparation
@@ -12,7 +73,7 @@ authorized by this document. Every offline check passing would
 still leave this assessment at NO-GO while any gate below is
 unchecked.
 
-## Revision basis
+### Revision basis
 
 | Item | Revision / reference |
 | --- | --- |
@@ -33,7 +94,7 @@ behavior changes. The post-merge `main` CI result for this
 assessment's own merge is reported after the fact and likewise
 never retroactively cited for other revisions.
 
-## The ten gates
+### The ten gates
 
 | # | Gate | Status | Evidence (revision / reference) | Owner role | Missing proof | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -48,7 +109,7 @@ never retroactively cited for other revisions.
 | 9 | Walkthrough rehearsed by the trial operator | **NO-GO** | Automated S1–S14 evidence exists (P12-D @ `6bc3407`); attestation §7 is `<pending>` | Operator | The designated operator personally performing §3–§6 and attesting outside Git | Operator rehearsal with synthetic data |
 | 10 | Open questions accepted as risk (or scope reduced) | **NO-GO** | Runbook open questions remain open; feasibility/usability/economic benefit untested | Trial owner | Written acceptance, or a reduced scope excluding them | Owner decision recorded in the private record |
 
-## Separation of evidence kinds
+### Separation of evidence kinds
 
 - **Offline passes** (proven at the revisions above): full unit
   suite and CI (17 jobs on `6bc3407…`), P05 admission, P06
@@ -71,7 +132,7 @@ never retroactively cited for other revisions.
   development review of preparation PRs is a separate function
   that never substitutes for them.
 
-## Manual negative test (unchecked gate blocks)
+### Manual negative test (unchecked gate blocks)
 
 Tabletop procedure, performed against the decision-record template
 at `6bc3407…` with the inputs below; expected result is NO-GO at
@@ -95,7 +156,7 @@ gate itself is a human checklist — no product code converts this
 NO-GO into a dispatch prevention, which is exactly why the
 decision must be recorded and respected outside Git.
 
-## Decision record
+### Decision record
 
 The private template is
 [trial decision record](trial-decision-record.md): scope (one
@@ -106,7 +167,7 @@ routes, budget, retention, and credential custody — all
 only redacted evidence references belong in this repository. This
 assessment intentionally does not fill it.
 
-## Unresolved decisions (summary for the owner)
+### Unresolved decisions (summary for the owner)
 
 1. Named role holders with terms/expiry — including the trial-side
    independent reviewer, whose walkthrough is still outstanding
@@ -125,7 +186,7 @@ assessment intentionally does not fill it.
 10. Written acceptance of the runbook's open questions as risk, or
     a reduced scope (10).
 
-## Conclusion
+### Historical conclusion
 
 **NO-GO for the live trial.** Issue #39 remains open and blocked;
 preparation (P12-A–E) is complete as documentation-and-tests work

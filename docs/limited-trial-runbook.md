@@ -137,12 +137,11 @@ code.
 
 ### Effective model and billing account checks
 
-The offline evidence rules — mandatory enforcement evidence, the
-expected-vs-observed matrix, reconciliation mapping, usage-counter
-rules, stop rules, and the divergences between the readiness rules
-and current product behavior (D1–D3 implemented in admission by
-P12-M, D6–D7 by P12-N, D4 by P12-Q; D5 still blocking) — are defined in
-[evidence rules](evidence-rules.md). The D1–D3 target contract
+Follow the [LR plan](p12-live-readiness.md) and
+[LR01 inventory](readiness-assessment.md#live-controls) for D1–D7.
+The [evidence rules](evidence-rules.md) distinguish the original D5
+schema gap from the implemented offline join. Independent provider and
+billing evidence remains outstanding. The D1–D3 target contract
 (authority map, deterministic rejection reasons, model-vs-selector
 distinction) is specified in
 [route identity checks](route-identity-checks.md).
@@ -336,7 +335,7 @@ All items must be checked and recorded by the trial owner:
 Any unchecked item is a **no-go**. The consolidated gate-by-gate
 status (all ten gates with evidence revisions, owner roles,
 missing proof, and next actions) is recorded in the
-[readiness assessment](readiness-assessment.md): **NO-GO** until
+[readiness assessment](readiness-assessment.md#ten-live-gates): **NO-GO** until
 every gate in the private decision record is closed and evidenced
 (completing the form alone authorizes nothing). This runbook, the compatibility
 registry, and the offline runners stay documentation-and-test only:

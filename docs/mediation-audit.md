@@ -1,4 +1,4 @@
-# P12 mediation audit — MD15 reassessment (offline, NO-GO for live)
+# P12 mediation audit — MD21 reassessment (offline, NO-GO for live)
 
 This report reassesses the MD07 evidence map after MD08–MD11
 (#212–#215), AST-MD-05 through AST-MD-08 after MD13–MD15
@@ -8,6 +8,28 @@ No live trial was run. #39 remains OPEN / BLOCKED / NO-GO.
 D1–D7 remain unproved for live use. Nothing here authorizes a
 live trial, a real client/provider call, or a trial-candidate
 change.
+
+## LR01 evidence history — 2026-12-28
+
+The [LR plan](p12-live-readiness.md) uses the [readiness inventory](readiness-assessment.md#lr01-offline-baseline).
+The MD07 counts belong to its historical fixture. Later audits retain the
+original IDs while strengthening the evidence required for those IDs.
+
+| Snapshot | Entries | Unique mapped methods | Change in scope |
+| --- | --- | --- | --- |
+| MD07 `555095e6ce4fd924e6c4f86bafddf20dc409841b` | 37 | 53 | Original offline lifecycle and opaque-route controls |
+| MD12 `ad0eafd281dc0d1265a7503e7e6f09bda9abc9b2` | 53 | 83 | Added 16 claims for protected start, durable exposure and provenance, including AST-MD-05/06 |
+| MD21 `3fd0a84fba1a7435ccdf2dbbb33e3b391825de89` | 87 | 106 | Added 34 claims since MD12. Required observations now bind to designated methods in each responsible entry. |
+
+Reproduce each row from the repository root by setting `rev` to its full SHA.
+
+```sh
+git show "${rev}:tests/fixtures/mediation-coverage-map.json" |
+  python3 -c 'import json,sys; rows=json.load(sys.stdin)["entries"]; print(len(rows),len({t for r in rows for t in r["test_ids"]}))'
+```
+
+The counts describe mappings. Run the audit below to verify execution on
+the checked-out revision. No snapshot proves live route eligibility.
 
 ## MD07 baseline (preserved, immutable evidence)
 
