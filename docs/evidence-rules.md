@@ -1,15 +1,11 @@
 # Model, billing-account and usage evidence rules (offline)
 
-Basis: managing revision `7c26f6fe6a0d08158994993f9aeed0096bc4e70a`
-(P12-B merged). Everything here is exercised with synthetic
-fixtures only: **no account lookup, credential use, live-adapter
-model discovery, or provider probe is involved, and provider
-enforcement remains unverified.** These rules state what evidence
-would justify admitting a route in a future, separately authorized
-trial, and what the product actually checks today. Differences
-not yet implemented are named **blockers** (D5 below; D1–D3
-implemented in admission by P12-M, D4 by P12-Q, D6–D7 by P12-N) for live readiness —
-existing product checks are not weakened to make the matrix pass.
+The original P12-B snapshot (2026-12-15) used managing revision
+`7c26f6fe6a0d08158994993f9aeed0096bc4e70a`. The later controls below
+use synthetic fixtures only. No account lookup, real credentials,
+live discovery or provider probes are involved. See the [LR plan](p12-live-readiness.md)
+and [current live blockers](readiness-assessment.md#live-controls).
+Live enforcement remains unverified for every route.
 
 Roles are kept separate throughout: **requested** (what admission
 bound and Delegist was told), **selected** (what the report says
@@ -102,10 +98,18 @@ worker observation's route block (`requested_model`,
 | `attempt_id` timeline (`created_at`/`finished_at`; `elapsed_ms` is recorded on the worker observation) | Provider usage/billing line timestamps | Line must fall inside the attempt window |
 | Worker observation metrics | Provider usage counters | Compare per scope/unit only (below); never merge scopes |
 
-The product schema records **no external launch ID or billing-line
-ID** (D5): the live operator must keep that mapping outside Git by
-`attempt_id` ↔ external reference, and an unmatched external item
-stops the trial exactly like an unmatched attempt.
+**Historical D5 gap (P12-B, 2026-12-15).** The schema then lacked
+external launch and billing-line IDs. Operators had to maintain the
+external join by attempt ID outside Git.
+
+**LR01 review (MD21, 2026-12-28).** The [seven-record join](billing-reconciliation.md)
+has been implemented since P12-R. RM08 added timing checks and TB08
+verified source contents. The [request ledger](mediation-audit.md)
+separately verifies start, arrival provenance and settlement with synthetic
+sources. A returned request alone cannot establish arrival. Keep the
+reservation and artifact decision separate from request settlement.
+D5 remains blocked for live use until an independent source establishes
+the actual launches, usage, timing and charge, including measured zero.
 
 ## Usage-counter rules
 

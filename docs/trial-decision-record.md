@@ -8,6 +8,10 @@ bodies belong in this repository); only a redacted summary or
 evidence references may be linked from GitHub. Missing, expired, or
 placeholder values keep the trial at **NO-GO**.
 
+For offline preparation, consult the [LR plan](p12-live-readiness.md)
+and [current gate inventory](readiness-assessment.md#ten-live-gates).
+The historical revisions below do not select a trial candidate.
+
 Managing revision at template creation: Factorist `main`
 `f482d3f24190e8bd92c1837f3118985a3ca8c727` (P11 merged, PR #50).
 Pinned components (from `workspace/manifest.json`, candidate
@@ -45,8 +49,7 @@ references (ticket/message IDs, timestamps) here.
 | Replacement actor | Post-handoff explanation from records | None (read-only) | `<pending>` | `<pending>` |
 
 The **development reviewer** (the read-only review function for
-preparation PRs in this repository, currently performed through the
-authorized OpenCode setup with SubQ Savant 1.4 Max) is a separate
+preparation PRs in this repository, recorded per PR) is a separate
 function from the trial verifier and trial participants;
 development-review approval never substitutes for a trial decision,
 and trial data must never be sent to the development reviewer.
