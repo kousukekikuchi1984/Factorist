@@ -1,5 +1,17 @@
 # Real-agent integration gap assessment (offline)
 
+## Current scope at LR02
+
+The [pinned client inventory](p12-lr-capabilities.md) updates the
+[LR01 baseline](readiness-assessment.md#lr01-offline-baseline). Neither
+role has a verified inference path. On a controlled route the host holds
+the opaque Delegist adapter before invocation with `fanout_unenforceable`.
+The [mediation audit](mediation-audit.md) covers synthetic delivery and
+accounting. The [LR plan](p12-live-readiness.md) keeps live use blocked.
+The P11 launch descriptions below apply to the historical rehearsal.
+
+## Historical P12-A assessment
+
 Managing revision: `13648c798d5a93905193dcd80262c5e93b01ee04`
 (P12-A merged) on top of P11 rehearsal
 `f482d3f24190e8bd92c1837f3118985a3ca8c727`. This
