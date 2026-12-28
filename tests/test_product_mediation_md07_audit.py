@@ -465,7 +465,7 @@ class MediationCoverageAuditTest(unittest.TestCase):
         proved = sum(1 for e in self.entries if e["coverage"] == "proved_offline")
         partial = sum(1 for e in self.entries if e["coverage"] == "partial_offline")
         print(
-            f"MD18 coverage: entries={len(self.entries)} "
+            f"Mediation coverage: entries={len(self.entries)} "
             f"unique_methods={len(self.unique_ids)} "
             f"mapped_class_discovered_incl_inherited={discovered_incl_inherited} "
             f"proved_offline={proved} partial_offline={partial} "

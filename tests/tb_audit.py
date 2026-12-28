@@ -529,6 +529,20 @@ MANDATORY_OBSERVATIONS = (
      'self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"), "unresolved_delivery")'),
     ("AST-MD-07", MD13_CLS + "test_future_observed_arrival_evidence_keeps_unresolved",
      _CTX + '"unresolved_delivery")'),
+    # Provenance-specific arrival evidence (MD13-AC2, MD21 B2). Each
+    # designated method must be mapped, cited, and traced-executed by
+    # its responsible entry; shared assertion text does not substitute
+    # for a missing designated method.
+    ("MD13-AC2", MD13_CLS + "test_ordered_event_without_provenance_reference_keeps_unresolved",
+     'self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"), "unresolved_delivery")'),
+    ("MD13-AC2", MD13_CLS + "test_ordered_event_without_provenance_reference_keeps_unresolved",
+     _CTX + '"unresolved_delivery")'),
+    ("MD13-AC2", MD13_CLS + "test_provenance_loss_reblocks_delivery_resolution",
+     'self.assertIsNone(self.store.mediation_unresolved_reason("gen-md03-1"))'),
+    ("MD13-AC2", MD13_CLS + "test_provenance_loss_reblocks_delivery_resolution",
+     'self.assertEqual(self.store.mediation_unresolved_reason("gen-md03-1"), "unresolved_delivery")'),
+    ("MD13-AC2", MD13_CLS + "test_provenance_loss_reblocks_delivery_resolution",
+     _CTX + '"unresolved_delivery")'),
     # Single settlement (MD06-AC3 via MD15 lifecycle evidence).
     ("MD06-AC3", MD15_CLS + "test_full_lifecycle_fresh_reader_two_reopens",
      'self.assertEqual(settled1["billing_id"], "bill-md15-1")'),
@@ -634,6 +648,15 @@ def validate_assertion_refs(entries, texts_by_test_id) -> list[str]:
             # requirements for entries they do not carry; whole-map
             # mandatory-entry presence is enforced separately by
             # validate_mandatory_entries.
+            continue
+        # B1 (MD21, AST-MD-11/12 follow-up): the designated method must
+        # belong to the responsible entry's own mapping. A globally
+        # traced method mapped under a different entry cannot satisfy a
+        # missing-membership requirement.
+        if tid not in entry["test_ids"]:
+            problems.append(
+                f"{entry_id}: mandatory observation method not mapped to "
+                f"responsible entry: {tid}")
             continue
         if _canonical_ref_text(ref) not in {
                 _canonical_ref_text(r) for r in entry["assertion_refs"]}:
