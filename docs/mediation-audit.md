@@ -133,10 +133,11 @@ entry contents are unchanged. MD16 changed no fixture entries
 Six mandatory entries were added (AST-MD-11, AST-MD-12,
 MD20-AC1..AC4), bringing the map to 87 entries. Against the
 MD18 baseline fixture (`e541210...`, 81 entries): no entry was
-removed; changed baseline entries are MD05-AC1, MD05-AC2 and
-AST-MD-10 (MD17 deterministic-evidence remapping) plus
-MD06-AC3 (MD19 co-mapped lifecycle method and settlement
-refs) — identities and classifications unchanged.
+removed; changed existing entries were MD05-AC1, MD06-AC3 and
+AST-MD-10 (MD05-AC2 was unchanged in that comparison;
+MD05-AC1/AST-MD-10 reflect MD17 deterministic-evidence
+remapping, MD06-AC3 reflects MD19 co-mapped lifecycle method
+and settlement refs) — identities and classifications unchanged.
 
 - AST-MD-11 / MD19: duplicate test IDs within one entry are
   rejected before deduplication, attributed to entry+ID.
@@ -150,6 +151,55 @@ refs) — identities and classifications unchanged.
   the four Astra mutations by meaning through the real
   validator plus one-at-a-time removal of every pinned
   mandatory observation.
+
+## MD21 binding completion (AST-MD-07 / MD05-AC1 / MD13-AC2)
+
+MD21 closes the two remaining MD20 reassessment findings
+without changing product runtime, contracts, or the 87
+baseline coverage-entry identities.
+
+- B1 (entry-specific designated method membership): each
+  mandatory observation now requires the designated test ID to
+  be mapped in the responsible entry's own `test_ids` (in
+  addition to citation and traced execution). A globally
+  executed method mapped only under another entry is rejected
+  with entry + missing-method attribution.
+- B2 (MD13-AC2 provenance observations): the two
+  provenance-specific methods
+  (`test_ordered_event_without_provenance_reference_keeps_unresolved`,
+  `test_provenance_loss_reblocks_delivery_resolution`) are
+  independently pinned as mandatory observations for MD13-AC2.
+  Ordered-event-without-provenance requires the unresolved
+  state and refused subsequent begin (`unresolved_delivery`).
+  Provenance-loss requires the initial resolved state, the
+  post-loss unresolved state, and the refused subsequent begin
+  (`unresolved_delivery`). Shared assertion text does not
+  substitute for a missing designated method.
+
+Independent diagnostics (Astra, SHA-256 verified, executed
+unchanged from repo root, post-fix):
+- md20-c879e7c-binding.py: `clean 12 True`, `AST-MD-07 12
+  False` (missing own method still mapped under MD13-AC2),
+  `MD05-AC1 12 False` (missing own method still mapped under
+  MD05-AC2/AST-MD-10/MD17-*), exit 0.
+- md20-c879e7c-provenance.py: reduced MD13-AC2 (future-
+  observed only, one refusal ref) rejected;
+  `unverified arrival evidence removed, accepted: False`,
+  exit 0 (reduced map traced as 104 unique methods).
+- md18-e541210-check.py: `clean True / duplicate False /
+  drop_begin False / drop_both False / unrelated False`,
+  exit 0.
+
+Actual clean audit output (post-fix): `Mediation coverage:
+entries=87 unique_methods=106 mapped_class_discovered_incl_inherited=657
+proved_offline=87 partial_offline=0 (MD07 baseline preserved=37)`.
+Counts are audit-test output, not a hard-coded total.
+
+Residual limitations (unchanged): bounded mandatory
+observation checks bind cited/executed assertions for pinned
+critical outcomes; they are not general semantic verification
+of arbitrary assertions. Offline/synthetic evidence only; no
+live-trial/provider/runtime proof.
 
 ## Coverage map totals
 
@@ -168,8 +218,8 @@ not count.
 - Entries: 87 (37 MD07 baseline + 16 MD08–MD11/Astra entries +
   14 MD13–MD15/Astra entries + 14 MD16–MD18/Astra entries +
   6 MD20/Astra entries)
-- Unique mapped test methods strictly executed: reported by the
-  audit test (`MD18 coverage: ...` reported by the audit test) on each run, separately from
+- Unique mapped test methods: reported by the audit test on each
+  strict traced run (`Mediation coverage: ...`), separately from
   inherited reruns discovered across the mapped classes.
 - Coverage: 87 `proved_offline`, 0 `partial_offline` entries —
   every entry's residual limit names what remains outside offline
