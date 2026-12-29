@@ -1,6 +1,7 @@
 # LR03 — Offline route eligibility
 
-**HOLD LR04 for Astra.** Neither role has a demonstrated mediated inference
+**HOLD LR04 for Astra.** See the [local worker proposal](p12-local-worker-design.md).
+Neither role has a demonstrated mediated inference
 path at the [LR02 pins](p12-lr-capabilities.md). An isolated worker is worth
 investigating, but there is no pinned interface that makes the host the
 only possible sender. No route is selected. #39 remains OPEN / BLOCKED /
