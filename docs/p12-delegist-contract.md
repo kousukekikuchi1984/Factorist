@@ -126,8 +126,22 @@ Observed 28 passing tests, including the following five new checks.
 | no opaque fallback | All six counts zero | Fixture build denial plus existing product controls in the command |
 | crossing without return | After restart and independent bill: 1 / 1 / 1 / 1 / 1 / 0. Unknown exposure, no resend. | Exception injected after fake intake. No OS crash. |
 | return before confirmation | 1 / 1 / 1 / 1 / 0 / 0 until delayed confirmation, then 1 / 1 / 1 / 1 / 1 / 1 even after replay. | In-memory observer survives host connection replacement. |
-| competing claims at last slot | Two independent SQLite connections raced for the same attempt after 99 settled slots. One worker won, one lost, one warning, exactly 100 distinct ordered intakes, slot 101 denied after reopen. Repeated 20 times. | Tests contention for one attempt. Separate concurrent attempts and distributed locking remain unproven. |
+| duplicate claims for the same attempt at the last slot | Two independent SQLite connections raced for the same attempt after 99 settled slots. One worker won, one lost, one warning, exactly 100 distinct ordered intakes, slot 101 denied after reopen. | Tests contention for one attempt. Separate concurrent attempts and distributed locking remain unproven. |
 | identity vectors | One complete offline match and eleven negative vectors, plus omission of each field. | Proposed decision rule only. The #258 peer has no effective-model observation channel. |
+
+The 28-test command runs the race once. In a separate manual check, all
+20 repetitions passed with fresh stores. This is additional local evidence
+outside the standard CI test count. Reproduce it with:
+
+```sh
+python3 -B - <<'PY'
+import unittest
+from tests.test_p12_delegist_conformance import TranscriptTest
+name = "test_competing_claims_for_same_attempt_at_last_slot"
+suite = unittest.TestSuite(TranscriptTest(name) for _ in range(20))
+raise SystemExit(not unittest.TextTestRunner().run(suite).wasSuccessful())
+PY
+```
 
 ## Before considering a machine test
 
