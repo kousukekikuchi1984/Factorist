@@ -116,7 +116,7 @@ class Host:
             return "stop_active"
         return self.unresolved()
 
-    def open(self, role, grant):
+    def open(self, role, grant, *, bind_session=None):
         if role not in ("reasoning", "coding") or grant.role != role:
             return "wrong_role"
         with self.db:
@@ -126,8 +126,10 @@ class Host:
                 return denial
             if self.one("SELECT 1 FROM requests WHERE settled=0"):
                 return "pending_slot"
-            self.db.execute("UPDATE trial SET generation=generation+1")
-            generation, = self.one("SELECT generation FROM trial")
+            generation, = self.one("SELECT generation+1 FROM trial")
+            if bind_session is not None:
+                bind_session(generation)
+            self.db.execute("UPDATE trial SET generation=?", (generation,))
         self.grant = grant
         self.generation = generation
         self.launches += 1
