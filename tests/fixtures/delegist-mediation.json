@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "traces": {
+    "opaque": [
+      ["opaque", "fanout_unenforceable", [0, 0, 0, 0, 0, 0]]
+    ],
+    "lost-return": [
+      ["open", "ready", [1, 0, 0, 0, 0, 0]],
+      ["request", "allocated", [1, 1, 0, 0, 0, 0]],
+      ["interrupt-after-intake", "unknown_exposure", [1, 1, 1, 1, 0, 0]],
+      ["restart", "unknown_exposure", [1, 1, 1, 1, 0, 0]],
+      ["bill", "unknown_exposure", [1, 1, 1, 1, 1, 0]],
+      ["reconnect", "binding_reused", [1, 1, 1, 1, 1, 0]],
+      ["replace", "unknown_exposure", [1, 1, 1, 1, 1, 0]],
+      ["deliver", "stale_session", [1, 1, 1, 1, 1, 0]]
+    ],
+    "lost-confirmation": [
+      ["open", "ready", [1, 0, 0, 0, 0, 0]],
+      ["request", "allocated", [1, 1, 0, 0, 0, 0]],
+      ["delay", "unresolved_delivery", [1, 1, 1, 1, 0, 0]],
+      ["request", "pending", [1, 1, 1, 1, 0, 0]],
+      ["conflict", "conflict", [1, 1, 1, 1, 0, 0]],
+      ["restart", "unresolved_delivery", [1, 1, 1, 1, 0, 0]],
+      ["bill", "unresolved_delivery", [1, 1, 1, 1, 0, 0]],
+      ["replace", "unresolved_delivery", [1, 1, 1, 1, 0, 0]],
+      ["confirm", "settled", [1, 1, 1, 1, 1, 1]],
+      ["bill", "nothing_to_settle", [1, 1, 1, 1, 1, 1]],
+      ["deliver", "no_pending_slot", [1, 1, 1, 1, 1, 1]]
+    ]
+  },
+  "identity": {
+    "matched": [{}, "matched_offline"],
+    "no-selection": [{"selected": null}, "deny_selection"],
+    "different-selector-value": [{"selected": "other"}, "deny_selection"],
+    "no-observer": [{"observer": false}, "deny_observation"],
+    "receipt-only": [{"fact": null}, "hold_missing"],
+    "adapter-only": [{"source": "adapter"}, "hold_source"],
+    "different-request": [{"request": "r2"}, "hold_scope"],
+    "different-session": [{"session": "s2"}, "hold_scope"],
+    "different-model": [{"model": "other"}, "hold_identity"],
+    "different-variant": [{"variant": "other"}, "hold_identity"],
+    "different-account": [{"account": "other"}, "hold_identity"],
+    "different-provider": [{"provider": "other"}, "hold_identity"]
+  }
+}
